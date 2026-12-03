@@ -536,6 +536,10 @@ http {
         keepalive_time {{ $cfg.UpstreamKeepaliveTime }};
         keepalive_timeout  {{ $cfg.UpstreamKeepaliveTimeout }}s;
         keepalive_requests {{ $cfg.UpstreamKeepaliveRequests }};
+        {{ else }}
+        # xbp patch 0012: nginx >= 1.29.7 keeps 32 connections per upstream without a
+        # keepalive directive; upstream-keepalive-connections "0" (Connection: close above) means none.
+        keepalive 0;
         {{ end }}
     }
 
