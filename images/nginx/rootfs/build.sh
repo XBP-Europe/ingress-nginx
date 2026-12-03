@@ -1,4 +1,5 @@
 #!/bin/bash
+export PATH=/xbp/bin:$PATH  # xbp: git retries (/xbp/bin/git)
 
 # Copyright 2023 The Kubernetes Authors.
 #
