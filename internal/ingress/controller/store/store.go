@@ -137,6 +137,11 @@ type Informer struct {
 	Secret        cache.SharedIndexInformer
 	ConfigMap     cache.SharedIndexInformer
 	Namespace     cache.SharedIndexInformer
+
+	// xbp patch 0007: HasSynced of every event handler registration. An informer's
+	// HasSynced only says its cache holds the initial list; the handlers (which parse the Ingresses into
+	// the store the configuration is built from) run asynchronously and can still be behind.
+	handlersSynced []cache.InformerSynced
 }
 
 // Lister contains object listers (stores).
@@ -171,10 +176,13 @@ func (i *Informer) Run(stopCh chan struct{}) {
 
 	// wait for all involved caches to be synced before processing items
 	// from the queue
+	// xbp patch 0007: EndpointSlices too — without them the first configuration has
+	// backends without endpoints.
 	if !cache.WaitForCacheSync(stopCh,
 		i.Service.HasSynced,
 		i.Secret.HasSynced,
 		i.ConfigMap.HasSynced,
+		i.EndpointSlice.HasSynced,
 	) {
 		runtime.HandleError(fmt.Errorf("timed out waiting for caches to sync"))
 	}
@@ -204,6 +212,15 @@ func (i *Informer) Run(stopCh chan struct{}) {
 	) {
 		runtime.HandleError(fmt.Errorf("timed out waiting for caches to sync"))
 	}
+	// xbp patch 0007: the controller's initial sync starts when Run returns. Seen in
+	// production: the first sync ran while the Ingress handler was still adding Ingresses; the
+	// pod turned Ready with that partial configuration and sent a host to the default backend
+	// (404) until the second reload ~30 s later.
+	start := time.Now()
+	if !cache.WaitForCacheSync(stopCh, i.handlersSynced...) {
+		runtime.HandleError(fmt.Errorf("timed out waiting for the event handlers to process the initial objects"))
+	}
+	klog.InfoS("Event handlers processed the initial objects", "handlers", len(i.handlersSynced), "waited", time.Since(start).Round(time.Millisecond).String())
 }
 
 // k8sStore internal Storer implementation using informers and thread safe stores
@@ -857,25 +874,37 @@ func New(
 		},
 	}
 
-	if _, err := store.informers.Ingress.AddEventHandler(ingEventHandler); err != nil {
+	if reg, err := store.informers.Ingress.AddEventHandler(ingEventHandler); err != nil {
 		klog.Errorf("Error adding ingress event handler: %v", err)
+	} else {
+		store.informers.handlersSynced = append(store.informers.handlersSynced, reg.HasSynced)
 	}
 	if !icConfig.IgnoreIngressClass {
-		if _, err := store.informers.IngressClass.AddEventHandler(ingressClassEventHandler); err != nil {
+		if reg, err := store.informers.IngressClass.AddEventHandler(ingressClassEventHandler); err != nil {
 			klog.Errorf("Error adding ingress class event handler: %v", err)
+		} else {
+			store.informers.handlersSynced = append(store.informers.handlersSynced, reg.HasSynced)
 		}
 	}
-	if _, err := store.informers.EndpointSlice.AddEventHandler(epsEventHandler); err != nil {
+	if reg, err := store.informers.EndpointSlice.AddEventHandler(epsEventHandler); err != nil {
 		klog.Errorf("Error adding endpoint slice event handler: %v", err)
+	} else {
+		store.informers.handlersSynced = append(store.informers.handlersSynced, reg.HasSynced)
 	}
-	if _, err := store.informers.Secret.AddEventHandler(secrEventHandler); err != nil {
+	if reg, err := store.informers.Secret.AddEventHandler(secrEventHandler); err != nil {
 		klog.Errorf("Error adding secret event handler: %v", err)
+	} else {
+		store.informers.handlersSynced = append(store.informers.handlersSynced, reg.HasSynced)
 	}
-	if _, err := store.informers.ConfigMap.AddEventHandler(cmEventHandler); err != nil {
+	if reg, err := store.informers.ConfigMap.AddEventHandler(cmEventHandler); err != nil {
 		klog.Errorf("Error adding configmap event handler: %v", err)
+	} else {
+		store.informers.handlersSynced = append(store.informers.handlersSynced, reg.HasSynced)
 	}
-	if _, err := store.informers.Service.AddEventHandler(serviceHandler); err != nil {
+	if reg, err := store.informers.Service.AddEventHandler(serviceHandler); err != nil {
 		klog.Errorf("Error adding service event handler: %v", err)
+	} else {
+		store.informers.handlersSynced = append(store.informers.handlersSynced, reg.HasSynced)
 	}
 
 	// do not wait for informers to read the configmap configuration
