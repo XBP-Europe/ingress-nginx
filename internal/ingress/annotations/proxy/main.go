@@ -156,10 +156,10 @@ var proxyAnnotations = parser.Annotation{
 			Documentation: `This annotation enables or disables buffering of responses from the proxied server. It can be "on" or "off"`,
 		},
 		proxyHTTPVersionAnnotation: {
-			Validator:     parser.ValidateOptions([]string{"1.0", "1.1"}, true, true),
+			Validator:     parser.ValidateOptions([]string{"1.0", "1.1", "2"}, true, true),
 			Scope:         parser.AnnotationScopeLocation,
 			Risk:          parser.AnnotationRiskLow,
-			Documentation: `This annotations sets the HTTP protocol version for proxying. Can be "1.0" or "1.1".`,
+			Documentation: `This annotations sets the HTTP protocol version for proxying. Can be "1.0", "1.1" or "2" (HTTP/2 to the backend, cleartext h2c or TLS; needs nginx >= 1.29.4).`,
 		},
 		proxyMaxTempFileSizeAnnotation: {
 			Validator:     parser.ValidateRegex(parser.SizeRegex, true),
