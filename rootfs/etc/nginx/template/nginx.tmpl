@@ -1344,7 +1344,9 @@ stream {
             proxy_max_temp_file_size                {{ $location.Proxy.ProxyMaxTempFileSize }};
             {{ end }}
             proxy_request_buffering                 {{ $location.Proxy.RequestBuffering }};
-            proxy_http_version                      {{ $location.Proxy.ProxyHTTPVersion }};
+            {{- /* the default backend (catch-all location, or a backend without endpoints) speaks HTTP/1.1 only:
+                 never proxy_http_version 2 there (xbp patch 0002) */}}
+            proxy_http_version                      {{ if or $location.IsDefBackend (eq $location.Backend "upstream-default-backend") }}1.1{{ else }}{{ $location.Proxy.ProxyHTTPVersion }}{{ end }};
 
             proxy_cookie_domain                     {{ $location.Proxy.CookieDomain }};
             proxy_cookie_path                       {{ $location.Proxy.CookiePath }};
