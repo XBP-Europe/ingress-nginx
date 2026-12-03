@@ -1,0 +1,150 @@
+# Overlay on charts/ingress-nginx: the distribution's product defaults. distribution/chart/build-chart.sh
+# deep-merges this file into the chart's values.yaml (maps merge, lists and scalars replace) and adds
+# distribution/chart/templates/; a release publishes the result with the controller image pinned by digest.
+# Environment-specific values (load balancer, replicas, resources, node spread, ConfigMap keys of your
+# applications, monitoring labels) belong to your own values file, not here. Every key below is a default
+# an environment may override.
+
+controller:
+  enableMimalloc: true
+
+  # Pause before shutting nginx down: the chart's default preStop runs /wait-shutdown at once, so nginx closes
+  # its listeners while the load balancer still sends new connections (a rolling restart under load: without
+  # a pause 64 of 48 000 requests failed, with one 0 of 54 000). 30 s covers a GCP target-pool health check
+  # (8 s × 3) with externalTrafficPolicy Local.
+  terminationGracePeriodSeconds: 300
+  lifecycle:
+    preStop:
+      exec:
+        command: ["/bin/sh", "-c", "sleep 30; /wait-shutdown"]
+
+  # Startup probe: the liveness probe (chart default: 10 s delay, 5 × 10 s) killed starts that were still
+  # loading the first configuration with the CRS (seen: 8 restarts in a row on a fresh node; a first
+  # configuration that took 36 s, SIGTERM after ~90 s). Liveness and readiness wait until /healthz answers
+  # once; up to 30 × 10 s for the first start, then the chart's probes as before.
+  startupProbe:
+    httpGet:
+      path: "/healthz"
+      port: 10254
+      scheme: HTTP
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 5
+    successThreshold: 1
+    failureThreshold: 30
+
+  # PodDisruptionBudget (rendered with more than one replica): at most one pod down in a drain, and a stuck
+  # NotReady pod must not block a drain.
+  maxUnavailable: 1
+  unhealthyPodEvictionPolicy: AlwaysAllow
+
+  # Scheduled first when capacity frees up (e.g. after a Spot reclaim), never preempting other pods; the
+  # PriorityClass itself comes from templates/priorityclass.yaml (xbp.priorityClass).
+  priorityClassName: ingress-nginx-controller
+
+  config:
+    # Do not trust client-supplied X-Forwarded-For / X-Real-IP: upstreams get what nginx sees
+    # ($remote_addr). An environment behind a trusted proxy sets use-forwarded-headers + proxy-real-ip-cidr.
+    use-forwarded-headers: "false"
+    enable-real-ip: "false"
+    # GeoIP2 with the DB-IP Country Lite database every image carries (GeoLite2-Country.mmdb, CC BY 4.0).
+    use-geoip2: "true"
+    # ModSecurity logs its findings at [info]; a higher level hides them.
+    error-log-level: info
+    # The admission webhook refuses an Ingress whose nginx.ingress.kubernetes.io/* annotation value contains one of
+    # these words, and the store keeps the Ingress's last good version: loading a module or Lua code, reading the
+    # service account token — what an attack through a snippet needs, never an ordinary one. Narrow on purpose:
+    # Microsoft's AKS list (location, root, proxy_pass, { } ') refuses ordinary snippets. Comma-separated, no
+    # spaces, no trailing comma (the store does not trim the words; an empty word matches every value).
+    # Checked against the annotations of two production clusters before it became a default: none matched.
+    annotation-value-word-blocklist: "load_module,lua_package,_by_lua,serviceaccount,/var/run/secrets"
+
+  extraArgs:
+    # load only the database in the image, no MaxMind download (the default GeoLite2-City,GeoLite2-ASN is
+    # missing -> GeoIP2 silently disabled -> any rule using $geoip2_country_code breaks nginx.conf)
+    maxmind-edition-ids: GeoLite2-Country
+
+  admissionWebhooks:
+    # The webhook validates annotations and annotations-risk-level (it no longer runs nginx -t,
+    # CVE-2025-1974). Its certificate jobs use the chart's kube-webhook-certgen here; a release pins the
+    # one built from this repository (distribution/certgen/build-certgen.sh: current Go, distroless by
+    # digest) by digest, since upstream's v1.6.9 carries an old Go with known CVEs.
+    enabled: true
+    failurePolicy: Fail
+
+  metrics:
+    # Metrics on; the ServiceMonitor / PrometheusRule need the Prometheus operator's CRDs — an environment
+    # enables them (serviceMonitor.enabled, prometheusRule.enabled) with its operator's labels. These rules
+    # are what prometheusRule then deploys.
+    enabled: true
+    prometheusRule:
+      rules:
+        - alert: IngressNginxReloadFailed
+          expr: max by (pod) (nginx_ingress_controller_config_last_reload_successful) == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "ingress-nginx {{ $labels.pod }}: the last config reload failed"
+            description: >-
+              One invalid snippet/annotation makes nginx refuse the whole new config: no change to ANY
+              host on the shared controller goes live until it is fixed. Find it with
+              kubectl -n ingress-nginx logs {{ $labels.pod }} | grep -E 'emerg|Error reloading'
+              (the Ingress behind it also gets a Warning event).
+        - alert: IngressNginxControllerMissing
+          expr: absent(nginx_ingress_controller_config_last_reload_successful)
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: "ingress-nginx reports no metrics (controller down or not scraped)"
+        - alert: IngressNginxHigh5xxRate
+          expr: >-
+            sum by (host) (rate(nginx_ingress_controller_requests{status=~"5.."}[5m]))
+            / sum by (host) (rate(nginx_ingress_controller_requests[5m])) > 0.2
+            and sum by (host) (rate(nginx_ingress_controller_requests[5m])) > 0.1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.host }}: more than 20% of requests end with 5xx"
+        # Only NEWLY orphaned Ingresses (backend lost within the last 24h): on a cluster with scaled-down
+        # dev/test apps, many Ingresses have no endpoints for good and would fire permanently. The gauge is 1 per
+        # namespace/ingress/type (no-service, no-endpoint) while orphaned, 0 after; it is set per upstream,
+        # so an Ingress sharing a service with another one may not get its own series. `unless absent(…
+        # offset 1d)` keeps the first day after the rollout quiet (no history to compare with yet).
+        - alert: IngressNginxOrphanedIngress
+          expr: >-
+            max by (namespace, ingress, type) (nginx_ingress_controller_orphan_ingress) > 0
+            unless on (namespace, ingress, type)
+              max by (namespace, ingress, type) (nginx_ingress_controller_orphan_ingress offset 1d) > 0
+            unless on () absent(nginx_ingress_controller_config_last_reload_successful offset 1d)
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.namespace }}/{{ $labels.ingress }}: backend lost ({{ $labels.type }}) — requests get 503"
+            description: >-
+              The Ingress had a working backend a day ago and now has {{ $labels.type }}. Check the service
+              and its pods: kubectl -n {{ $labels.namespace }} get ingress {{ $labels.ingress }} -o wide;
+              kubectl -n {{ $labels.namespace }} get endpointslices. Stops firing after 24h even if still broken.
+        - alert: IngressNginxCertificateExpiring
+          expr: min by (host) (nginx_ingress_controller_ssl_expire_time_seconds) - time() < 14 * 86400
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.host }}: TLS certificate expires in {{ $value | humanizeDuration }}"
+            description: "Renew the certificate in the TLS Secret the host's Ingress names."
+
+# Additions of this overlay (not in the fork's chart).
+xbp:
+  priorityClass:
+    # The controller's PriorityClass (cluster-scoped). Its name must equal controller.priorityClassName.
+    # preemptionPolicy Never: first in the scheduling queue, but it never evicts other pods. An existing
+    # PriorityClass of that name must carry Helm's ownership labels/annotations before the first upgrade
+    # with this chart (see distribution/chart/README.md).
+    create: true
+    name: ingress-nginx-controller
+    value: 100000000
+    description: "ingress-nginx controller: scheduled first after a node loss, never preempts."
