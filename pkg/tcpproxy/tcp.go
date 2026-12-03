@@ -58,6 +58,17 @@ func (p *TCPProxy) Get(host string) *TCPServer {
 // Handle reads enough information from the connection to extract the hostname
 // and open a connection to the passthrough server.
 func (p *TCPProxy) Handle(conn net.Conn) {
+	// xbp patch 0018: the ClientHello parser (pault.ag/go/sniff) slices by
+	// client-controlled lengths against the buffer's capacity, so a crafted ClientHello (e.g. an SNI
+	// extension length of 0xffff) panics with "slice bounds out of range". This goroutine has no other
+	// guard, so that panic would take down the whole controller process (every host). Recover here so one
+	// malformed connection is dropped and logged instead. Registered first, it runs last and catches the
+	// panic while the Close() defers below still run during unwinding.
+	defer func() {
+		if r := recover(); r != nil {
+			klog.Warningf("recovered while handling an SSL passthrough connection from %v: %v", conn.RemoteAddr(), r)
+		}
+	}()
 	defer conn.Close()
 	// See: https://www.ibm.com/docs/en/ztpf/1.1.0.15?topic=sessions-ssl-record-format
 	data := make([]byte, 16384)
@@ -69,7 +80,8 @@ func (p *TCPProxy) Handle(conn net.Conn) {
 	}
 
 	proxy := p.Default
-	hostname, err := parser.GetHostname(data)
+	// Only the bytes actually read: parsing the zero padding past them would match a stale/empty SNI.
+	hostname, err := parser.GetHostname(data[:length])
 	if err == nil {
 		klog.V(4).InfoS("TLS Client Hello", "host", hostname)
 		proxy = p.Get(hostname)
