@@ -1,0 +1,17 @@
+#!/bin/sh
+# Retry git's network commands (clone, fetch, submodule, ls-remote, pull): GitHub refuses anonymous clones now and then.
+real=/usr/bin/git
+sub=""; skip=0
+for a in "$@"; do
+  if [ "$skip" = 1 ]; then skip=0; continue; fi
+  case "$a" in -c|-C) skip=1 ;; -*) ;; *) sub="$a"; break ;; esac
+done
+case "$sub" in clone|fetch|submodule|ls-remote|pull) ;; *) exec "$real" "$@" ;; esac
+n=0
+while :; do
+  "$real" "$@" && exit 0
+  rc=$?; n=$((n + 1))
+  [ "$n" -lt 6 ] || { echo "git $sub failed $n times, giving up" >&2; exit "$rc"; }
+  echo "git $sub failed (exit $rc), retry $n/5 in $((n * 20)) s" >&2
+  sleep $((n * 20))
+done
