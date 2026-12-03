@@ -769,8 +769,9 @@ func (n *NGINXController) OnUpdate(ingressCfg ingress.Configuration) error {
 	}
 
 	// xbp patch 0013: the workers that accept connections before the signal
+	// (0014: at start-up the master may not have written its pid file yet; wait for it as signalReload does)
 	var oldWorkers map[int]bool
-	master, merr := nginxMasterPID(nginx.PID)
+	master, merr := readMasterPID(nginx.PID, masterPIDWait)
 	if merr == nil {
 		oldWorkers = acceptingWorkers(procRoot, master)
 	}
@@ -878,15 +879,11 @@ func saveFailedConfig(content []byte, reason string) {
 	klog.Warningf("Rejected NGINX configuration kept in %v (reason in %v)", lastFailedConfigPath, lastFailedReasonPath)
 }
 
-// signalReload sends SIGHUP to the NGINX master (xbp patch 0004).
+// signalReload sends SIGHUP to the NGINX master (xbp patch 0004; the PID waited for: 0014).
 func signalReload() error {
-	b, err := os.ReadFile(nginx.PID)
+	pid, err := readMasterPID(nginx.PID, masterPIDWait)
 	if err != nil {
-		return fmt.Errorf("reading %v: %w", nginx.PID, err)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil {
-		return fmt.Errorf("NGINX PID in %v: %w", nginx.PID, err)
+		return err
 	}
 	if err := syscall.Kill(pid, syscall.SIGHUP); err != nil {
 		return fmt.Errorf("signalling NGINX master %v: %w", pid, err)
