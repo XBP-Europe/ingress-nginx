@@ -701,6 +701,12 @@ http {
             return 200;
         }
 
+        {{- /* xbp patch 0004: the controller replaces the token with a
+             fresh generation before each reload and waits until the new workers answer with it */}}
+        location = /xbp-config-generation {
+            return 200 "XBP_CONFIG_GENERATION";
+        }
+
         location /is-dynamic-lb-initialized {
             content_by_lua_file /etc/nginx/lua/nginx/ngx_conf_is_dynamic_lb_initialized.lua;
         }
