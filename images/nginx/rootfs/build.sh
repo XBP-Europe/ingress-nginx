@@ -35,8 +35,11 @@ export NGINX_DIGEST_AUTH=v1.0.0
 # Check for recent changes: https://github.com/owasp-modsecurity/ModSecurity-nginx/compare/v1.0.4...master
 export MODSECURITY_VERSION=v1.0.4
 
-# Check for recent changes: https://github.com/owasp-modsecurity/ModSecurity/compare/v3.0.14...v3/master
-export MODSECURITY_LIB_VERSION=v3.0.14
+# Check for recent changes: https://github.com/owasp-modsecurity/ModSecurity/compare/v3.0.17...v3/master
+# v3.0.17 fixes 8 advisories (XML body processor, response body inspection bypass, ...); v3.0.16
+# CVE-2026-52747, v3.0.15 several buffer overflows. The tag must resolve to this commit.
+export MODSECURITY_LIB_VERSION=v3.0.17
+export MODSECURITY_LIB_COMMIT=1925753989ccce977cdaae417b55c9726c7cf02c
 
 # Check for recent changes: https://github.com/coreruleset/coreruleset/compare/v4.22.0...main
 export OWASP_MODSECURITY_CRS_VERSION=v4.22.0
@@ -343,14 +346,16 @@ cd "$BUILD_PATH"
 git clone -n https://github.com/owasp-modsecurity/ModSecurity
 cd ModSecurity/
 git checkout $MODSECURITY_LIB_VERSION
-git submodule init
-git submodule update
+[ "$(git rev-parse HEAD)" = "$MODSECURITY_LIB_COMMIT" ] || { echo "ModSecurity $MODSECURITY_LIB_VERSION is $(git rev-parse HEAD), expected $MODSECURITY_LIB_COMMIT" >&2; exit 11; }
+# Recursive: since v3.0.15 ModSecurity bundles Mbed TLS 4.x, which has its own submodules
+# (framework, tf-psa-crypto); without them configure fails with "Mbed TLS was not found".
+git submodule update --init --recursive
 
 sh build.sh
 
-# https://github.com/owasp-modsecurity/ModSecurity/issues/1909#issuecomment-465926762
-sed -i '115i LUA_CFLAGS="${LUA_CFLAGS} -DWITH_LUA_JIT_2_1"' build/lua.m4
-sed -i '117i AC_SUBST(LUA_CFLAGS)' build/lua.m4
+# The LuaJIT 2.1 workaround for issue #1909 (sed into build/lua.m4 by line number) is gone:
+# v3.0.16 rewrote lua.m4 (98 lines) and sets -DWITH_LUA_JIT_2_1 itself; the old line numbers
+# would silently match nothing. ModSecurity is configured without Lua here in any case.
 
 #
 # As of Alpine v3.23.0, building ModSecurity fails with:
@@ -360,9 +365,13 @@ sed -i '117i AC_SUBST(LUA_CFLAGS)' build/lua.m4
 #
 # Sadly this has not been fixed upstream, yet, so we manually patch it here.
 #
-sed -i '24i #include <cstdint>' headers/modsecurity/collection/collection.h
+grep -q '#include <cstdint>' headers/modsecurity/collection/collection.h ||
+  sed -i '24i #include <cstdint>' headers/modsecurity/collection/collection.h  # included upstream since v3.0.15
 
+# v3.0.16 made PCRE2 the default (3.0.14 defaulted to legacy PCRE); keep legacy PCRE so
+# ModSecurity uses the same regex library as nginx (libpcre.so.1) and CRS matching is unchanged.
 ./configure \
+  --with-pcre \
   --disable-doxygen-doc \
   --disable-doxygen-html \
   --disable-examples
