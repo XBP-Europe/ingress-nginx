@@ -86,6 +86,13 @@ func locateRejection(cfg []byte, testOutput, testedFile string) (rejectedAt, boo
 		return r, true
 	}
 
+	// xbp patch 0015: an error in the location line itself (an invalid regex path,
+	// "pcre_compile() failed ... missing )") names that line; its Ingress set lines follow it. The walk below
+	// stops at the location line and would blame every Ingress of the host.
+	if locationLine.MatchString(lines[r.line-1]) {
+		r.namespace, r.name = ingressOfLocation(lines, r.line)
+	}
+
 	// Walk back from the failing line: the Ingress set lines come right after the location's opening line,
 	// so they count only until the first location line; the server marker ends the walk.
 	inLocation := true
@@ -118,6 +125,26 @@ func locateRejection(cfg []byte, testOutput, testedFile string) (rejectedAt, boo
 		}
 	}
 	return r, true
+}
+
+// ingressOfLocation returns the Ingress of the location whose opening line precedes lines[from] (0-based: the
+// line after it), from its set $namespace / set $ingress_name lines; empty for an auxiliary location
+// (xbp patch 0015).
+func ingressOfLocation(lines []string, from int) (namespace, name string) {
+	for i := from; i < len(lines); i++ {
+		l := lines[i]
+		if locationLine.MatchString(l) || serverStartLine.MatchString(l) || serverEndLine.MatchString(l) {
+			break
+		}
+		if m := setNamespaceLine.FindStringSubmatch(l); m != nil && namespace == "" {
+			namespace = m[1]
+			continue
+		}
+		if m := setIngressLine.FindStringSubmatch(l); m != nil && namespace != "" {
+			return namespace, m[1]
+		}
+	}
+	return "", ""
 }
 
 // reportRejection puts a Warning event on the Ingress behind the failing line; at server level on every
