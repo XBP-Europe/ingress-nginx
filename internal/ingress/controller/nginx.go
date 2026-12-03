@@ -234,6 +234,10 @@ func NewNGINXController(config *Configuration, mc metric.Collector) *NGINXContro
 type NGINXController struct {
 	cfg *Configuration
 
+	// xbp patch 0010: Ingresses left out for an upstream name collision, with the reason
+	// (syncIngress only).
+	upstreamCollisions map[string]string
+
 	recorder record.EventRecorder
 
 	syncQueue *task.Queue

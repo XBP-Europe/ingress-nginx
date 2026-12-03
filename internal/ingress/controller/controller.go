@@ -191,6 +191,9 @@ func (n *NGINXController) syncIngress(interface{}) error {
 	}
 
 	ings := n.store.ListIngresses()
+	// xbp patch 0010: an Ingress whose backend has another backend's upstream name
+	// would be routed to that backend; leave it out instead.
+	ings = n.dropUpstreamNameCollisions(ings)
 	hosts, servers, pcfg := n.getConfiguration(ings)
 
 	n.metricCollector.SetSSLExpireTime(servers)
@@ -417,6 +420,11 @@ func (n *NGINXController) CheckIngress(ing *networking.Ingress) error {
 			toCheck.ObjectMeta.Name == ing.ObjectMeta.Name
 	}
 	ings := store.FilterIngresses(allIngresses, filter)
+	// xbp patch 0010: refuse an Ingress whose backend has another backend's upstream name.
+	if err := checkUpstreamNames(ing, ings); err != nil {
+		n.metricCollector.IncCheckErrorCount(ing.ObjectMeta.Namespace, ing.Name)
+		return err
+	}
 	parsed, err := annotations.NewAnnotationExtractor(n.store).Extract(ing)
 	if err != nil {
 		n.metricCollector.IncCheckErrorCount(ing.ObjectMeta.Namespace, ing.Name)
