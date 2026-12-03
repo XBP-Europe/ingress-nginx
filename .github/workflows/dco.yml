@@ -1,0 +1,36 @@
+# Every commit of a pull request must be signed off by its author (Developer Certificate of Origin,
+# CONTRIBUTING.md): a "Signed-off-by:" trailer with the author's name and email. Merge commits are exempt.
+name: dco
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  dco:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: check sign-offs
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          bad=0
+          for c in $(git rev-list --no-merges "$BASE..$HEAD"); do
+            author="$(git log -1 --format='%an <%ae>' "$c")"
+            if git log -1 --format='%(trailers:key=Signed-off-by,valueonly)' "$c" | grep -qxF "$author"; then
+              echo "ok      $(git log -1 --format='%h %s' "$c")"
+            else
+              echo "MISSING $(git log -1 --format='%h %s' "$c"): no 'Signed-off-by: $author'"
+              bad=1
+            fi
+          done
+          [ "$bad" = 0 ] || { echo "Sign off every commit: git commit -s (see CONTRIBUTING.md)"; exit 1; }
