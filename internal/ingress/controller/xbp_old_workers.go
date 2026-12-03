@@ -27,7 +27,6 @@ package controller
 
 import (
 	"bytes"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -97,17 +96,4 @@ func waitForOldWorkers(proc string, master int, old map[int]bool, timeout time.D
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-}
-
-// nginxMasterPID reads the master's PID from nginx.pid.
-func nginxMasterPID(pidFile string) (int, error) {
-	b, err := os.ReadFile(pidFile)
-	if err != nil {
-		return 0, fmt.Errorf("reading %v: %w", pidFile, err)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil {
-		return 0, fmt.Errorf("NGINX PID in %v: %w", pidFile, err)
-	}
-	return pid, nil
 }
