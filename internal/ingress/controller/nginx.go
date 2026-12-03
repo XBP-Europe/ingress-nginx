@@ -768,6 +768,13 @@ func (n *NGINXController) OnUpdate(ingressCfg ingress.Configuration) error {
 		return err
 	}
 
+	// xbp patch 0013: the workers that accept connections before the signal
+	var oldWorkers map[int]bool
+	master, merr := nginxMasterPID(nginx.PID)
+	if merr == nil {
+		oldWorkers = acceptingWorkers(procRoot, master)
+	}
+
 	// nginx -t above tested exactly this content; `nginx -s reload` would parse it once more before
 	// signalling (~8 s with CRS). Signal the master directly.
 	start := time.Now()
@@ -782,10 +789,21 @@ func (n *NGINXController) OnUpdate(ingressCfg ingress.Configuration) error {
 		saveFailedConfig(content, err.Error())
 		return err
 	}
+	// xbp patch 0013: the old workers still accept connections for ~0.1 s after the new
+	// ones answer (old configuration: a new path answers 404); confirmed only once they stopped
+	oldStopped := "-"
+	if len(oldWorkers) > 0 {
+		t := time.Now()
+		if left := waitForOldWorkers(procRoot, master, oldWorkers, oldWorkersTimeout); left > 0 {
+			klog.Warningf("%d of %d old NGINX workers still accept connections %v after the new configuration answered", left, len(oldWorkers), oldWorkersTimeout)
+		}
+		oldStopped = time.Since(t).Round(time.Millisecond).String()
+	}
 	if err := writeFileAtomic(lastGoodConfigPath, content, file.ReadWriteByUser); err != nil {
 		klog.Warningf("Could not keep a copy of the running configuration: %v", err)
 	}
-	klog.InfoS("NGINX runs the new configuration", "generation", generation, "took", time.Since(start).Round(time.Millisecond).String())
+	klog.InfoS("NGINX runs the new configuration", "generation", generation, "took", time.Since(start).Round(time.Millisecond).String(),
+		"oldWorkers", len(oldWorkers), "oldWorkersStopped", oldStopped)
 
 	// Reload status checking runs in a separate goroutine to avoid blocking the sync queue
 	if workerSerialReloads {
