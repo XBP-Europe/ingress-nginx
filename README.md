@@ -1,125 +1,83 @@
+# XBP Europe ingress-nginx distribution
+
+A maintained build of the ingress-nginx controller for Kubernetes, kept by XBP Europe: current nginx,
+libmodsecurity and OWASP CRS releases, and fixes from running it in production.
+
 > [!IMPORTANT]
-> This is a supported replacement of the original [kubernetes/ingress-nginx](https://github.com/kubernetes/ingress-nginx) repository, which was archived on March 24, 2026.
+> The Kubernetes project [retired ingress-nginx](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/)
+> in March 2026, and [`kubernetes/ingress-nginx`](https://github.com/kubernetes/ingress-nginx) is archived. This
+> repository is based on [`chainguard-forks/ingress-nginx`](https://github.com/chainguard-forks/ingress-nginx)
+> `controller-v1.15.19`, which is based on `kubernetes/ingress-nginx`. It is not affiliated with the
+> Kubernetes project, the CNCF, F5 or Chainguard.
 >
-> Community contributions are not being accepted at this time. The documentation has been carried over directly from the original repository and may not reflect recent changes.
->
-> We will make a best-effort attempt to address publicly known security vulnerabilities, including CVEs in dependencies and certain source code vulnerabilities when remediation can be achieved safely and with minimal risk. If mitigating a vulnerability would require extensive code changes (for example, adapting to a new API or significant refactoring), we will generally not make that change in order to avoid introducing regressions.
->
-> Interested in a CVE-free container image of this project? [Contact Chainguard](https://www.chainguard.dev/contact).
+> If you do not run ingress-nginx yet, look at a [Gateway API](https://gateway-api.sigs.k8s.io/)
+> implementation instead.
 
-## NGINX source patches and ABI
+## Status
 
-This fork compiles NGINX from source with a series of patches applied from
-`images/nginx/rootfs/patches/` (the `NN_nginx-<version>-*.patch` files). These
-include best-effort backports of NGINX source CVEs that upstream did not ship
-for the bundled NGINX release line.
+**Source only for now.** This branch is what we build and run in production. Images and a Helm chart on
+`ghcr.io/xbp-europe` follow once the release pipeline is in place: signed images, SBOMs and provenance for
+every release. Until then, this repository publishes no artifacts.
 
-> [!NOTE]
-> Some of these patches add fields to core NGINX structures. For example, the
-> `max_headers` backport for CVE-2026-49975 adds a counter to
-> `ngx_http_headers_in_t`, which is embedded in `ngx_http_request_t`, so it
-> changes the binary layout of those structures relative to stock NGINX.
-> Likewise, the HTTP/2 flow-control backport for CVE-2026-123007 adds a
-> `send_queued` counter to `ngx_http_v2_connection_t`. Every
-> dynamic module shipped in this image is compiled against the patched headers,
-> so the image itself is self-consistent. However, a third-party NGINX dynamic
-> module built against an unpatched NGINX of the same version may be
-> ABI-incompatible and should be rebuilt against this fork's headers before it
-> is loaded into the controller.
+## What is different from the base
 
-## Overview
+Branch `release-v1.15` is `controller-v1.15.19` plus one commit per change; each message gives the reasons
+and how the change was tested.
 
-ingress-nginx was an Ingress controller for Kubernetes using [NGINX](https://www.nginx.org/) as a reverse proxy and load
-balancer.
+**nginx base image** (`images/nginx/rootfs/`):
 
-[Learn more about Ingress on the Kubernetes documentation site](https://kubernetes.io/docs/concepts/services-networking/ingress/).
+- nginx 1.31.10 instead of 1.27.1, with the Lua modules and libraries of OpenResty 1.31.9.1, and the
+  OpenResty nginx core patches the base uses regenerated for 1.31.10 (`images/nginx/rootfs/patches/`);
+  njs removed.
+- libmodsecurity 3.0.17 and OWASP CRS 4.31.0.
+- Alpine 3.24.4 for both build stages; GNU `patch` is not in the runtime image.
+
+**Controller** (each commit carries an `Xbp-Patch:` trailer;
+`git log --grep '^Xbp-Patch:' controller-v1.15.19..release-v1.15` lists them):
+
+- `proxy-http-version: "2"` for HTTP/2 (h2c) backends; the default backend always uses HTTP/1.1, and no
+  `Connection`/`Upgrade` headers go to HTTP/2 backends.
+- Reloads: `nginx.conf` is written atomically, a reload counts only once nginx confirms it (the old
+  workers are gone), and the signal waits for the master's PID file.
+- A configuration nginx rejects is saved with the reason, next to the last good one, and puts a Warning
+  event on the Ingress that caused it, also for errors inside a location line. While nginx keeps running
+  the last good configuration, its endpoints keep following the pods.
+- Validation before nginx sees it: regex paths, and Ingresses whose upstream names collide.
+- `upstream-keepalive-connections: "0"` disables upstream keepalive.
+- The initial sync waits for every event handler.
+- A backend that is no longer of type ExternalName (its service deleted or changed) stops resolving its old
+  external name, which kept sending its requests to the old target.
+- ModSecurity rules are loaded once per server instead of once per location, when its locations share them.
+- The TLS passthrough proxy recovers from a malformed ClientHello.
+
+**Build:** Go 1.26.11 for the controller binaries; the `kube-webhook-certgen` base image is pinned by digest.
+
+## Support
+
+Best effort, without an SLA or response times. Bugs and questions go to
+[issues](https://github.com/XBP-Europe/ingress-nginx/issues); vulnerabilities go through private reporting
+([SECURITY.md](SECURITY.md)); contributions are welcome ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ## Usage warnings
 
-If you are not already using ingress-nginx, you should not be deploying it as it is [not being developed](#retiring). Instead you should identify a [Gateway API](https://gateway-api.sigs.k8s.io/guides/) implementation and use it.
+These still apply, as they did upstream: do not use ingress-nginx in multi-tenant clusters. It assumes that
+whoever can create Ingress objects is an administrator of the cluster (see the
+[FAQ](https://kubernetes.github.io/ingress-nginx/faq/#faq)).
 
-Do not use in multi-tenant Kubernetes production installations. This project assumes that users that can create Ingress objects are administrators of the cluster. See the [FAQ](https://kubernetes.github.io/ingress-nginx/faq/#faq) for more.
+## Dynamic modules
 
-## Troubleshooting
+The nginx in the base image carries patches that change some of its internal structures, and every
+dynamic module in the image is compiled against them. A third-party module built against a stock nginx of
+the same version may not be compatible: build it against `images/nginx/rootfs` of this repository.
 
-If you encounter issues, review the [troubleshooting docs](docs/troubleshooting.md),
-[search for an issue](https://github.com/kubernetes/ingress-nginx/issues), or talk to us on the
-[#ingress-nginx-users channel](https://kubernetes.slack.com/messages/ingress-nginx-users) on the Kubernetes Slack server.
+## Documentation
 
-## Changelog
-
-See [the list of releases](https://github.com/kubernetes/ingress-nginx/releases) for all changes.
-For detailed changes for each release, please check the [changelog-$version.md](./changelog) file for the release version.
-For detailed changes on the `ingress-nginx` helm chart, please check the changelog folder for a specific version.
-[CHANGELOG-$current-version.md](./charts/ingress-nginx/changelog) file.
-
-### Supported Versions table
-
-Supported versions for the ingress-nginx project mean that we have completed E2E tests, and they are passing for
-the versions listed. Ingress-Nginx versions **may** work on older versions, but the project does not make that guarantee.
-
-| Supported | Ingress-NGINX version | k8s supported version         | Alpine Version | Nginx Version | Helm Chart Version |
-| :-------: | --------------------- | ----------------------------- | -------------- | ------------- | ------------------ |
-|    🔄     | **v1.15.1**           | 1.35, 1.34, 1.33, 1.32, 1.31  | 3.23.3         | 1.27.1        | 4.15.1             |
-|    🔄     | **v1.15.0**           | 1.35, 1.34, 1.33, 1.32, 1.31  | 3.23.3         | 1.27.1        | 4.15.0             |
-|    🔄     | **v1.14.5**           | 1.34, 1.33, 1.32, 1.31, 1.30  | 3.23.3         | 1.27.1        | 4.14.5             |
-|    🔄     | **v1.14.4**           | 1.34, 1.33, 1.32, 1.31, 1.30  | 3.23.3         | 1.27.1        | 4.14.4             |
-|    🔄     | **v1.14.3**           | 1.34, 1.33, 1.32, 1.31, 1.30  | 3.23.2         | 1.27.1        | 4.14.3             |
-|    🔄     | **v1.14.2**           | 1.34, 1.33, 1.32, 1.31, 1.30  | 3.23.2         | 1.27.1        | 4.14.2             |
-|    🔄     | **v1.14.1**           | 1.34, 1.33, 1.32, 1.31, 1.30  | 3.22.2         | 1.27.1        | 4.14.1             |
-|    🔄     | **v1.14.0**           | 1.34, 1.33, 1.32, 1.31, 1.30  | 3.22.2         | 1.27.1        | 4.14.0             |
-|    🔄     | **v1.13.9**           | 1.33, 1.32, 1.31, 1.30, 1.29  | 3.23.3         | 1.27.1        | 4.13.9             |
-|    🔄     | **v1.13.8**           | 1.33, 1.32, 1.31, 1.30, 1.29  | 3.23.3         | 1.27.1        | 4.13.8             |
-|    🔄     | **v1.13.7**           | 1.33, 1.32, 1.31, 1.30, 1.29  | 3.23.2         | 1.27.1        | 4.13.7             |
-|    🔄     | **v1.13.6**           | 1.33, 1.32, 1.31, 1.30, 1.29  | 3.23.2         | 1.27.1        | 4.13.6             |
-|    🔄     | **v1.13.5**           | 1.33, 1.32, 1.31, 1.30, 1.29  | 3.22.2         | 1.27.1        | 4.13.5             |
-|    🔄     | **v1.13.4**           | 1.33, 1.32, 1.31, 1.30, 1.29  | 3.22.2         | 1.27.1        | 4.13.4             |
-|    🔄     | **v1.13.3**           | 1.33, 1.32, 1.31, 1.30, 1.29  | 3.22.1         | 1.27.1        | 4.13.3             |
-|    🔄     | **v1.13.2**           | 1.33, 1.32, 1.31, 1.30, 1.29  | 3.22.1         | 1.27.1        | 4.13.2             |
-|    🔄     | **v1.13.1**           | 1.33, 1.32, 1.31, 1.30, 1.29  | 3.22.1         | 1.27.1        | 4.13.1             |
-|    🔄     | **v1.13.0**           | 1.33, 1.32, 1.31, 1.30, 1.29  | 3.22.0         | 1.27.1        | 4.13.0             |
-|           | v1.12.8               | 1.32, 1.31, 1.30, 1.29, 1.28  | 3.22.2         | 1.25.5        | 4.12.8             |
-|           | v1.12.7               | 1.32, 1.31, 1.30, 1.29, 1.28  | 3.22.1         | 1.25.5        | 4.12.7             |
-|           | v1.12.6               | 1.32, 1.31, 1.30, 1.29, 1.28  | 3.22.1         | 1.25.5        | 4.12.6             |
-|           | v1.12.5               | 1.32, 1.31, 1.30, 1.29, 1.28  | 3.22.1         | 1.25.5        | 4.12.5             |
-|           | v1.12.4               | 1.32, 1.31, 1.30, 1.29, 1.28  | 3.22.0         | 1.25.5        | 4.12.4             |
-|           | v1.12.3               | 1.32, 1.31, 1.30, 1.29, 1.28  | 3.21.3         | 1.25.5        | 4.12.3             |
-|           | v1.12.2               | 1.32, 1.31, 1.30, 1.29, 1.28  | 3.21.3         | 1.25.5        | 4.12.2             |
-|           | v1.12.1               | 1.32, 1.31, 1.30, 1.29, 1.28  | 3.21.3         | 1.25.5        | 4.12.1             |
-|           | v1.12.0               | 1.32, 1.31, 1.30, 1.29, 1.28  | 3.21.0         | 1.25.5        | 4.12.0             |
-|           | v1.12.0-beta.0        | 1.32, 1.31, 1.30, 1.29, 1.28  | 3.20.3         | 1.25.5        | 4.12.0-beta.0      |
-|           | v1.11.8               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.22.0         | 1.25.5        | 4.11.8             |
-|           | v1.11.7               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.21.3         | 1.25.5        | 4.11.7             |
-|           | v1.11.6               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.21.3         | 1.25.5        | 4.11.6             |
-|           | v1.11.5               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.21.3         | 1.25.5        | 4.11.5             |
-|           | v1.11.4               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.21.0         | 1.25.5        | 4.11.4             |
-|           | v1.11.3               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.20.3         | 1.25.5        | 4.11.3             |
-|           | v1.11.2               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.20.0         | 1.25.5        | 4.11.2             |
-|           | v1.11.1               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.20.0         | 1.25.5        | 4.11.1             |
-|           | v1.11.0               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.20.0         | 1.25.5        | 4.11.0             |
-|           | v1.10.6               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.21.0         | 1.25.5        | 4.10.6             |
-|           | v1.10.5               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.20.3         | 1.25.5        | 4.10.5             |
-|           | v1.10.4               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.20.0         | 1.25.5        | 4.10.4             |
-|           | v1.10.3               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.20.0         | 1.25.5        | 4.10.3             |
-|           | v1.10.2               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.20.0         | 1.25.5        | 4.10.2             |
-|           | v1.10.1               | 1.30, 1.29, 1.28, 1.27, 1.26  | 3.19.1         | 1.25.3        | 4.10.1             |
-|           | v1.10.0               | 1.29, 1.28, 1.27, 1.26        | 3.19.1         | 1.25.3        | 4.10.0             |
-|           | v1.9.6                | 1.29, 1.28, 1.27, 1.26, 1.25  | 3.19.0         | 1.21.6        | 4.9.1              |
-|           | v1.9.5                | 1.28, 1.27, 1.26, 1.25        | 3.18.4         | 1.21.6        | 4.9.0              |
-|           | v1.9.4                | 1.28, 1.27, 1.26, 1.25        | 3.18.4         | 1.21.6        | 4.8.3              |
-|           | v1.9.3                | 1.28, 1.27, 1.26, 1.25        | 3.18.4         | 1.21.6        | 4.8.*              |
-|           | v1.9.1                | 1.28, 1.27, 1.26, 1.25        | 3.18.4         | 1.21.6        | 4.8.*              |
-|           | v1.9.0                | 1.28, 1.27, 1.26, 1.25        | 3.18.2         | 1.21.6        | 4.8.*              |
-|           | v1.8.4                | 1.27, 1.26, 1.25, 1.24        | 3.18.2         | 1.21.6        | 4.7.*              |
-|           | v1.7.1                | 1.27, 1.26, 1.25, 1.24        | 3.17.2         | 1.21.6        | 4.6.*              |
-|           | v1.6.4                | 1.26, 1.25, 1.24, 1.23        | 3.17.0         | 1.21.6        | 4.5.*              |
-|           | v1.5.1                | 1.25, 1.24, 1.23              | 3.16.2         | 1.21.6        | 4.4.*              |
-|           | v1.4.0                | 1.25, 1.24, 1.23, 1.22        | 3.16.2         | 1.19.10†      | 4.3.0              |
-|           | v1.3.1                | 1.24, 1.23, 1.22, 1.21, 1.20  | 3.16.2         | 1.19.10†      | 4.2.5              |
-
-See [Updating NGINX-Ingress to use the stable Ingress API (July 26, 2021)](https://kubernetes.io/blog/2021/07/26/update-with-ingress-nginx/)
-to upgrade to the stable Ingress API before upgrading to Kubernetes 1.22.
+`docs/` is the upstream documentation, carried over; it does not describe the changes above. The commit
+messages do.
 
 ## License
 
-[Apache License 2.0](https://github.com/kubernetes/ingress-nginx/blob/main/LICENSE)
+Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). The images contain third-party software
+under its own licenses.
+
+NGINX is a registered trademark of F5, Inc. Kubernetes is a registered trademark of The Linux Foundation.
