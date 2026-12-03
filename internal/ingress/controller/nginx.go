@@ -672,6 +672,8 @@ Error: %v
 		// xbp patch 0005: keep the rejected configuration and the nginx -t output at
 		// fixed paths instead of one temp file per failed attempt (every retry left ~1.5 MB in /tmp/nginx).
 		saveFailedConfig(cfg, oe)
+		// xbp patch 0006: a Warning event on the Ingress behind the failing line.
+		n.reportRejection(cfg, string(out), tmpfile.Name())
 		os.Remove(tmpfile.Name())
 		return errors.New(oe)
 	}
