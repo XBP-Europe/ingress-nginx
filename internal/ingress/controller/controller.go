@@ -385,6 +385,11 @@ func (n *NGINXController) CheckIngress(ing *networking.Ingress) error {
 		}
 	}
 
+	// xbp patch 0016: a path nginx would refuse as a location regex
+	if err := inspector.ValidateRegexPaths(ing); err != nil {
+		return fmt.Errorf("ingress contains invalid paths: %w", err)
+	}
+
 	var arrayBadWords []string
 
 	if cfg.AnnotationValueWordBlocklist != "" {
