@@ -958,6 +958,15 @@ func (s *k8sStore) syncIngress(ing *networkingv1.Ingress) {
 		}
 	}
 
+	// xbp patch 0016: created past the webhook (or before this version), such a path would
+	// make nginx refuse every configuration; keep the Ingress's last valid version, as for the blocklist above.
+	if err := inspector.ValidateRegexPaths(ing); err != nil {
+		klog.Warningf("skipping ingress %s: %s", key, err)
+		s.recorder.Eventf(ing, corev1.EventTypeWarning, "InvalidRegexPath",
+			"%v; the controller keeps this Ingress's last valid version (none after a restart)", err)
+		return
+	}
+
 	ing.Spec.DeepCopyInto(&copyIng.Spec)
 	ing.Status.DeepCopyInto(&copyIng.Status)
 
