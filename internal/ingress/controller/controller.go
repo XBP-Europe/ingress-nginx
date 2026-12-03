@@ -228,7 +228,7 @@ func (n *NGINXController) syncIngress(interface{}) error {
 			n.metricCollector.ConfigSuccess(hash, false)
 			n.lastConfigSuccess = false
 			klog.Errorf("Unexpected failure reloading the backend:\n%v", err)
-			n.recorder.Eventf(k8s.IngressPodDetails, apiv1.EventTypeWarning, "RELOAD", fmt.Sprintf("Error reloading NGINX: %v", err))
+			n.recorder.Eventf(k8s.IngressPodDetails, apiv1.EventTypeWarning, "RELOAD", "Error reloading NGINX: %v", err)
 			// xbp patch 0009: nginx keeps the last good configuration; let its backends
 			// follow their pods anyway (returning here skipped configureDynamically for every backend).
 			n.syncEndpointsOfRunningConfig(pcfg)
