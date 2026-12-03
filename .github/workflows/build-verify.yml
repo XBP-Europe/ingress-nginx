@@ -1,0 +1,73 @@
+# Build and verify every change: the nginx base and the controller for amd64 and arm64 (native runners),
+# with every check of distribution/build-ingress-nginx.sh (versions, modules, CRS, GeoIP, nginx -t on the
+# smoke snapshot, Trivy, govulncheck), and the kind smoke test on amd64. Nothing is pushed.
+name: build-verify
+
+on:
+  pull_request:
+  push:
+    # update/*: a rebase onto a new base, built here before it replaces a release-* branch
+    branches: [main, "release-*", "update/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-verify-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: lint
+        run: distribution/lint.sh
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # the build checks TAG against the nearest controller-v* tag
+          fetch-depth: 0
+          persist-credentials: false
+      - name: free disk space
+        # the nginx base build needs about 15 GB; hosted runners start with roughly 14 GB free
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker system prune -af >/dev/null
+          df -h / /var/lib/docker
+      - name: build and verify
+        env:
+          # authenticated git fetches in the base build (GitHub limits anonymous ones per IP); a read-only
+          # token, and only for pushes, never for pull request code
+          GITHUB_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        run: |
+          distribution/build-ingress-nginx.sh --arch "${{ matrix.arch }}" \
+            --work-dir "$RUNNER_TEMP/work" --report-dir "$RUNNER_TEMP/reports"
+      - name: smoke test in kind
+        if: matrix.arch == 'amd64'
+        run: |
+          image="localhost/ingress-nginx/controller:$(cat TAG)-dev.g$(git rev-parse HEAD | cut -c1-8)"
+          distribution/smoke/fetch-tools.sh "$RUNNER_TEMP/bin"
+          PATH="$RUNNER_TEMP/bin:$PATH" KIND="$RUNNER_TEMP/bin/kind" distribution/smoke/kind-smoke.sh "$image"
+      - name: reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports-${{ matrix.arch }}
+          path: ${{ runner.temp }}/reports
+          if-no-files-found: ignore
