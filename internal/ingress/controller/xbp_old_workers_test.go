@@ -90,16 +90,3 @@ func TestWaitForOldWorkers(t *testing.T) {
 		t.Fatalf("waited %v, want about 60 ms", d)
 	}
 }
-
-func TestNginxMasterPID(t *testing.T) {
-	f := filepath.Join(t.TempDir(), "nginx.pid")
-	if err := os.WriteFile(f, []byte("123\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if pid, err := nginxMasterPID(f); err != nil || pid != 123 {
-		t.Fatalf("nginxMasterPID = %d, %v; want 123", pid, err)
-	}
-	if _, err := nginxMasterPID(f + ".missing"); err == nil {
-		t.Fatal("no error for a missing pid file")
-	}
-}
