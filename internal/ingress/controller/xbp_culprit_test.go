@@ -40,6 +40,14 @@ const culpritConfig = `http {
 			proxy_redirect off;
 			proxy_redirect off;
 		}
+		location ~* "^/zzbad(" {
+			set $namespace      "ns1";
+			set $ingress_name   "regex";
+			set $service_name   "svc";
+		}
+		location ~* "^/_auth-bad(" {
+			internal;
+		}
 	}
 	## end server a.example.com
 	proxy_http_level_line;
@@ -85,6 +93,9 @@ func TestLocateRejection(t *testing.T) {
 		{"auxiliary auth location", "auth_snippet_line", 1, "a.example.com", "", ""},
 		{"http level", "proxy_http_level_line", 1, "", "", ""},
 		{"catch-all server", "bad_directive", 1, "_", "ns2", "catch-all"},
+		// 0015: nginx names the location line itself for an invalid regex path
+		{"regex path: the location line", `location ~* "^/zzbad("`, 1, "a.example.com", "ns1", "regex"},
+		{"auxiliary location line: host level", `location ~* "^/_auth-bad("`, 1, "a.example.com", "", ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
