@@ -76,6 +76,11 @@ const (
 	configGenerationPath        = "/xbp-config-generation"
 	// With ModSecurity + CRS the master parses for ~10 s; allow for a slow node.
 	reloadConfirmTimeout = 120 * time.Second
+
+	// xbp patch 0005: reload diagnostics at fixed paths (one copy each, overwritten).
+	lastFailedConfigPath = "/tmp/nginx/xbp-last-failed.conf"
+	lastFailedReasonPath = "/tmp/nginx/xbp-last-failed.txt"
+	lastGoodConfigPath   = "/tmp/nginx/xbp-last-good.conf"
 )
 
 // NewNGINXController creates a new NGINX Ingress controller.
@@ -664,6 +669,10 @@ Error: %v
 -------------------------------------------------------------------------------
 `, err, string(out))
 
+		// xbp patch 0005: keep the rejected configuration and the nginx -t output at
+		// fixed paths instead of one temp file per failed attempt (every retry left ~1.5 MB in /tmp/nginx).
+		saveFailedConfig(cfg, oe)
+		os.Remove(tmpfile.Name())
 		return errors.New(oe)
 	}
 
@@ -764,7 +773,11 @@ func (n *NGINXController) OnUpdate(ingressCfg ingress.Configuration) error {
 	// success is real, a rejection is a failed reload (metric, event, alert), and the next change cannot
 	// be written while the master still parses this one.
 	if err := waitForConfigGeneration(generation, reloadConfirmTimeout); err != nil {
+		saveFailedConfig(content, err.Error())
 		return err
+	}
+	if err := writeFileAtomic(lastGoodConfigPath, content, file.ReadWriteByUser); err != nil {
+		klog.Warningf("Could not keep a copy of the running configuration: %v", err)
 	}
 	klog.InfoS("NGINX runs the new configuration", "generation", generation, "took", time.Since(start).Round(time.Millisecond).String())
 
@@ -825,6 +838,20 @@ func writeFileAtomic(path string, data []byte, perm fs.FileMode) error {
 		return fmt.Errorf("writing %v: %w", path, err)
 	}
 	return nil
+}
+
+// saveFailedConfig keeps the last configuration NGINX rejected and why (xbp patch 0005):
+// /tmp/nginx/xbp-last-failed.conf and .txt; /tmp/nginx/xbp-last-good.conf is the last confirmed one.
+func saveFailedConfig(content []byte, reason string) {
+	if err := writeFileAtomic(lastFailedConfigPath, content, file.ReadWriteByUser); err != nil {
+		klog.Warningf("Could not keep the rejected configuration: %v", err)
+		return
+	}
+	msg := fmt.Sprintf("%v\n%v\n", time.Now().UTC().Format(time.RFC3339), strings.TrimSpace(reason))
+	if err := writeFileAtomic(lastFailedReasonPath, []byte(msg), file.ReadWriteByUser); err != nil {
+		klog.Warningf("Could not keep the reason for the rejected configuration: %v", err)
+	}
+	klog.Warningf("Rejected NGINX configuration kept in %v (reason in %v)", lastFailedConfigPath, lastFailedReasonPath)
 }
 
 // signalReload sends SIGHUP to the NGINX master (xbp patch 0004).
