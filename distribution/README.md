@@ -1,0 +1,110 @@
+# Build and test tooling
+
+Everything here works on an **exact commit** of this repository (`--commit REV`, default `HEAD`): the
+scripts stage `git archive <commit>` and patch nothing. Uncommitted changes are neither built nor tested.
+
+| Path | What |
+|---|---|
+| [`build-ingress-nginx.sh`](build-ingress-nginx.sh) | builds the nginx base and the controller image, verifies and scans them |
+| [`go-image`](go-image) | the golang build image, pinned by digest (must match `GOLANG_VERSION`) |
+| [`geoip/`](geoip/) | downloads and checks the DB-IP country database every controller image carries |
+| [`certgen/`](certgen/) | builds `kube-webhook-certgen` |
+| [`chart/`](chart/README.md) | the Helm chart overlay (product defaults) and its build |
+| [`smoke/`](smoke/) | smoke test in kind with synthetic inputs, and the `nginx -t` snapshot check |
+| [`e2e/`](e2e/), [`nginx-tests/`](nginx-tests/), [`lua-tests/`](lua-tests/), [`crs-tests/`](crs-tests/), [`perf/`](perf/) | the other test suites |
+| [`check-updates.sh`](check-updates.sh) | reports newer upstream releases of everything pinned |
+| [`lint.sh`](lint.sh) | ShellCheck, YAML and JSON syntax of this directory and `.github/` |
+
+Requirements: Docker with buildx, git, make, curl, gpg, python3; about 15 GB free for Docker.
+
+## Build
+
+```bash
+distribution/build-ingress-nginx.sh --verify-only               # stage HEAD, verify every pinned source
+distribution/build-ingress-nginx.sh                             # build both images locally (long: compiles nginx)
+distribution/build-ingress-nginx.sh --base-image REF            # controller only, on an existing base (minutes)
+distribution/build-ingress-nginx.sh --arch arm64                # arm64 images (tags -arm64; QEMU on amd64)
+distribution/build-ingress-nginx.sh --registry REG --revision dev --push   # push a dev build
+```
+
+| Step | What | Fails when |
+|---|---|---|
+| 1 preflight | tools, free space, registry credentials (`--push`), that `linux/<arch>` containers run | a tool or credentials are missing |
+| 2 source | stages the commit; reads `TAG` (checked against the nearest `controller-v*` tag), `images/nginx/TAG`, `GOLANG_VERSION` and `go-image` | the versions disagree |
+| 3 sources | downloads every archive the base build fetches, checks its sha256, PGP-verifies nginx; warns when the golang image or Go has moved on | a checksum or signature differs |
+| 4 base | builds the nginx base from `images/nginx/rootfs`; its git fetches retry, and use `GITHUB_TOKEN` or `gh auth token` when present (BuildKit secret: GitHub limits anonymous git per IP) | the compile fails |
+| 5 controller | `make build` (Go, cross-compiled for `--arch`) and `make image` on that base, then one layer with the GeoIP database and the labels of the commit | |
+| 6 verify | controller release and build; architecture of the image and its Go binaries; exact nginx, libmodsecurity and Go versions; ModSecurity and the CRS load (every rule file included); the same PCRE in nginx and ModSecurity; every dynamic module loads and `ldd` finds every library; OpenTelemetry traces; `drop-alias-root`; no GNU `patch`; GeoIP lookups; `nginx -t` on the smoke snapshot | any of them |
+| 7 scan | Trivy (report and CycloneDX SBOM in `--report-dir`), govulncheck on the three Go binaries | a fixable HIGH/CRITICAL finding or a reachable Go vulnerability, unless `--allow-findings` (trials) |
+| 8 push | `--push`: base, then the controller built on the base **by digest** | a release tag exists already |
+
+`--work-dir` (default `distribution/work/`) holds the staged source with the Go caches the build container
+leaves (root-owned); in CI keep it outside the checkout. `TRIVY_CACHE` (env) keeps Trivy's database between
+runs. To test the push path without a real registry: `docker run -d -p 127.0.0.1:5000:5000 registry:2` and
+`--registry localhost:5000/ingress-nginx --revision dev --push`.
+
+### Tags and labels
+
+| Tag | Example | Meaning |
+|---|---|---|
+| dev build | `controller:v1.15.19-dev.g1a2b3c4d` | any build of a commit (`--revision dev`, the default) |
+| release | `controller:v1.15.19-xbp.15` | one release (a build or an OS/GeoIP refresh); never moves |
+| base image | `nginx:v2.2.26-xbp.15` | `<images/nginx/TAG>-<revision>` of the build that built it |
+
+What is inside is in labels, not in the tag: `org.opencontainers.image.source` and `.revision` name this
+repository and the commit, `.version` the release tag; the GeoIP database has
+`eu.xbp-europe.geoip.{source,release,sha256}`.
+
+### GeoIP database
+
+DB-IP's free "IP to Country Lite" (CC BY 4.0) uses MaxMind's record layout, so the controller's GeoIP2
+integration loads it under the GeoLite2 name: `use-geoip2: "true"` and `--maxmind-edition-ids=GeoLite2-Country`
+(the chart overlay sets both), no MaxMind key, nothing downloaded at pod start. nginx then has
+`$geoip2_country_code` and the other country variables for `$remote_addr`.
+
+- Every build adds it as one layer (`geoip/fetch-dbip.sh`: month, link and SHA1 from DB-IP's download page;
+  SHA1, MaxMind metadata marker, "DBIP"/"Country" and size checked). It changes monthly, so it is the one
+  input not pinned in the repository.
+- `geoip/check-lookup.sh IMAGE` looks up fixed addresses with the image's own nginx; a wrong answer fails
+  the build.
+- **An image without the database must never run with `use-geoip2`:** the controller then disables GeoIP2,
+  and every snippet that uses `$geoip2_country_code` makes the whole configuration invalid. `--no-geoip` is
+  for offline trials only.
+- Pages that use the data must credit DB-IP ("IP Geolocation by DB-IP", https://db-ip.com).
+
+## Tests
+
+Each script's header has its options; results go to the script's `work/` directory (git-ignored).
+
+| Script | What | Needs |
+|---|---|---|
+| `smoke/kind-smoke.sh IMAGE` | the chart with this overlay in kind, the synthetic inputs in `smoke/inputs/`; routing, headers, cookies, GeoIP, ModSecurity, client certificates, reloads, a rejected snippet, recovery, and the checks of our controller changes; the generated `nginx.conf` must equal `smoke/snapshots/nginx.conf` (`UPDATE_SNAPSHOT=1` after a reviewed change) | kind, kubectl, helm (`smoke/fetch-tools.sh DIR` fetches pinned ones) |
+| `smoke/nginx-t-snapshot.sh IMAGE` | `nginx -t` on the snapshot in the image, no cluster (step 6 of the build) | Docker |
+| `e2e/run-e2e.sh CONTROLLER BASE` | the repository's e2e suite (`test/e2e`) in kind; passes only when exactly the tests in `e2e/known-failures.txt` fail | kind |
+| `nginx-tests/run-nginx-tests.sh` | nginx's own test suite against the commit's nginx and patch series, built with AddressSanitizer | Docker |
+| `lua-tests/run-lua-tests.sh` | the Lua unit tests (`rootfs/etc/nginx/lua/test`) | Docker |
+| `crs-tests/run-crs-tests.sh IMAGE` | OWASP CRS's regression suite (go-ftw) against the image's libmodsecurity and rules | Docker |
+| `perf/run-perf.sh IMAGE…` | reload times, throughput and memory of images compared in kind | kind, kubectl, helm |
+| `certgen/build-certgen.sh` | builds `kube-webhook-certgen`, gated on Trivy and govulncheck | Docker |
+| `check-updates.sh` | newer releases and known vulnerabilities of everything the commit pins | network |
+
+## Notes for Ingress authors
+
+- **Snippets** are allowed, but one invalid snippet makes nginx refuse the whole new configuration: no
+  change to any host goes live until it is removed. The Ingress behind it gets a Warning event
+  (`kubectl describe ingress NAME`), and every controller pod keeps the rejected configuration and the
+  reason in `/tmp/nginx/xbp-last-failed.conf` and `.txt`, next to the last good one
+  (`/tmp/nginx/xbp-last-good.conf`). A `modsecurity-snippet` replaces the base `modsecurity.conf`: include
+  it first.
+- **HTTP/2 to a backend** (`proxy-http-version: "2"`, h2c): every Ingress of one backend Service must use
+  the same version and switch in one change; they share nginx's keep-alive pool per backend address, and
+  mixed versions break each other. No websockets over h2c.
+- **Rate limits** (`limit-rps`, `limit-connections`) count per controller pod.
+- **GeoIP rules** must exempt private and pod addresses, and pages that show the result must credit DB-IP.
+- **A change is live** when every controller pod has logged `NGINX runs the new configuration`.
+
+## Moving to a new Chainguard release
+
+Rebase this branch onto the new `controller-v*` tag, resolve conflicts in the files our commits change, update
+`TAG`, then run `build-ingress-nginx.sh --verify-only` and the full build and test suites. A checksum
+mismatch **without** a version bump means an archive changed under its URL: investigate before building.

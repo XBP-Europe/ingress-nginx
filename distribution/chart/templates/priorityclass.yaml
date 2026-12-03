@@ -1,0 +1,18 @@
+{{- /* distribution/chart overlay: the controller's own PriorityClass */ -}}
+{{- if .Values.xbp.priorityClass.create }}
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: {{ .Values.xbp.priorityClass.name }}
+  annotations:
+    # never deleted by Helm (e.g. a rollback to a chart without it): pods that reference a missing
+    # PriorityClass are rejected at admission, so a rollback would get stuck
+    helm.sh/resource-policy: keep
+  labels:
+    {{- include "ingress-nginx.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+value: {{ .Values.xbp.priorityClass.value | int }}
+preemptionPolicy: Never
+globalDefault: false
+description: {{ .Values.xbp.priorityClass.description | quote }}
+{{- end }}
