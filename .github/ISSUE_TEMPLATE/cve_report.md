@@ -1,20 +1,19 @@
 ---
-name: CVE Finding Report
-about: CVE reporting for ingress-nginx
+name: Known CVE in an image
+about: A scanner reports a published CVE in a component of our images
 title: ''
-labels: kind/bug
-assignees:
-    - Gacko
-    - strongjz
+labels: ''
+assignees: ''
 ---
 
-<!-- if you found something that impacts directly ingress-nginx and
-is not a public CVE yet, please reach out security@kubernetes.io" -->
+<!-- For a vulnerability that is not public yet, do not open an issue: report it
+privately (see SECURITY.md). -->
 
-<!-- What scanner and version reported the CVE? -->
+<!-- Which image and tag or digest did you scan? -->
 
-<!-- What CVE was reported in the scanner findings? -->
+<!-- Which scanner and version reported the CVE, and which CVE? -->
 
-<!-- What versions of the controller did you test with?  -->
+<!-- Which package or file does it report, and in which version? -->
 
-<!-- Please provider other details that will help us determine the severity of the issue -->
+<!-- Anything that affects the severity for ingress-nginx (is the code reachable
+in the controller's configuration?) -->

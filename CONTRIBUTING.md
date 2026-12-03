@@ -1,48 +1,31 @@
-# Contributing Guidelines
+# Contributing
 
-Read the following guide if you're interested in contributing to Ingress. [Make Ingress-Nginx Work for you, and the Community](https://youtu.be/GDm-7BlmPPg) from KubeCon Europe 2018 is a great video to get you started!!
+Issues and pull requests are welcome. We handle them on a best-effort basis.
 
-Note that this guide refers to contributing to actual sources of the repository. If you interested in contributing through issue triaging, have a look at [this guide](./ISSUE_TRIAGE.md).
+## Developer Certificate of Origin
 
-## Contributor License Agreements
+Every commit must be signed off: by adding a `Signed-off-by:` line (`git commit -s`) you certify the
+[Developer Certificate of Origin 1.1](https://developercertificate.org/) for that commit. The sign-off must
+name the commit's author (name and email). A check on every pull request enforces this. There is no CLA.
 
-This project is [being retired](https://www.kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/), so only a [very limited set of patches will be accepted](https://www.kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/#current-state-and-next-steps). Before we can take them, we have to jump a couple of legal hurdles.
+## Where a change belongs
 
-Please fill out either the individual or corporate Contributor License Agreement (CLA).
+- **Controller fixes that are not specific to this distribution** belong in
+  [`chainguard-forks/ingress-nginx`](https://github.com/chainguard-forks/ingress-nginx) first; we pick them
+  up when we move to a new release of it. If you need one here sooner, open the pull request there and
+  link it here.
+- **Here:** the nginx base image (`images/nginx/rootfs/`), the build and test tooling, and fixes we carry
+  ourselves.
 
-  * If you are an individual writing original source code and you're sure you own the intellectual property, then you'll need to sign an [individual CLA](https://identity.linuxfoundation.org/projects/cncf).
-  * If you work for a company that wants to allow you to contribute your work, then you'll need to sign a [corporate CLA](https://identity.linuxfoundation.org/node/285/organization-signup).
+## Pull requests
 
-Follow either of the two links above to access the appropriate CLA and instructions for how to sign and return it. Once we receive it, we'll be able to accept your pull requests.
+- Target `main`; we carry the change to the release branches.
+- One logical change per commit. The message says what changed and why, and how you tested it; the subject
+  follows the history (`fix(controller): …`, `build(nginx): …`).
+- Go code is formatted with `gofmt`; tests sit beside the code (`*_test.go`). Add a test for a fix.
+- Fill in the pull request template.
+- Workflow runs of first-time contributors start after a maintainer approves them.
 
-***NOTE***: Only original source code from you and other people that have signed the CLA can be accepted into the main repository.
+## Security issues
 
-## Contributing a Patch
-
-1. If you haven't already done so, sign a Contributor License Agreement (see details above).
-1. Read the [Ingress development guide](docs/developer-guide/getting-started.md).
-1. Fork the desired repo, develop and test your code changes.
-1. Submit a pull request.
-
-All changes must be code reviewed. Coding conventions and standards are explained in the official [developer docs](https://github.com/kubernetes/community/tree/master/contributors/devel). Expect reviewers to request that you avoid common [go style mistakes](https://github.com/golang/go/wiki/CodeReviewComments) in your PRs.
-
-Note that new feature work will not be accepted.
-
-### Merge Approval
-
-Ingress Nginx collaborators may add "/lgtm" (Looks Good To Me) to indicate that a PR is acceptable. Any change requires at least one LGTM.  No pull requests can be merged until at least one Ingress Nginx collaborator signs off with an LGTM. Adding the "/lgtm" comment result in the prow bot adding the `lgtm` label. Note that a pull request still needs an `approve` label from one of the owners.
-
-Reviewers or members who want to become reviewers according to the [k8s membership ladder](https://github.com/kubernetes/community/blob/master/community-membership.md), could actively search for [pull requests that need a review](https://github.com/kubernetes/ingress-nginx/pulls?q=is%3Aopen+is%3Apr+label%3Atriage%2Faccepted).
-
-## Support Channels
-
-Whether you are a user or contributor, official support channels include:
-
-- GitHub issues: https://github.com/kubernetes/ingress-nginx/issues/new
-- Slack: kubernetes-users room in the [Kubernetes Slack](http://slack.kubernetes.io/)
-- Post: [Kubernetes Forum](https://discuss.kubernetes.io)
-
-Before opening a new issue or submitting a new pull request, it's helpful to search the project - it's likely that another user has already reported the issue you're facing, or it's a known issue that we're already aware of.
-
-## New Contributor Tips
-If you're a new contributor, you can follow the [New Contributor Tips guide](NEW_CONTRIBUTOR.md)
+Not as issues or pull requests: see [SECURITY.md](SECURITY.md).

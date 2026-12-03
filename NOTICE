@@ -1,0 +1,17 @@
+XBP Europe ingress-nginx distribution
+Copyright The XBP Europe ingress-nginx distribution authors.
+
+This product is based on chainguard-forks/ingress-nginx
+(https://github.com/chainguard-forks/ingress-nginx), which is based on
+kubernetes/ingress-nginx (https://github.com/kubernetes/ingress-nginx),
+Copyright The Kubernetes Authors. Both are licensed under the Apache License,
+Version 2.0 (see LICENSE).
+
+The nginx patches in images/nginx/rootfs/patches/ are derived from the nginx
+patches of OpenResty (https://github.com/openresty/openresty).
+
+Container images built from this repository contain third-party software under
+its own licenses; the license report published with each release lists every
+component. The controller images contain the DB-IP "IP to Country Lite"
+database, licensed under CC BY 4.0: IP Geolocation by DB-IP
+(https://db-ip.com).
