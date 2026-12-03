@@ -1,0 +1,15 @@
+(the 1.31.9 series, unchanged for nginx 1.31.10, which changes none of the patched files; regenerated for nginx 1.31.9 from the 1.31.8 series, same changed lines, against the ingress-nginx patch selection: exact context, no offset/fuzz)
+
+diff --git a/auto/cc/conf b/auto/cc/conf
+index ba31cb8..7856c1b 100644
+--- a/auto/cc/conf
++++ b/auto/cc/conf
+@@ -144,7 +144,7 @@ fi
+ CFLAGS="$CFLAGS $NGX_CC_OPT"
+ NGX_TEST_LD_OPT="$NGX_LD_OPT"
+ 
+-if [ "$NGX_PLATFORM" != win32 ]; then
++if [ 1 ]; then
+ 
+     if test -n "$NGX_LD_OPT"; then
+         ngx_feature=--with-ld-opt=\"$NGX_LD_OPT\"
