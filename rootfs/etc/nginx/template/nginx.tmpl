@@ -1292,12 +1292,20 @@ stream {
             {{ $proxySetHeader }} ssl-client-issuer-dn   $ssl_client_i_dn;
             {{ end }}
 
+            {{- /* HTTP/2 to the backend: Connection and Upgrade are connection-specific and forbidden in HTTP/2
+                 (RFC 9113 8.2.2); nginx would forward them and WildFly rejects the stream (502). Empty values are
+                 not sent. No websockets over h2c (xbp patch 0003) */}}
+            {{ if and (eq $location.Proxy.ProxyHTTPVersion "2") (not (or $location.IsDefBackend (eq $location.Backend "upstream-default-backend"))) }}
+            {{ $proxySetHeader }}                        Upgrade           "";
+            {{ $proxySetHeader }}                        Connection        "";
+            {{ else }}
             # Allow websocket connections
             {{ $proxySetHeader }}                        Upgrade           $http_upgrade;
             {{ if $location.Connection.Enabled}}
             {{ $proxySetHeader }}                        Connection        {{ $location.Connection.Header }};
             {{ else }}
             {{ $proxySetHeader }}                        Connection        $connection_upgrade;
+            {{ end }}
             {{ end }}
 
             {{ $proxySetHeader }} X-Request-ID           $req_id;
