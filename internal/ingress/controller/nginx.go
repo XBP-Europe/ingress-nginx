@@ -70,6 +70,12 @@ import (
 const (
 	tempNginxPattern = "nginx-cfg"
 	emptyUID         = "-1"
+
+	// xbp patch 0004: reload confirmation.
+	configGenerationPlaceholder = "XBP_CONFIG_GENERATION"
+	configGenerationPath        = "/xbp-config-generation"
+	// With ModSecurity + CRS the master parses for ~10 s; allow for a slow node.
+	reloadConfirmTimeout = 120 * time.Second
 )
 
 // NewNGINXController creates a new NGINX Ingress controller.
@@ -684,6 +690,9 @@ func (n *NGINXController) OnUpdate(ingressCfg ingress.Configuration) error {
 	if err != nil {
 		return err
 	}
+	// xbp patch 0004: a generation per reload, answered by the workers that run it.
+	generation := strconv.FormatInt(time.Now().UnixNano(), 10)
+	content = bytes.Replace(content, []byte(configGenerationPlaceholder), []byte(generation), 1)
 
 	err = n.createLuaConfig(&cfg)
 	if err != nil {
@@ -736,15 +745,28 @@ func (n *NGINXController) OnUpdate(ingressCfg ingress.Configuration) error {
 		}
 	}
 
-	err = os.WriteFile(cfgPath, content, file.ReadWriteByUser)
+	// xbp patch 0004: the master parses nginx.conf on its own after the signal, reading
+	// it in chunks; rewriting the file in place during that parse made it read a mix of two configurations
+	// ([emerg], seen in production). A rename keeps the file the master has open intact.
+	err = writeFileAtomic(cfgPath, content, file.ReadWriteByUser)
 	if err != nil {
 		return err
 	}
 
-	o, err := n.command.ExecCommand("-s", "reload").CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%v\n%v", err, string(o))
+	// nginx -t above tested exactly this content; `nginx -s reload` would parse it once more before
+	// signalling (~8 s with CRS). Signal the master directly.
+	start := time.Now()
+	if err := signalReload(); err != nil {
+		return err
 	}
+	// `nginx -s reload` returns when the signal is sent, so a configuration the master then rejects was
+	// logged as "Backend successfully reloaded". Wait until the new workers answer with this generation:
+	// success is real, a rejection is a failed reload (metric, event, alert), and the next change cannot
+	// be written while the master still parses this one.
+	if err := waitForConfigGeneration(generation, reloadConfirmTimeout); err != nil {
+		return err
+	}
+	klog.InfoS("NGINX runs the new configuration", "generation", generation, "took", time.Since(start).Round(time.Millisecond).String())
 
 	// Reload status checking runs in a separate goroutine to avoid blocking the sync queue
 	if workerSerialReloads {
@@ -778,6 +800,66 @@ func (n *NGINXController) awaitWorkersReload() {
 		}, string(o))
 
 		klog.V(3).Infof("Currently running nginx worker processes: %s, expected %s", numWorkers, expectedWorkers)
+	}
+}
+
+// writeFileAtomic writes data to a temporary file next to path and renames it to path
+// (xbp patch 0004).
+func writeFileAtomic(path string, data []byte, perm fs.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	if _, err = tmp.Write(data); err == nil {
+		err = tmp.Chmod(perm)
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(name, path)
+	}
+	if err != nil {
+		os.Remove(name)
+		return fmt.Errorf("writing %v: %w", path, err)
+	}
+	return nil
+}
+
+// signalReload sends SIGHUP to the NGINX master (xbp patch 0004).
+func signalReload() error {
+	b, err := os.ReadFile(nginx.PID)
+	if err != nil {
+		return fmt.Errorf("reading %v: %w", nginx.PID, err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		return fmt.Errorf("NGINX PID in %v: %w", nginx.PID, err)
+	}
+	if err := syscall.Kill(pid, syscall.SIGHUP); err != nil {
+		return fmt.Errorf("signalling NGINX master %v: %w", pid, err)
+	}
+	return nil
+}
+
+// waitForConfigGeneration polls the status server until the workers answer with the given generation
+// (xbp patch 0004).
+func waitForConfigGeneration(generation string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	last := ""
+	for {
+		code, body, err := nginx.NewGetStatusRequest(configGenerationPath)
+		if err == nil && code == http.StatusOK {
+			last = strings.TrimSpace(string(body))
+			if last == generation {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("NGINX did not load the new configuration (generation %v, workers answer %q) within %v: the master rejected it or is still parsing (see the master's error lines above)", generation, last, timeout)
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
 }
 
