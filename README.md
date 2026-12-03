@@ -52,6 +52,12 @@ and how the change was tested.
 
 **Build:** Go 1.26.11 for the controller binaries; the `kube-webhook-certgen` base image is pinned by digest.
 
+## Building and testing
+
+[`distribution/`](distribution/README.md) holds the build and the test suites. Every script works on an exact
+commit: `distribution/build-ingress-nginx.sh` builds the nginx base and the controller image of `HEAD` and
+verifies and scans them; `distribution/smoke/kind-smoke.sh` tests an image in kind.
+
 ## Support
 
 Best effort, without an SLA or response times. Bugs and questions go to

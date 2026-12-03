@@ -1,0 +1,366 @@
+#!/usr/bin/env bash
+# Update check (CI runs it daily). Prints a `WARNING:` line when something a commit pins has a newer
+# release, a known vulnerability, or an image tag that moved to a new digest. Never changes anything.
+#
+#   distribution/check-updates.sh [--commit REV]        REV: any git revision of this repository [HEAD]
+#
+# Exit: 0 when the check ran (the WARNING: lines are the result; CI counts them), 2 on a usage error.
+# Checks the pins of the commit:
+# 1. Chainguard: a newer controller-v* release of chainguard-forks/ingress-nginx than the one the commit is
+#    based on (its nearest controller-v* tag, else controller-<TAG file>).
+# 2. newer upstream releases than the pins of images/nginx/rootfs/build.sh: OWASP CRS, libmodsecurity, the
+#    OpenResty Lua modules and LuaJIT (with OpenResty's newest bundle as the reference for every module),
+#    nginx (stable or mainline, whichever line build.sh is on), and nginx.org's security advisories against
+#    the pinned nginx.
+# 3. Go: a newer patch release of the GOLANG_VERSION line.
+# 4. every source build.sh compiles in, by the exact commit, against OSV.dev's known vulnerabilities.
+# 5. digest-pinned images (distribution/, .github/, the nginx and certgen Dockerfiles; distribution/go-image
+#    is the Go build image): tag rebuilt under a new digest, or a newer version out.
+# Published images are scanned by the release workflows (Trivy), not here.
+{  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
+   # script made it execute shifted code
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(git -C "$HERE" rev-parse --show-toplevel)"
+COMMIT_REV=HEAD
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --commit) COMMIT_REV="$2"; shift 2 ;;
+    *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  esac
+done
+COMMIT="$(git -C "$REPO" rev-parse -q --verify "$COMMIT_REV^{commit}")" || { echo "--commit $COMMIT_REV is no commit of $REPO" >&2; exit 2; }
+SHORT="${COMMIT:0:8}"
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+git -C "$REPO" show "$COMMIT:images/nginx/rootfs/build.sh" > "$T/build.sh" 2>/dev/null ||
+  { echo "$SHORT has no images/nginx/rootfs/build.sh" >&2; exit 2; }
+warn() { echo "WARNING: $*"; }
+pin() { # build.sh variable -> its value (the last export wins)
+  sed -n "s/^export $1=//p" "$T/build.sh" | tail -1
+}
+latest_tag() { # repo url, tag regex (stable releases only)
+  git ls-remote --tags --refs "$1" 2>/dev/null | sed 's#.*refs/tags/##' | grep -E "$2" | sort -V | tail -1
+}
+newest_tag() { # repo url, pinned tag -> the newest tag, the pin if none is newer, empty if the repo is unreachable
+  # Release candidates rank below their release (v0.10.32rc6 < v0.10.32 < v0.10.33rc1) and LuaJIT's
+  # v2.1-YYYYMMDD by date. Only tags of the pin's form count (as many version parts, a date or none);
+  # others (v2.1.0-beta3, v2.0.5-20210302, branches) are ignored.
+  git ls-remote --tags --refs "$1" 2>/dev/null | sed 's#.*refs/tags/##' | python3 -c '
+import re, sys
+def key(t):
+    m = re.fullmatch(r"v?(\d+(?:\.\d+)*)(?:-(\d{8}))?(?:rc(\d+))?", t)
+    return m and (tuple(map(int, m.group(1).split("."))), int(m.group(2) or 0), int(m.group(3) or 10**9))
+form = lambda k: (len(k[0]), k[1] > 0)
+tags = sys.stdin.read().split()
+best, kb = sys.argv[1], key(sys.argv[1])
+for t in tags:
+    k = key(t)
+    if k and kb and form(k) == form(kb) and k > kb: best, kb = t, k
+print(best if tags else "")' "$2"
+}
+newer() { [ -n "$2" ] && [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$2" ]; }
+
+echo "==> commit $COMMIT ($COMMIT_REV)"
+check() { # label, pinned, latest
+  if [ -z "$2" ]; then echo "  $1: not pinned"
+  elif [ -z "$3" ]; then echo "  $1: $2 (latest unknown)"
+  elif newer "$2" "$3"; then warn "$1 $3 is out (we pin $2)"
+  else echo "  $1: $2 is current"; fi
+}
+check_tag() { # label, pinned, newest_tag result
+  if [ -z "$2" ]; then echo "  $1: not pinned"
+  elif [ -z "$3" ]; then echo "  $1: $2 (latest unknown)"
+  elif [ "$3" != "$2" ]; then warn "$1 $3 is out (we pin $2)"
+  else echo "  $1: $2 is current"; fi
+}
+
+echo "==> Chainguard releases"
+based_on="$(git -C "$REPO" describe --tags --abbrev=0 --match 'controller-v*' "$COMMIT" 2>/dev/null ||
+  echo "controller-$(git -C "$REPO" show "$COMMIT:TAG" 2>/dev/null | tr -d '[:space:]')")"
+check "chainguard-forks/ingress-nginx" "$based_on" "$(latest_tag https://github.com/chainguard-forks/ingress-nginx '^controller-v[0-9]+\.[0-9]+\.[0-9]+$')"
+
+echo "==> upstream releases vs the pins of images/nginx/rootfs/build.sh"
+check "OWASP CRS"        "$(pin OWASP_MODSECURITY_CRS_VERSION)" "$(latest_tag https://github.com/coreruleset/coreruleset '^v4\.[0-9]+\.[0-9]+$')"
+check "libmodsecurity"   "$(pin MODSECURITY_LIB_VERSION)"       "$(latest_tag https://github.com/owasp-modsecurity/ModSecurity '^v3\.[0-9]+\.[0-9]+$')"
+if [[ "$(pin LUA_NGX_VERSION)" == *rc* ]]; then
+  # Release candidates (on nginx 1.31.x: the only Lua versions that declare 1.31) follow OpenResty's own
+  # set for that nginx line, which OpenResty tags together: every newer tag is reported.
+  for m in "lua-nginx-module LUA_NGX_VERSION" "stream-lua-nginx-module LUA_STREAM_NGX_VERSION" \
+           "lua-resty-core LUA_RESTY_CORE" "lua-upstream-nginx-module LUA_UPSTREAM_VERSION" "luajit2 LUAJIT_VERSION"; do
+    read -r repo var <<<"$m"; p="$(pin "$var")"
+    check_tag "$repo" "$p" "$([ -n "$p" ] && newest_tag "https://github.com/openresty/$repo" "$p")"
+  done
+else
+  # lua-nginx-module, stream-lua and lua-resty-core only work as a matched set: lua-resty-core checks the
+  # exact ngx_lua / stream-lua versions. So the latest *stable* lua-resty-core decides which pair is
+  # current (a newer lua-nginx-module alone, e.g. with only an rc of resty-core, is not an update).
+  rc="$(latest_tag https://github.com/openresty/lua-resty-core '^v0\.1\.[0-9]+$')"
+  base="$(curl -fsSL "https://raw.githubusercontent.com/openresty/lua-resty-core/$rc/lib/resty/core/base.lua" 2>/dev/null)"
+  need_http="$(echo "$base" | sed -n 's/.*ngx_lua_version ~= \([0-9]*\).*/\1/p' | head -1)"   # e.g. 10029
+  need_stream="$(echo "$base" | sed -n 's/.*ngx_lua_version ~= \([0-9]*\).*/\1/p' | sed -n 2p)" # e.g. 17
+  v_http="${need_http:+v0.$(( need_http / 1000 )).$(( need_http % 1000 ))}"
+  check "lua-resty-core"   "$(pin LUA_RESTY_CORE)"         "$rc"
+  check "lua-nginx-module (pair of resty-core $rc)" "$(pin LUA_NGX_VERSION)" "$v_http"
+  check "stream-lua (pair of resty-core $rc)"       "$(pin LUA_STREAM_NGX_VERSION)" "${need_stream:+v0.0.$need_stream}"
+fi
+# OpenResty's own bundle (util/mirror-tarballs of its newest release tag) as the reference for every C module
+# and Lua library the base build compiles in: the release tags above miss the libraries that keep older pins
+# (2026-11-23: lua-resty-dns, -lock, -string and lua-cjson were behind OpenResty 1.31.9.1).
+# build.sh variable : the repository's name in OpenResty's bundle (also used by the OSV.dev check below)
+OR_BUNDLE="NDK_VERSION:ngx_devel_kit SETMISC_VERSION:set-misc-nginx-module MORE_HEADERS_VERSION:headers-more-nginx-module
+  LUA_NGX_VERSION:lua-nginx-module LUA_STREAM_NGX_VERSION:stream-lua-nginx-module LUA_UPSTREAM_VERSION:lua-upstream-nginx-module
+  LUA_CJSON_VERSION:lua-cjson LUAJIT_VERSION:luajit2 LUA_RESTY_CACHE:lua-resty-lrucache LUA_RESTY_CORE:lua-resty-core
+  LUA_RESTY_DNS:lua-resty-dns LUA_RESTY_LOCK:lua-resty-lock LUA_RESTY_UPLOAD_VERSION:lua-resty-upload
+  LUA_RESTY_STRING_VERSION:lua-resty-string LUA_RESTY_MEMCACHED_VERSION:lua-resty-memcached
+  LUA_RESTY_REDIS_VERSION:lua-resty-redis"
+or_tag="$(latest_tag https://github.com/openresty/openresty '^v1\.[0-9]+\.[0-9]+\.[0-9]+$')"
+or_mt="$([ -n "$or_tag" ] && curl -fsSL "https://raw.githubusercontent.com/openresty/openresty/$or_tag/util/mirror-tarballs" 2>/dev/null)"
+if [ -z "$or_mt" ]; then
+  echo "  OpenResty bundle: cannot read util/mirror-tarballs of ${or_tag:-the latest tag}"
+else
+  python3 -c '
+import re, sys
+or_tag, mt, ours = sys.argv[1], open(sys.argv[2]).read(), open(sys.argv[3]).read()
+bundle = {}  # repo name -> version, from "ver=X" followed by the download line naming the repo
+for m in re.finditer(r"^ver=(\S+)\n[^\n]*?(?:github\.com/[\w.-]+/|/)([\w.-]+?)(?:/(?:tarball|archive)|-\$ver)", mt, re.M):
+    bundle.setdefault(m.group(2), m.group(1).strip("\"\x27"))
+names = dict(w.split(":") for w in sys.argv[4].split())
+same = []
+for var, repo in names.items():
+    m = re.search(rf"^export {var}=(\S+)", ours, re.M)
+    pin = m and m.group(1)
+    want = bundle.get(repo)
+    if not pin or not want:
+        print(f"  OpenResty {or_tag} bundle: {repo}: we build {pin or chr(45)}, bundle {want or chr(45)}"); continue
+    if pin.lstrip("v") == want.lstrip("v"): same.append(repo)
+    else: print(f"WARNING: OpenResty {or_tag} bundles {repo} {want} (we build {pin})")
+print(f"  OpenResty {or_tag} bundle: {len(same)} of {len(names)} modules as we build them")
+' "$or_tag" <(echo "$or_mt") "$T/build.sh" "$OR_BUNDLE"
+fi
+dl="$(curl -fsSL https://nginx.org/en/download.html 2>/dev/null)"
+stable="$(echo "$dl" | grep -oE 'Stable version.{0,400}' | grep -oE 'nginx-1\.[0-9]+\.[0-9]+' | head -1 | cut -d- -f2)"
+mainline="$(echo "$dl" | grep -oE 'Mainline version.{0,400}' | grep -oE 'nginx-1\.[0-9]+\.[0-9]+' | head -1 | cut -d- -f2)"
+nginx_v="$(pin NGINX_VERSION)"
+if [ -z "$nginx_v" ]; then warn "build.sh pins no NGINX_VERSION"
+elif [ -z "$stable" ] || [ -z "$mainline" ]; then echo "  nginx: $nginx_v (nginx.org download page not readable)"
+elif [ "${nginx_v%.*}" = "${stable%.*}" ]; then check "nginx stable" "$nginx_v" "$stable"
+elif [ "${nginx_v%.*}" = "${mainline%.*}" ]; then check "nginx mainline" "$nginx_v" "$mainline"
+else warn "build.sh pins nginx $nginx_v, which is neither the stable ($stable) nor the mainline ($mainline) line any more"; fi
+# nginx.org's security advisories against the pinned nginx: a newer release above can be a plain feature
+# release; this names the CVE when ours is affected (as SUSE's nginx-cve-monitor, rancher/ingress-nginx
+# PR #249, does from NVD for its pinned 1.27.1). An entry: title, "Severity: …", CVE links, "Not vulnerable:
+# 1.31.10+, 1.30.8+", "Vulnerable: 1.21.4-1.31.9" (ranges, comma-separated). A version in a vulnerable range is
+# still safe when a "Not vulnerable" X+ covers it: same major.minor and at least X, or at least the highest X.
+adv="$(curl -fsSL https://nginx.org/en/security_advisories.html 2>/dev/null)"
+if [ -z "$nginx_v" ]; then
+  :
+elif [ -z "$adv" ]; then
+  warn "nginx security advisories: nginx.org not reachable, nginx $nginx_v not checked"
+else
+  echo "$adv" | python3 -c '
+import html, re, sys
+ver, label = sys.argv[1], sys.argv[2]
+key = lambda v: tuple(int(x) for x in v.split("."))
+v = key(ver)
+items = re.findall(r"<li><p>(.*?)</p></li>", sys.stdin.read(), re.S)
+hits, parsed = [], 0
+for it in items:
+    parts = [html.unescape(re.sub(r"<[^>]+>", "", p)).strip() for p in re.split(r"<br\s*/?>", it)]
+    vuln = next((p.split(":", 1)[1] for p in parts if p.startswith("Vulnerable:")), None)
+    safe = next((p.split(":", 1)[1] for p in parts if p.startswith("Not vulnerable:")), "")
+    if vuln is None:
+        continue
+    parsed += 1
+    ranges = [r.strip() for r in vuln.split(",") if re.fullmatch(r"\s*\d+(\.\d+)+(-\d+(\.\d+)+)?\s*", r)]
+    in_range = any(key(r.split("-")[0]) <= v <= key(r.split("-")[-1]) for r in ranges)
+    fixed = [key(s.strip().rstrip("+")) for s in safe.split(",") if re.fullmatch(r"\s*\d+(\.\d+)+\+\s*", s)]
+    covered = any((f[:2] == v[:2] and v >= f) or (f == max(fixed) and v >= f) for f in fixed)
+    if in_range and not covered:
+        sev = next((p.split(":", 1)[1].strip() for p in parts if p.startswith("Severity:")), "?")
+        cves = ", ".join(sorted(set(re.findall(r"CVE-\d{4}-\d+", it)))) or "no CVE"
+        hits.append(f"WARNING: nginx {ver} ({label}) is affected by {cves}: {parts[0]} (severity {sev}; not vulnerable: {safe.strip() or chr(45)})")
+for h in hits:
+    print(h)
+if not parsed:
+    print("WARNING: nginx security advisories: no entry parsed from nginx.org (page format changed?)")
+elif not hits:
+    print(f"  nginx security advisories: {ver} is affected by none of {parsed}")
+' "$nginx_v" "build.sh"
+fi
+
+echo "==> Go"
+go_ver="$(git -C "$REPO" show "$COMMIT:GOLANG_VERSION" 2>/dev/null | tr -d '[:space:]')"
+go_rel="$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' 2>/dev/null)"
+if [[ ! "$go_ver" =~ ^1\.[0-9]+\.[0-9]+$ ]]; then warn "GOLANG_VERSION of $SHORT is '$go_ver', not 1.x.y"
+elif [ -z "$go_rel" ]; then echo "  Go $go_ver (go.dev not readable)"
+else
+  read -r go_patch go_line < <(echo "$go_rel" | python3 -c '
+import json, sys
+minor = sys.argv[1]
+key = lambda s: tuple(map(int, s.split(".")))
+v = [r["version"][2:] + (".0" if r["version"].count(".") == 1 else "") for r in json.load(sys.stdin) if r["stable"]]
+same = [x for x in v if x.startswith(minor + ".")]
+print(max(same, key=key) if same else "-", max(v, key=key) if v else "-")' "${go_ver%.*}")
+  check "Go ${go_ver%.*}" "$go_ver" "${go_patch#-}"
+  if [ -n "${go_line#-}" ] && [ "${go_line%.*}" != "${go_ver%.*}" ] && newer "$go_ver" "$go_line"; then
+    echo "  Go: newer line $go_line (we build $go_ver; no update needed)"
+  fi
+fi
+
+# Every source the base build compiles in, by the exact commit we build, against OSV.dev's known
+# vulnerabilities: Trivy sees none of them (built from source, no package metadata) — e.g. ngx_brotli's
+# bundled brotli, libmodsecurity's libinjection and Mbed TLS. Sources: the archives build.sh downloads
+# (get_src); the git clones pinned by a variable (repository from its "Check for recent changes: <compare
+# URL>" comment: libmodsecurity, CRS, opentelemetry-cpp-contrib) or at a commit (ngx_brotli), where a
+# <VAR>_COMMIT replaces the tag's commit; then the git submodules the build fetches (clones followed by
+# "git submodule"), recursively, from the commit's tree.
+# A vulnerability is a WARNING unless OSV_ACCEPTED lists it (repository, ID or alias, why it does not apply,
+# date) — assess it, then update the pin in build.sh or add it there. Newer release tags of sources nothing
+# above checks are a note: build.sh pins them as the base release did, and a release alone is no reason to act.
+OSV_ACCEPTED="
+google/brotli CVE-2026-111497 decoder bug; only brotli's encoder is compiled in (ngx_http_brotli_filter_module.so: encoder symbols only, no decoder; the image's libbrotlidec is Alpine's 1.2.1, scanned by Trivy) — 2026-11-04, re-checked 2026-11-26
+google/brotli CVE-2026-115946 the same decoder bug in XS::libbrotli's bundled brotli; not compiled in, as CVE-2026-111497 — 2026-11-26
+google/brotli CVE-2025-64508 decompression bomb (decoder side); not compiled in, as CVE-2026-111497 — 2026-11-26
+open-telemetry/opentelemetry-cpp CVE-2026-44967 OTLP HTTP exporters only (attacker-controlled collector); nginx's otel module creates only the gRPC exporter (otel_ngx_module.so: OtlpGrpc symbols, no OtlpHttp) and is loaded only with OpenTelemetry enabled (off by default) — 2026-11-26
+"
+echo "==> compiled-in sources: known vulnerabilities (OSV.dev) of the commits we build"
+srcs="$(python3 -c '
+import re, subprocess, sys, tempfile, urllib.error, urllib.request
+build, bundle = open(sys.argv[1]).read(), {w.split(":")[0] for w in sys.argv[2].split()}
+checked = bundle | {"MODSECURITY_LIB_VERSION", "OWASP_MODSECURITY_CRS_VERSION"}   # releases checked above
+hexsha = lambda r: re.fullmatch(r"[0-9a-f]{40}", r or "")
+def commit_of(repo, ref):
+    if hexsha(ref): return ref
+    out = subprocess.run(["git", "ls-remote", f"https://github.com/{repo}", f"refs/tags/{ref}", f"refs/tags/{ref}^{{}}"],
+                         capture_output=True, text=True, timeout=60).stdout.split("\n")
+    peeled = [l.split()[0] for l in out if l.endswith("^{}")]
+    plain = [l.split()[0] for l in out if l.strip()]
+    return (peeled or plain or [""])[0]
+srcs = []   # repo, what, ref, commit, checked-above
+build_var = dict(re.findall(r"^export (\w+)=(\S+)", build, re.M))
+def add(repo, var):
+    ref = build_var.get(var, "")
+    c = build_var.get(re.sub(r"_VERSION$", "", var) + "_COMMIT") or commit_of(repo, ref)
+    srcs.append((repo, var, ref, c, var in checked))
+# archives (get_src): the download URLs of build.sh
+url = r"https://github\.com/([\w.-]+/[\w.-]+)/archive/\$\{?(\w+)\}?\.tar\.gz"
+for repo, var in dict.fromkeys(re.findall(url, build)): add(repo, var)
+# git clones pinned by a variable (libmodsecurity, CRS, otel-cpp-contrib): the repository of its compare URL,
+# if build.sh uses the variable at all (NJS_VERSION is still exported, but njs is no longer built)
+archive_vars = {v for _, v in re.findall(url, build)}
+for m in re.finditer(r"^# Check for recent changes: https://github\.com/([\w.-]+/[\w.-]+)/compare/\S+\n(?:#[^\n]*\n)*export (\w+)=", build, re.M):
+    used = re.search(r"\$\{?" + m.group(2) + r"\b", build)
+    if m.group(2) not in archive_vars and used: add(m.group(1), m.group(2))
+for m in re.finditer(r"^git clone [^\n]*?https://github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?(?:[ \t][^\n]*)?\n(?:[^\n]*\n){0,2}?git reset --hard ([0-9a-f]{40})$", build, re.M):
+    srcs.append((m.group(1), "git clone", m.group(2), m.group(2), False))
+with_subs = set(re.findall(r"^git clone [^\n]*?https://github\.com/([\w.-]+/[\w.-]+?)(?:\.git)?(?:[ \t][^\n]*)?\n(?:[^\n]*\n){0,6}?git submodule", build, re.M))
+def submodules(repo, sha, depth=0):
+    # gitlinks of the commit (tree only, no blobs) and their URLs from .gitmodules; unreadable: a row without commit
+    unresolved = [(repo, f"submodules of {repo}", sha[:12], "", True)]
+    try:
+        gm = urllib.request.urlopen(f"https://raw.githubusercontent.com/{repo}/{sha}/.gitmodules", timeout=30).read().decode()
+    except urllib.error.HTTPError as e:
+        return [] if e.code == 404 else unresolved
+    except Exception:
+        return unresolved
+    urls = dict(re.findall(r"path\s*=\s*(\S+)\s*\n\s*url\s*=\s*(\S+)", gm))
+    with tempfile.TemporaryDirectory() as d:
+        g = lambda *a: subprocess.run(["git", "-C", d, *a], capture_output=True, text=True, timeout=300)
+        g("init", "-q"); g("fetch", "-q", "--depth=1", "--filter=blob:none", f"https://github.com/{repo}", sha)
+        links = re.findall(r"^160000 commit ([0-9a-f]{40})\t(.+)$", g("ls-tree", "-r", sha).stdout, re.M)
+    if not links: return unresolved   # .gitmodules but no tree: the fetch failed
+    out = []
+    for c, path in links:
+        u = re.sub(r"\.git$", "", urls.get(path, "").replace("git@github.com:", "https://github.com/"))
+        m = re.fullmatch(r"https://github\.com/([\w.-]+/[\w.-]+)", u)
+        if not m:
+            out.append((u or path, f"submodule {repo}:{path}", c[:12], "", True)); continue
+        out.append((m.group(1), f"submodule {repo}:{path}", c, c, True))
+        if depth < 3: out += submodules(m.group(1), c, depth + 1)
+    return out
+for repo, what, ref, c, chk in list(srcs):
+    if repo in with_subs and c: srcs += submodules(repo, c)
+for s in srcs: print("\t".join([s[0], s[1], s[2] or "-", s[3] or "-", "1" if s[4] else "0"]))   # "-": tab is whitespace to read
+' "$T/build.sh" "$OR_BUNDLE")"
+while IFS=$'\t' read -r repo what ref c chk; do
+  [ -n "$repo" ] || continue
+  if [ "$c" = - ]; then warn "$repo ($what $ref): commit not resolved, not checked against OSV.dev"; continue; fi
+  [ "$chk" = 0 ] || continue
+  if [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then echo "  $repo: commit ${ref:0:12} ($what)"
+  else
+    n="$(newest_tag "https://github.com/$repo" "$ref")"
+    if [ -n "$n" ] && [ "$n" != "$ref" ]; then echo "  $repo: $n is out (build.sh pins $ref; a note, see the OSV check)"
+    else echo "  $repo: $ref is current"; fi
+  fi
+done <<<"$srcs"
+echo "$srcs" | python3 -c '
+import json, re, sys, urllib.request
+acc = {}
+for line in sys.argv[1].strip().splitlines():
+    repo, vid, why = line.split(" ", 2); acc[(repo, vid)] = why
+rows = [l.split("\t") for l in sys.stdin.read().splitlines() if l.strip()]
+rows = [r for r in rows if len(r) == 5 and re.fullmatch(r"[0-9a-f]{40}", r[3])]
+def post(url, body):
+    req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"})
+    return json.load(urllib.request.urlopen(req, timeout=60))
+try:
+    res = post("https://api.osv.dev/v1/querybatch", {"queries": [{"commit": r[3]} for r in rows]})["results"]
+    details = {}
+    for r in res:
+        for v in r.get("vulns") or []:
+            vid = v["id"]
+            if vid not in details:
+                details[vid] = json.load(urllib.request.urlopen("https://api.osv.dev/v1/vulns/" + vid, timeout=60))
+except Exception as e:
+    print(f"WARNING: OSV.dev not reachable ({e}): {len(rows)} compiled-in commits not checked"); sys.exit(0)
+hits = accepted = 0
+for (repo, what, ref, c, _), r in zip(rows, res):
+    seen = set()
+    for v in r.get("vulns") or []:
+        d = details[v["id"]]; ids = {d["id"], *d.get("aliases", [])}
+        if ids & seen: continue
+        seen |= ids
+        name = sorted(ids, key=lambda i: (not i.startswith("CVE-"), i))[0]
+        why = next((acc[(repo, i)] for i in ids if (repo, i) in acc), None)
+        if why:
+            accepted += 1; print(f"  {repo} {ref[:12]}: {name} accepted: {why}")
+        else:
+            hits += 1
+            text = (d.get("summary") or d.get("details") or "")[:160].strip(); oid = d["id"]
+            print(f"WARNING: {repo} {ref[:12]} ({what}, commit {c[:12]}) has {name}: {text} (OSV.dev {oid}; assess it, then update the pin or add it to OSV_ACCEPTED)")
+print(f"  OSV.dev: {len(rows)} commits checked, {hits} open, {accepted} accepted")
+' "$OSV_ACCEPTED"
+
+echo "==> digest-pinned images (tag moved to a new digest, or a newer version is out)"
+# Every NAME:TAG@sha256 in the commit's tooling, workflows and Dockerfiles (distribution/go-image is the
+# golang build image). A moved tag means the publisher rebuilt it (usually OS fixes): update the digest in
+# the same change as any re-test. Like F5's update-docker-sha, but a report.
+digest_of() { { docker buildx imagetools inspect "$1" 2>/dev/null || true; } | awk '$1=="Digest:" && d=="" {d=$2} END {print d}'; }
+hub_tags() { # docker hub repo, current tag -> recent stable tags of the same form (x.y.z / vx.y.z)
+  local re='^[0-9]+\.[0-9]+\.[0-9]+$'; [[ "$2" == v* ]] && re='^v[0-9]+\.[0-9]+\.[0-9]+$'
+  curl -fsS "https://hub.docker.com/v2/repositories/$1/tags?page_size=100&ordering=last_updated" 2>/dev/null |
+    python3 -c 'import json,sys;[print(t["name"]) for t in json.load(sys.stdin).get("results",[])]' 2>/dev/null |
+    grep -E "$re" | sort -V
+}
+# The name starts with a letter or digit: in "${NODE_IMAGE:-kindest/node:…@sha256:…}" (smoke/kind-smoke.sh) the
+# default's "-" is no part of it.
+{ git -C "$REPO" grep -hoE '[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}' "$COMMIT" -- \
+    distribution .github images/nginx/rootfs/Dockerfile images/kube-webhook-certgen/rootfs/Dockerfile 2>/dev/null
+} | sort -u | while read -r ref; do
+  img="${ref%@*}"; pinned="${ref#*@}"; now="$(digest_of "$img")"
+  if [ -z "$now" ]; then echo "  $img: cannot resolve (registry unreachable?)"
+  elif [ "$now" != "$pinned" ]; then warn "$img was rebuilt: pinned ${pinned:7:12}, the tag is now at ${now:7:12}"
+  else echo "  $img: digest current"; fi
+  repo="${img%:*}"; tag="${img##*:}"
+  case "$repo" in *.*/*) continue ;; */*) ;; *) repo="library/$repo" ;; esac   # Docker Hub only
+  [[ "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+ ]] || continue
+  # A patch release of the pinned line is a warning; a new minor/major line only a note (helm 4, Go
+  # 1.27: we decide when to move).
+  base_tag="${tag%%-*}"; tags="$(hub_tags "$repo" "$base_tag")"
+  patch="$(echo "$tags" | grep -F "${base_tag%.*}." | tail -1)"; line="$(echo "$tags" | tail -1)"
+  if newer "$base_tag" "$patch"; then warn "${img%:*} $patch is out (we pin $base_tag)"; fi
+  if [ "$line" != "$patch" ] && newer "$base_tag" "$line"; then echo "  ${img%:*}: newer line $line (we pin $base_tag; no update needed)"; fi
+done
+
+exit
+}

@@ -1,0 +1,21 @@
+{
+  "annotations": {
+    "nginx.ingress.kubernetes.io/affinity": "cookie",
+    "nginx.ingress.kubernetes.io/configuration-snippet": "if ($http_upgrade ~* \"h2c\") { return 403; }\nproxy_hide_header X-XSS-Protection;\nmore_set_headers \"X-XSS-Protection: 0\";\nmore_set_headers \"X-Content-Type-Options: nosniff\";\nmore_set_headers \"Referrer-Policy: no-referrer\";\nset $demo_geo_ok 0;\nif ($geoip2_country_code ~ ^(AT|CH|DE)$) { set $demo_geo_ok 1; }\nif ($remote_addr ~ ^(10\\.|127\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|192\\.168\\.|100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.)) { set $demo_geo_ok 1; }\nif ($remote_addr ~ ^(192\\.0\\.2\\.|198\\.51\\.100\\.|203\\.0\\.113\\.10$)) { set $demo_geo_ok 1; }  # partners, office\nif ($demo_geo_ok = 0) { return 403 \"<!doctype html><title>Not available</title><p>This service is not available in your country.</p><p><small><a href='https://db-ip.com'>IP Geolocation by DB-IP</a></small></p>\\n\"; }\n",
+    "nginx.ingress.kubernetes.io/enable-modsecurity": "true",
+    "nginx.ingress.kubernetes.io/enable-owasp-core-rules": "true",
+    "nginx.ingress.kubernetes.io/limit-allowlist": "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,203.0.113.10/32",
+    "nginx.ingress.kubernetes.io/limit-burst-multiplier": "5",
+    "nginx.ingress.kubernetes.io/limit-connections": "40",
+    "nginx.ingress.kubernetes.io/limit-rps": "20",
+    "nginx.ingress.kubernetes.io/modsecurity-snippet": "Include /etc/nginx/modsecurity/modsecurity.conf\nSecRule REQUEST_URI \"@beginsWith /portal/upload\" \"id:10010,phase:1,pass,nolog,ctl:ruleRemoveById=920420\"\nSecRule REQUEST_HEADERS:Content-Type \"@beginsWith application/json\" \"id:10011,phase:1,pass,nolog,ctl:requestBodyProcessor=JSON\"",
+    "nginx.ingress.kubernetes.io/proxy-body-size": "100m",
+    "nginx.ingress.kubernetes.io/proxy-http-version": "2",
+    "nginx.ingress.kubernetes.io/session-cookie-samesite": "Lax",
+    "nginx.ingress.kubernetes.io/session-cookie-secure": "true"
+  },
+  "paths": [
+    "/portal",
+    "/portal/notify"
+  ]
+}
