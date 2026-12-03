@@ -329,6 +329,7 @@ var funcMap = text_template.FuncMap{
 	"buildOpentelemetryForLocation":      buildOpentelemetryForLocation,
 	"shouldLoadOpentelemetryModule":      shouldLoadOpentelemetryModule,
 	"buildModSecurityForLocation":        buildModSecurityForLocation,
+	"buildModSecurityForServer":          buildModSecurityForServer,
 	"buildMirrorLocations":               buildMirrorLocations,
 	"shouldLoadAuthDigestModule":         shouldLoadAuthDigestModule,
 	"buildServerName":                    buildServerName,
@@ -1632,8 +1633,66 @@ func buildModSecurityForLocation(cfg config.Configuration, location *ingress.Loc
 	return buffer.String()
 }
 
-func buildMirrorLocations(locs []*ingress.Location) string {
+// xbp patch 0017: ModSecurity once per server.
+//
+// A ModSecurity rules set belongs to one nginx location, and buildModSecurityForLocation writes the snippet and
+// the CRS file into every location: nginx parses the full rules once per location (13 copies of ~855 rules in
+// production, 9 of them for one host whose locations all had the same directives — each Prefix path
+// is two locations), a reload parses all of them and frees the old ones before it starts new workers (~50 s per
+// change), every nginx process holds ~575 MB. When every location of a server renders the same directives, the
+// server gets them once and the locations inherit them: one rules set per host, the same rules for every
+// request. Internal locations of that server (auth, sign-in, error pages, mirrors) turn ModSecurity off in the
+// template, as they have none when it is per location.
+//
+// Left per location: fewer than two locations (nothing to share), locations that differ, and servers where a
+// server-snippet (Ingress or ConfigMap) defines a location or mentions modsecurity, or a location's
+// configuration-snippet mentions modsecurity — those would inherit or clash with the server's directives.
+func buildModSecurityForServer(c, s interface{}) string {
+	cfg, ok := c.(config.Configuration)
+	if !ok {
+		klog.Errorf("expected a 'config.Configuration' type but %T was returned", c)
+		return ""
+	}
+	server, ok := s.(*ingress.Server)
+	if !ok {
+		klog.Errorf("expected an '*ingress.Server' type but %T was returned", s)
+		return ""
+	}
+	if len(server.Locations) < 2 {
+		return ""
+	}
+	for _, snippet := range []string{server.ServerSnippet, cfg.ServerSnippet} {
+		if strings.Contains(snippet, "location") || strings.Contains(snippet, "modsecurity") {
+			return ""
+		}
+	}
+	directives := ""
+	for i, location := range server.Locations {
+		if strings.Contains(location.ConfigurationSnippet, "modsecurity") {
+			return ""
+		}
+		d := buildModSecurityForLocation(cfg, location)
+		if i == 0 {
+			directives = d
+		} else if d != directives {
+			return ""
+		}
+	}
+	if directives == "" || directives == "modsecurity off;" {
+		return ""
+	}
+	return directives
+}
+
+// xbp patch 0017: with modsecurityOff (the server has ModSecurity, see
+// buildModSecurityForServer) the mirror locations turn it off, as they have none when it is per location.
+func buildMirrorLocations(locs []*ingress.Location, modsecurityOff ...bool) string {
 	var buffer bytes.Buffer
+
+	off := ""
+	if len(modsecurityOff) > 0 && modsecurityOff[0] {
+		off = "modsecurity off;\n"
+	}
 
 	mapped := sets.Set[string]{}
 
@@ -1649,12 +1708,12 @@ func buildMirrorLocations(locs []*ingress.Location) string {
 		mapped.Insert(loc.Mirror.Source)
 		buffer.WriteString(fmt.Sprintf(`location = %v {
 internal;
-proxy_set_header Host %v;
+%vproxy_set_header Host %v;
 proxy_set_header X-Ingress-Nginx-Mirror "1";
 proxy_pass %v;
 }
 
-`, strconv.Quote(loc.Mirror.Source), strconv.Quote(loc.Mirror.Host), strconv.Quote(loc.Mirror.Target)))
+`, strconv.Quote(loc.Mirror.Source), off, strconv.Quote(loc.Mirror.Host), strconv.Quote(loc.Mirror.Target)))
 	}
 
 	return buffer.String()

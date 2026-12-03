@@ -664,7 +664,7 @@ http {
         {{ $cfg.ServerSnippet }}
         {{ end }}
 
-        {{ template "CUSTOM_ERRORS" (buildCustomErrorDeps "upstream-default-backend" $cfg.CustomHTTPErrors $all.EnableMetrics $cfg.EnableModsecurity) }}
+        {{ template "CUSTOM_ERRORS" (buildCustomErrorDeps "upstream-default-backend" $cfg.CustomHTTPErrors $all.EnableMetrics (or $cfg.EnableModsecurity (ne (buildModSecurityForServer $all.Cfg $server) ""))) }}
     }
     ## end server {{ $server.Hostname }}
 
@@ -916,6 +916,7 @@ stream {
 {{ define "SERVER" }}
         {{ $all := .First }}
         {{ $server := .Second }}
+        {{ $serverModSecurity := buildModSecurityForServer $all.Cfg $server }}
 
         {{ buildHTTPListener  $all $server.Hostname }}
         {{ buildHTTPSListener $all $server.Hostname }}
@@ -983,16 +984,21 @@ stream {
         ssl_prefer_server_ciphers               {{ $server.SSLPreferServerCiphers }};
         {{ end }}
 
+        {{ if $serverModSecurity }}
+        # ModSecurity of every location of this server (xbp controller patch 0017)
+        {{ $serverModSecurity }}
+        {{ end }}
+
         {{ if not (empty $server.ServerSnippet) }}
         # Custom code snippet configured for host {{ $server.Hostname }}
         {{ $server.ServerSnippet }}
         {{ end }}
 
         {{ range $errorLocation := (buildCustomErrorLocationsPerServer $server) }}
-        {{ template "CUSTOM_ERRORS" (buildCustomErrorDeps $errorLocation.UpstreamName $errorLocation.Codes $all.EnableMetrics $all.Cfg.EnableModsecurity) }}
+        {{ template "CUSTOM_ERRORS" (buildCustomErrorDeps $errorLocation.UpstreamName $errorLocation.Codes $all.EnableMetrics (or $all.Cfg.EnableModsecurity (ne $serverModSecurity ""))) }}
         {{ end }}
 
-        {{ buildMirrorLocations $server.Locations }}
+        {{ buildMirrorLocations $server.Locations (ne $serverModSecurity "") }}
 
         {{ $enforceRegex := enforceRegexModifier $server.Locations }}
         {{ range $location := $server.Locations }}
@@ -1027,7 +1033,7 @@ stream {
             {{ end }}
 
             # Ensure that modsecurity will not run on an internal location as this is not accessible from outside
-            {{ if $all.Cfg.EnableModsecurity }}
+            {{ if (or $all.Cfg.EnableModsecurity $serverModSecurity) }}
             modsecurity off;
             {{ end }}
 
@@ -1148,7 +1154,7 @@ stream {
             {{ end }}
 
             # Ensure that modsecurity will not run on an internal location as this is not accessible from outside
-            {{ if $all.Cfg.EnableModsecurity }}
+            {{ if (or $all.Cfg.EnableModsecurity $serverModSecurity) }}
             modsecurity off;
             {{ end }}
 
@@ -1210,7 +1216,9 @@ stream {
 
             set $proxy_alternative_upstream_name "";
 
+            {{ if not $serverModSecurity }}
             {{ buildModSecurityForLocation $all.Cfg $location }}
+            {{ end }}
 
             {{ if isLocationAllowed $location }}
             {{ if gt (len $location.Denylist.CIDR) 0 }}
