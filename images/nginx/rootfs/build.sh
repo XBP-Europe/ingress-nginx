@@ -41,8 +41,10 @@ export MODSECURITY_VERSION=v1.0.4
 export MODSECURITY_LIB_VERSION=v3.0.17
 export MODSECURITY_LIB_COMMIT=1925753989ccce977cdaae417b55c9726c7cf02c
 
-# Check for recent changes: https://github.com/coreruleset/coreruleset/compare/v4.22.0...main
-export OWASP_MODSECURITY_CRS_VERSION=v4.22.0
+# Check for recent changes: https://github.com/coreruleset/coreruleset/compare/v4.31.0...main
+export OWASP_MODSECURITY_CRS_VERSION=v4.31.0
+# git clone -b has no checksum: the tag must resolve to this commit
+export OWASP_MODSECURITY_CRS_COMMIT=af4996c059bb1bdfc269f685b5c816d33027f242
 
 # Check for recent changes: https://github.com/openresty/lua-nginx-module/compare/v0.10.28...master
 export LUA_NGX_VERSION=v0.10.32rc8
@@ -391,6 +393,8 @@ echo "SecAuditLogStorageDir /var/log/audit/" >> /etc/nginx/modsecurity/modsecuri
 cd /etc/nginx/
 
 git clone -b $OWASP_MODSECURITY_CRS_VERSION https://github.com/coreruleset/coreruleset
+[ "$(git -C coreruleset rev-parse HEAD)" = "$OWASP_MODSECURITY_CRS_COMMIT" ] || {
+  echo "coreruleset $OWASP_MODSECURITY_CRS_VERSION is not commit $OWASP_MODSECURITY_CRS_COMMIT"; exit 1; }
 mv coreruleset owasp-modsecurity-crs
 cd owasp-modsecurity-crs
 
@@ -400,35 +404,11 @@ mv rules/RESPONSE-999-EXCLUSION-RULES-AFTER-CRS.conf.example rules/RESPONSE-999-
 cd ..
 
 # OWASP CRS v4 rules
+# All rule files in CRS order (alphabetical, as CRS documents it): a fixed list silently missed
+# RESPONSE-956-DATA-LEAKAGES-RUBY.conf and, since CRS 4.2x, REQUEST-999-COMMON-EXCEPTIONS-AFTER.conf.
 echo "
 Include /etc/nginx/owasp-modsecurity-crs/crs-setup.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/REQUEST-901-INITIALIZATION.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/REQUEST-905-COMMON-EXCEPTIONS.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/REQUEST-911-METHOD-ENFORCEMENT.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/REQUEST-913-SCANNER-DETECTION.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/REQUEST-920-PROTOCOL-ENFORCEMENT.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/REQUEST-921-PROTOCOL-ATTACK.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/REQUEST-922-MULTIPART-ATTACK.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/REQUEST-930-APPLICATION-ATTACK-LFI.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/REQUEST-931-APPLICATION-ATTACK-RFI.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/REQUEST-932-APPLICATION-ATTACK-RCE.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/REQUEST-933-APPLICATION-ATTACK-PHP.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/REQUEST-934-APPLICATION-ATTACK-GENERIC.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/REQUEST-941-APPLICATION-ATTACK-XSS.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/REQUEST-942-APPLICATION-ATTACK-SQLI.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/REQUEST-943-APPLICATION-ATTACK-SESSION-FIXATION.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/REQUEST-944-APPLICATION-ATTACK-JAVA.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/REQUEST-949-BLOCKING-EVALUATION.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/RESPONSE-950-DATA-LEAKAGES.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/RESPONSE-951-DATA-LEAKAGES-SQL.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/RESPONSE-952-DATA-LEAKAGES-JAVA.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/RESPONSE-953-DATA-LEAKAGES-PHP.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/RESPONSE-954-DATA-LEAKAGES-IIS.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/RESPONSE-955-WEB-SHELLS.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/RESPONSE-959-BLOCKING-EVALUATION.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/RESPONSE-980-CORRELATION.conf
-Include /etc/nginx/owasp-modsecurity-crs/rules/RESPONSE-999-EXCLUSION-RULES-AFTER-CRS.conf
+Include /etc/nginx/owasp-modsecurity-crs/rules/*.conf
 " > /etc/nginx/owasp-modsecurity-crs/nginx-modsecurity.conf
 
 # build nginx
