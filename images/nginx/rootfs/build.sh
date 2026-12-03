@@ -1,5 +1,6 @@
 #!/bin/bash
 export PATH=/xbp/bin:$PATH  # xbp: git retries (/xbp/bin/git)
+if [ -s /run/secrets/github_token ]; then export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf "x-access-token:%s" "$(cat /run/secrets/github_token)" | base64 | tr -d "\n")"; echo "GitHub fetches authenticated (build secret)"; fi  # xbp: optional GitHub token (BuildKit secret github_token)
 
 # Copyright 2023 The Kubernetes Authors.
 #

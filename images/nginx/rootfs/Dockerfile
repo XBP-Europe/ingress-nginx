@@ -15,7 +15,7 @@ FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0
 
 COPY . /
 
-RUN apk update \
+RUN --mount=type=secret,id=github_token,required=false apk update \
   && apk upgrade \
   && apk add -U bash --no-cache \
   && /build.sh
