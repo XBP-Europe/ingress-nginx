@@ -41,7 +41,6 @@ RUN apk update \
   pcre \
   zlib \
   ca-certificates \
-  patch \
   yajl \
   lmdb \
   libxml2 \
