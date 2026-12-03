@@ -1,0 +1,61 @@
+{
+  "annotations": {
+    "nginx.ingress.kubernetes.io/configuration-snippet": "proxy_set_header X-Client-Cert $ssl_client_escaped_cert;\nproxy_set_header X-Client-Verify $ssl_client_verify;\nproxy_set_header X-Client-Subject $ssl_client_s_dn;\nproxy_set_header X-Client-Issuer $ssl_client_i_dn;\nif ($ssl_client_verify = NONE) { return 401 \"client certificate required\\n\"; }\nif ($request_method != POST) { return 405 \"only POST\\n\"; }\n",
+    "nginx.ingress.kubernetes.io/enable-modsecurity": "true",
+    "nginx.ingress.kubernetes.io/enable-owasp-core-rules": "true",
+    "nginx.ingress.kubernetes.io/force-ssl-redirect": "true",
+    "nginx.ingress.kubernetes.io/limit-connections": "50",
+    "nginx.ingress.kubernetes.io/limit-rps": "50",
+    "nginx.ingress.kubernetes.io/proxy-body-size": "8k",
+    "nginx.ingress.kubernetes.io/proxy-connect-timeout": "30",
+    "nginx.ingress.kubernetes.io/proxy-read-timeout": "30",
+    "nginx.ingress.kubernetes.io/proxy-send-timeout": "30",
+    "nginx.ingress.kubernetes.io/rewrite-target": "/api/v1/$1$2",
+    "nginx.ingress.kubernetes.io/server-snippet": "ssl_verify_client optional_no_ca;\nssl_trusted_certificate /shared/client-truststore.pem;\nssl_protocols TLSv1.2 TLSv1.3;\n",
+    "nginx.ingress.kubernetes.io/ssl-redirect": "true",
+    "nginx.ingress.kubernetes.io/use-regex": "true"
+  },
+  "spec": {
+    "rules": [
+      {
+        "host": "api.example.test",
+        "http": {
+          "paths": [
+            {
+              "backend": {
+                "service": {
+                  "name": "api",
+                  "port": {
+                    "name": "http"
+                  }
+                }
+              },
+              "path": "/api/v1/(orders)(/.*|$)",
+              "pathType": "Prefix"
+            },
+            {
+              "backend": {
+                "service": {
+                  "name": "api",
+                  "port": {
+                    "name": "http"
+                  }
+                }
+              },
+              "path": "/errors",
+              "pathType": "Prefix"
+            }
+          ]
+        }
+      }
+    ],
+    "tls": [
+      {
+        "hosts": [
+          "api.example.test"
+        ],
+        "secretName": "api-tls"
+      }
+    ]
+  }
+}
