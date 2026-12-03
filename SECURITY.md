@@ -1,22 +1,28 @@
-# Security Policy
+# Security policy
 
-## Security Announcements
+## Reporting a vulnerability
 
-Join the [kubernetes-security-announce] group for security and vulnerability announcements.
+Report vulnerabilities privately through GitHub:
+[Report a vulnerability](https://github.com/XBP-Europe/ingress-nginx/security/advisories/new) (the
+repository's Security tab). Please do not open a public issue for them.
 
-You can also subscribe to an RSS feed of the above using [this link][kubernetes-security-announce-rss].
+Include the affected version (image tag or digest, or commit), what is needed to reproduce it (the
+Ingress, annotations or ConfigMap settings involved) and the impact as you see it.
 
-## Reporting a Vulnerability
+When a vulnerability is in code we share with
+[`chainguard-forks/ingress-nginx`](https://github.com/chainguard-forks/ingress-nginx) or a component we
+build (nginx, libmodsecurity, OWASP CRS, OpenResty's modules), we coordinate with that project before
+anything is published.
 
-Instructions for reporting a vulnerability can be found on the
-[Kubernetes Security and Disclosure Information] page.
+A CVE that is already public and that a scanner reports in one of our images can go to a normal issue.
 
-## Supported Versions
+## What to expect
 
-Information about supported Kubernetes versions can be found on the
-[Kubernetes version and version skew support policy] page on the Kubernetes website.
+Best effort, without an SLA or response times. We track vulnerabilities in the components we build and
+fix them in new releases of the maintained line.
 
-[kubernetes-security-announce]: https://groups.google.com/forum/#!forum/kubernetes-security-announce
-[kubernetes-security-announce-rss]: https://groups.google.com/forum/feed/kubernetes-security-announce/msgs/rss_v2_0.xml?num=50
-[Kubernetes version and version skew support policy]: https://kubernetes.io/docs/setup/release/version-skew-policy/#supported-versions
-[Kubernetes Security and Disclosure Information]: https://kubernetes.io/docs/reference/issues-security/security/#report-a-vulnerability
+## Supported versions
+
+| Line | Based on | Supported |
+|---|---|---|
+| `release-v1.15` | `chainguard-forks/ingress-nginx` `controller-v1.15.18` | yes |
