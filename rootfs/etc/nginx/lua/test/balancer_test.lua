@@ -566,5 +566,56 @@ describe("Balancer", function()
       assert.not_equal(balancer.get_balancer(), nil)
     end)
 
+    describe("a backend that is no longer of type ExternalName", function()
+      -- The controller keeps a backend whose ExternalName service was deleted, under the same name, without
+      -- the service and without endpoints; a service that changed its type comes with its new endpoints.
+      -- Either way the periodic external-name sync must not resolve the former name again.
+      local configuration_data = ngx.shared.configuration_data
+      local name = "external-name-sync-80"
+      local external = {
+        name = name, port = "80", service = { spec = { ["type"] = "ExternalName" } },
+        endpoints = { { address = "external-name-sync.example", port = "80", maxFails = 0, failTimeout = 0 } },
+      }
+
+      local function set_backends(list, synced_at)
+        configuration_data:set("backends", cjson.encode(list))
+        configuration_data:set("raw_backends_last_synced_at", synced_at)
+      end
+
+      before_each(function()
+        -- the real round robin implementation: tests above replace its new() with a mock
+        package.loaded["balancer.round_robin"] = nil
+        reset_balancer()
+        helpers.mock_resty_dns_query(nil, { { name = "external-name-sync.example", address = "192.0.2.1", ttl = 3600 } })
+        set_backends({ external }, 2)
+        balancer.sync_backends()
+        balancer.sync_backends_with_external_name()
+        assert.not_nil(balancer.get_balancer_by_upstream_name(name))
+      end)
+
+      after_each(function()
+        configuration_data:delete("backends")
+        configuration_data:delete("raw_backends_last_synced_at")
+      end)
+
+      it("has no balancer once its service is deleted", function()
+        set_backends({ { name = name, port = "80" } }, 3)
+        balancer.sync_backends()
+        assert.is_nil(balancer.get_balancer_by_upstream_name(name))
+        balancer.sync_backends_with_external_name()
+        assert.is_nil(balancer.get_balancer_by_upstream_name(name))
+      end)
+
+      it("keeps the endpoints of its new service type", function()
+        set_backends({ {
+          name = name, port = "80", service = { spec = { ["type"] = "ClusterIP" } },
+          endpoints = { { address = "10.0.0.5", port = "8080", maxFails = 0, failTimeout = 0 } },
+        } }, 3)
+        balancer.sync_backends()
+        balancer.sync_backends_with_external_name()
+        assert.are.equal("10.0.0.5:8080", balancer.get_balancer_by_upstream_name(name):balance())
+      end)
+    end)
+
   end)
 end)
