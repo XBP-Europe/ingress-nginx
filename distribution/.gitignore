@@ -1,3 +1,4 @@
 work/
 bin/
 kubeconfig
+__pycache__/
