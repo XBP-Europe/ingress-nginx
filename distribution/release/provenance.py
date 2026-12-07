@@ -2,13 +2,14 @@
 """The SLSA v1 provenance of one platform image of a release build (plan §7 step 1), from the build record
 that build-ingress-nginx.sh --push writes (build.json) and the GitHub Actions run that built it.
 
-  provenance.py controller|base BUILD_JSON WORKFLOW_PATH > predicate.json
+  provenance.py controller|base|certgen BUILD_JSON WORKFLOW_PATH > predicate.json
 
 WORKFLOW_PATH is the workflow that builds and signs (.github/workflows/release.yml): the builder id is that
 workflow at the run's ref, which is also the signing identity, even when another workflow calls it. The build
 type is GitHub's (https://actions.github.io/buildtypes/workflow/v1); resolvedDependencies name the source
 commit and every input by digest: for the controller its base, the Go build image and the GeoIP database,
-for the base the source only (every archive it compiles is pinned by sha256 in that commit).
+for the base the source only (every archive it compiles is pinned by sha256 in that commit), for certgen
+(build-certgen.sh's build.json) the Go build image and its distroless base.
 
 Reads GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_REF, GITHUB_SHA, GITHUB_EVENT_NAME, GITHUB_REPOSITORY_ID,
 GITHUB_REPOSITORY_OWNER_ID, RUNNER_ENVIRONMENT, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT. Refuses a build of
@@ -48,7 +49,7 @@ def oci(repository, digest, tag=None):
 
 
 def main(argv):
-    if len(argv) != 4 or argv[1] not in ("controller", "base"):
+    if len(argv) != 4 or argv[1] not in ("controller", "base", "certgen"):
         print(__doc__, file=sys.stderr)
         return 2
     image, build_json, workflow_path = argv[1:]
@@ -60,15 +61,27 @@ def main(argv):
         die(f"the workflow path must be .github/workflows/<file>, not {workflow_path!r}")
     repo_url = f"{server}/{repo}"
 
-    deps = [{"uri": f"git+{repo_url}@{ref}", "digest": {"gitCommit": sha}}]
-    if image == "controller":
-        base = rec["base"]
-        deps.append(oci(base["repository"], base["digest"], base.get("tag")))
+    if (image == "certgen") != (rec.get("kind") == "certgen"):
+        die(f"{build_json} is no build record of the {image}")
+
+    def golang():
         go = rec.get("go_image", "")
         m = re.match(r"^golang:([^@]+)@(sha256:[0-9a-f]{64})$", go)
         if not m:
             die(f"{build_json}: go_image is {go!r}, not golang:<tag>@sha256:<64 hex>")
-        deps.append(oci("docker.io/library/golang", m.group(2), m.group(1)))
+        return oci("docker.io/library/golang", m.group(2), m.group(1))
+
+    deps = [{"uri": f"git+{repo_url}@{ref}", "digest": {"gitCommit": sha}}]
+    if image == "certgen":
+        deps.append(golang())
+        m = re.match(r"^([^@:]+(?:/[^@:]+)*)(?::([^@]+))?@(sha256:[0-9a-f]{64})$", rec.get("base_image", ""))
+        if not m:
+            die(f"{build_json}: base_image is {rec.get('base_image')!r}, not <repository>[:<tag>]@sha256:<64 hex>")
+        deps.append(oci(m.group(1), m.group(3), m.group(2)))
+    if image == "controller":
+        base = rec["base"]
+        deps.append(oci(base["repository"], base["digest"], base.get("tag")))
+        deps.append(golang())
         geoip = rec.get("geoip")
         if geoip:
             if not re.match(r"^[0-9a-f]{64}$", geoip.get("sha256", "")) or not geoip.get("url", "").startswith("https://"):

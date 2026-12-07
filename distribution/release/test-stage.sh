@@ -14,7 +14,10 @@
 #   - the gate's local copy of a staged image is that very digest; an architecture the record lacks, and a
 #     controller of another commit, are refused;
 #   - a gate with a check that did not pass has no predicate; the gate attestation is found by its digest,
-#     verifies for its index, and not with another key, not on the base, not for another index.
+#     verifies for its index, and not with another key, not on the base, not for another index;
+#   - certgen: a release's own certgen (its builds' index, published_by_this_release) and a published one it
+#     reuses (the tag's index and platforms); builds of two tags are refused; its provenance names the
+#     source, the Go image and the distroless base, and a controller record is no certgen record.
 # Keyless signing (the release workflow's identity) needs GitHub's OIDC token and is not covered here.
 # Images the gate cases pull are removed afterwards.
 #
@@ -168,6 +171,39 @@ SIGN_KEY=cosign.key SIGNING_CONFIG=sc.json cosign attest --yes --allow-http-regi
   --signing-config sc.json --type https://github.com/XBP-Europe/ingress-nginx/attestation/gate/v1 \
   --predicate gate-other.json "$SB@$BI" >> "$LOG" 2>&1 || true
 case_ "a signed gate about another index does not count" expect-fail env VERIFY_KEY=cosign.pub "$GATE" verify "$SB" "$BI"
+
+# certgen: built by the release, or a published one reused
+SC="$H/staging/kube-webhook-certgen"
+cgbuild() { # ARCH TAG -> build-certgen.sh's build.json of a throwaway certgen
+  local d
+  d="$(image "$SC" "$2-$1" "$1" "$COMMIT")"
+  jq -n --arg a "$1" --arg t "$2" --arg c "$COMMIT" --arg r "$SC" --arg d "$d" '{kind: "certgen", commit: $c,
+    version: "v1.6.9", tag: $t, arch: $a, certgen: {repository: $r, tag: ($t + "-" + $a), digest: $d},
+    go_image: ("golang:1.26.11-alpine3.23@sha256:" + ("c" * 64)),
+    base_image: ("gcr.io/distroless/static:nonroot@sha256:" + ("e" * 64)), sbom: {certgen: "sbom.cdx.json"}}' \
+    > "cg-$1-$2.json"
+}
+cgbuild amd64 v1.6.9-p12345678; cgbuild arm64 v1.6.9-p12345678; cgbuild arm64 v1.6.9-p87654321
+GI="$("$STAGE" index "$SC" v1.6.9-p12345678 "$(field .certgen.digest cg-amd64-v1.6.9-p12345678.json)" \
+  "$(field .certgen.digest cg-arm64-v1.6.9-p12345678.json)" 2>>"$LOG")"
+case_ "a certgen this release builds: its index, published by this release" expect-ok sh -c "
+  '$STAGE' certgen '$GI' cg-amd64-v1.6.9-p12345678.json cg-arm64-v1.6.9-p12345678.json > cg.json &&
+  jq -e --arg i '$GI' '.index == \$i and .tag == \"v1.6.9-p12345678\" and .published_by_this_release == true
+    and (.platforms | keys) == [\"amd64\", \"arm64\"]' cg.json"
+case_ "certgen builds of two tags are refused" expect-fail "$STAGE" certgen "$GI" cg-amd64-v1.6.9-p12345678.json cg-arm64-v1.6.9-p87654321.json
+case_ "a published certgen to reuse: the tag's index and platforms, not published again" expect-ok sh -c "
+  '$STAGE' certgen-reuse '$SC' v1.6.9-p12345678 > cg-reuse.json &&
+  jq -e --slurpfile b cg.json '.index == \$b[0].index and .platforms == \$b[0].platforms
+    and .published_by_this_release == false' cg-reuse.json"
+case_ "a certgen tag that does not exist is not reused" expect-fail "$STAGE" certgen-reuse "$SC" v1.6.9-p00000000
+case_ "certgen's provenance names the source, the Go image and the distroless base" expect-ok sh -c "
+  '$PROV' certgen cg-arm64-v1.6.9-p12345678.json .github/workflows/release.yml |
+  jq -e --arg c '$COMMIT' '[.buildDefinition.resolvedDependencies[].digest] ==
+    [{gitCommit: \$c}, {sha256: (\"c\" * 64)}, {sha256: (\"e\" * 64)}]
+    and (.buildDefinition.resolvedDependencies[2].uri | startswith(\"pkg:oci/static@sha256%3A\"))'"
+case_ "a controller build record is no certgen record" expect-fail "$PROV" certgen build-amd64-473215ec.json .github/workflows/release.yml
+jq --slurpfile c cg.json '.certgen = $c[0]' record.json > record-cg.json
+case_ "the gate's copy of the record's certgen" expect-ok "$STAGE" pull record-cg.json certgen arm64 "$LOCAL:certgen-arm64"
 
 echo "$pass of $((pass + fail)) cases pass (log: $LOG)"
 [ "$fail" = 0 ]
