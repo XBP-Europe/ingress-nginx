@@ -18,7 +18,9 @@
 #   6. verify      versions, ModSecurity module + CRS, every dynamic module loads (+ ldd), OpenTelemetry
 #                  traces, GeoIP lookups, nginx -t on the snapshot (smoke/nginx-t-snapshot.sh)
 #   7. scan        Trivy (report + CycloneDX SBOM) and govulncheck
-#   8. push        with --push only; prints digests and Helm values
+#   8. push        with --push only; prints digests and Helm values, and writes build.json (commit,
+#                  versions, the pushed digests, the Go image and GeoIP database) and a CycloneDX SBOM of
+#                  the base next to the controller's (--report-dir), for the release's attestations
 #
 # Usage:
 #   distribution/build-ingress-nginx.sh                         # build HEAD locally, no push
@@ -605,6 +607,12 @@ print("\n".join(fix))
 PY
 )"
 echo "report: $RD/trivy-report.json, SBOM: $RD/sbom.cdx.json"
+if [ "$PUSH" = 1 ]; then  # the base is published too, with its own SBOM; its packages are in the scan above
+  trivy image --quiet --scanners vuln --list-all-pkgs --format json --output /out/trivy-report-base.json "$BASE_IMAGE" &&
+    trivy convert --quiet --format cyclonedx --output /out/sbom-base.cdx.json /out/trivy-report-base.json ||
+    die "Trivy could not make the SBOM of the base $BASE_IMAGE"
+  echo "SBOM of the base: $RD/sbom-base.cdx.json"
+fi
 if [ -n "$fixable" ]; then
   echo "$fixable" | sed 's/^/  /'
   if [ "$ALLOW_FINDINGS" = 1 ]; then
@@ -663,6 +671,35 @@ if [ "$PUSH" = 1 ]; then
   DIGEST="$(local_digest_ref "$CONTROLLER_REF")"
   [ -n "$DIGEST" ] || die "pushed $CONTROLLER_REF but found no digest for $(repo_of "$CONTROLLER_REF")"
   echo "pushed controller: $DIGEST"
+  # The build record the release stages and attests (distribution/release/provenance.py): what was built
+  # from what, by digest.
+  COMMIT="$COMMIT" CONTROLLER_VERSION="$CONTROLLER_VERSION" RELEASE_TAG="$RELEASE_TAG" ARCH="$ARCH" \
+  CONTROLLER_REF="$CONTROLLER_REF" DIGEST="$DIGEST" BASE_VERSION="$BASE_VERSION" BASE_IMAGE="$BASE_IMAGE" \
+  BASE_TAG="$BASE_REF_LOCAL" GO_PIN="$GO_PIN" GEOIP="$GEOIP" DBIP_RELEASE="${DBIP_RELEASE:-}" \
+  DBIP_URL="${DBIP_URL:-}" DBIP_SHA256="${DBIP_SHA256:-}" python3 -I - "$RD/build.json" <<'RECORD' ||
+import json, os, sys
+e = os.environ
+def ref(tagged, pinned):  # where it was pushed: repository, tag (if that tag is in the repository), digest
+    repo, digest = pinned.split("@")
+    return {"repository": repo, "tag": tagged.rsplit(":", 1)[1] if tagged.startswith(repo + ":") else None,
+            "digest": digest}
+rec = {
+    "commit": e["COMMIT"], "controller_version": e["CONTROLLER_VERSION"], "release_tag": e["RELEASE_TAG"],
+    "arch": e["ARCH"], "controller": ref(e["CONTROLLER_REF"], e["DIGEST"]),
+    "base": dict(ref(e["BASE_TAG"], e["BASE_IMAGE"]), version=e["BASE_VERSION"]),
+    "go_image": e["GO_PIN"],
+    "geoip": {"release": e["DBIP_RELEASE"], "url": e["DBIP_URL"], "sha256": e["DBIP_SHA256"]}
+             if e["GEOIP"] == "1" else None,
+    "sbom": {"controller": "sbom.cdx.json", "base": "sbom-base.cdx.json"},
+}
+for k in ("controller", "base"):
+    d = rec[k]["digest"]
+    if not (d.startswith("sha256:") and len(d) == 71):
+        sys.exit(f"no digest for the {k}: {rec[k]}")
+json.dump(rec, open(sys.argv[1], "w"), indent=2, sort_keys=True)
+RECORD
+    die "cannot write $RD/build.json"
+  echo "build record: $RD/build.json"
   cat <<EOF
 
 Helm values for the ingress-nginx chart:

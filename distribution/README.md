@@ -14,7 +14,7 @@ scripts stage `git archive <commit>` and patch nothing. Uncommitted changes are 
 | [`smoke/`](smoke/) | smoke test in kind with synthetic inputs, and the `nginx -t` snapshot check |
 | [`e2e/`](e2e/), [`nginx-tests/`](nginx-tests/), [`go-tests/`](go-tests/), [`lua-tests/`](lua-tests/), [`crs-tests/`](crs-tests/), [`perf/`](perf/) | the other test suites |
 | [`check-updates.sh`](check-updates.sh) | reports newer upstream releases of everything pinned |
-| [`release/`](release/) | release revision numbers: N from `REVISION_FLOOR` and the `xbp-rev/*` tags, the reservation tag that carries the release record, the states and the terminal tag `xbp-abandoned/<N>` |
+| [`release/`](release/) | release revision numbers: N from `REVISION_FLOOR` and the `xbp-rev/*` tags, the reservation tag that carries the release record, the states and the terminal tag `xbp-abandoned/<N>`; the staging of a release build (`stage.sh`: the multi-arch index, an SBOM and a SLSA v1 provenance per platform from `provenance.py`, the signature) |
 | [`ci/`](ci/) | the daily update check over every maintained line (`cve-check.sh`), and the tracking issues of its findings and of failed scheduled workflows |
 | [`registry/`](registry/) | the registry layer of the release: copies by digest with every signature and attestation (`oras cp -r`), checks a copy, tags that never move, verification with cosign; its tests run against a local registry |
 | [`lint.sh`](lint.sh) | ShellCheck, YAML and JSON syntax of this directory and `.github/` |
@@ -40,7 +40,7 @@ distribution/build-ingress-nginx.sh --registry REG --revision dev --push   # pus
 | 5 controller | `make build` (Go, cross-compiled for `--arch`) and `make image` on that base, then one layer with the GeoIP database and the labels of the commit | |
 | 6 verify | controller release and build; architecture of the image and its Go binaries; exact nginx, libmodsecurity and Go versions; ModSecurity and the CRS load (every rule file included); the same PCRE in nginx and ModSecurity; every dynamic module loads and `ldd` finds every library; OpenTelemetry traces; `drop-alias-root`; no GNU `patch`; GeoIP lookups; `nginx -t` on the smoke snapshot | any of them |
 | 7 scan | Trivy (report and CycloneDX SBOM in `--report-dir`), govulncheck on the three Go binaries | a fixable HIGH/CRITICAL finding or a reachable Go vulnerability, unless `--allow-findings` (trials) |
-| 8 push | `--push`: base, then the controller built on the base **by digest** | the registry refuses it |
+| 8 push | `--push`: base, then the controller built on the base **by digest**; the build record `build.json` (commit, versions, the pushed digests, Go image, GeoIP database) and an SBOM of the base next to the controller's, for the release's attestations | the registry refuses it |
 
 `--work-dir` (default `distribution/work/`) holds the staged source with the Go caches the build container
 leaves (root-owned); in CI keep it outside the checkout. `TRIVY_CACHE` (env) keeps Trivy's database between
@@ -99,6 +99,7 @@ Each script's header has its options; results go to the script's `work/` directo
 | `certgen/build-certgen.sh` | builds `kube-webhook-certgen`, gated on Trivy and govulncheck | Docker |
 | `check-updates.sh` | newer releases and known vulnerabilities of everything the commit pins | network |
 | `release/test-revision.sh` | revision numbers against a throwaway remote: the floor, concurrent reservations, records the release refuses, abandoning | git |
+| `release/test-stage.sh` | the staging of a release against a local registry: the index, the attestations and signature as `registry.sh verify` requires them, the provenance, the staged record, and their refusals | Docker |
 
 ## CI (GitHub Actions)
 
@@ -108,6 +109,7 @@ Each script's header has its options; results go to the script's `work/` directo
 | `dco.yml` | every pull request | every commit is signed off |
 | `nightly.yml` | daily 01:30 UTC, by hand, and pull requests that change it or `build-verify.yml` | `build-verify` with the smoke test on arm64 too, then on amd64 the full e2e suite (no known failures), CRS's regression suite and nginx's tests under AddressSanitizer. A scheduled or manual run that fails opens or updates the issue "CI: nightly failed" |
 | `cve-check.yml` | daily 05:00 UTC, by hand, and pull requests that change the check (issue step dry-run) | `check-updates.sh` on `main` and every `release-v*` branch; its findings go into the issue "Updates or vulnerabilities to assess", kept current and closed when none are left. A failed run opens "CI: cve-check failed" |
+| `release.yml` | by hand, on `main` or a `release-v*` branch | the release of that branch's commit. So far it builds and stages: both architectures built as a release (`--revision release`) and pushed by digest to the private packages `ghcr.io/xbp-europe/ingress-nginx/staging/{controller,nginx}`, then the indexes, an SBOM and a provenance per platform and the signatures, all keyless under `release.yml`'s identity, verified as a release. The gate, the release number, the chart and the publication follow. A failed run opens "CI: release failed" |
 
 **Dependency updates:** Renovate (the Mend Renovate app, configured in
 [`.github/renovate.json`](../.github/renovate.json)) opens pull requests on Mondays for what this repository
