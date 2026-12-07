@@ -65,7 +65,7 @@ image() { # REPO TAG ARCH [COMMIT] -> the digest of a throwaway linux/ARCH image
   crane digest --insecure "$1:$2"
 }
 release() { # NAME CERTGEN(build|reuse) N -> NAME/record.json, NAME/chart-ref, NAME/chart-version: staged, gated, chart attested
-  local d="$T/$1" a b c cg cgs=() ci bi gi
+  local d="$T/$1" a b c cg cgs=() ci bi gi ds
   mkdir -p "$d"
   for a in amd64 arm64; do
     c="$(image "$S/controller" "$VER-xbp.g$SHORT-$a" "$a" "$COMMIT")"; b="$(image "$S/nginx" "v2.2.26-xbp.g$SHORT-$a" "$a")"
@@ -83,8 +83,8 @@ release() { # NAME CERTGEN(build|reuse) N -> NAME/record.json, NAME/chart-ref, N
       cgs+=("$d/cg-$a.json")
     fi
   done
-  ci="$("$STAGE" index "$S/controller" "$VER-xbp.g$SHORT" $(jq -r .controller.digest "$d"/build-*.json))"
-  bi="$("$STAGE" index "$S/nginx" "v2.2.26-xbp.g$SHORT" $(jq -r .base.digest "$d"/build-*.json))"
+  mapfile -t ds < <(jq -r .controller.digest "$d"/build-*.json); ci="$("$STAGE" index "$S/controller" "$VER-xbp.g$SHORT" "${ds[@]}")"
+  mapfile -t ds < <(jq -r .base.digest "$d"/build-*.json); bi="$("$STAGE" index "$S/nginx" "v2.2.26-xbp.g$SHORT" "${ds[@]}")"
   "$STAGE" record "$ci" "$bi" "$d"/build-*.json > "$d/staged.json"
   for a in amd64 arm64; do
     for k in controller base; do
@@ -95,7 +95,7 @@ release() { # NAME CERTGEN(build|reuse) N -> NAME/record.json, NAME/chart-ref, N
   done
   "$STAGE" sign "$S/controller" "$ci"; "$STAGE" sign "$S/nginx" "$bi"
   if [ "$2" = build ]; then
-    gi="$("$STAGE" index "$S/kube-webhook-certgen" v1.6.9-p12345678 $(jq -r .certgen.digest "${cgs[@]}"))"
+    mapfile -t ds < <(jq -r .certgen.digest "${cgs[@]}"); gi="$("$STAGE" index "$S/kube-webhook-certgen" v1.6.9-p12345678 "${ds[@]}")"
     for a in amd64 arm64; do
       "$HERE/provenance.py" certgen "$d/cg-$a.json" .github/workflows/release.yml > "$d/prov-cg-$a.json"
       "$STAGE" attest "$S/kube-webhook-certgen" "$(jq -r .certgen.digest "$d/cg-$a.json")" sbom.json "$d/prov-cg-$a.json"
@@ -112,8 +112,9 @@ release() { # NAME CERTGEN(build|reuse) N -> NAME/record.json, NAME/chart-ref, N
   "$CH" build "$d/record.json" "$3" "$P" "$d/chart" > "$d/chart-dir"
   "$CH" version "$COMMIT" "$3" > "$d/chart-version"
   echo "$S/charts/ingress-nginx@$("$CH" push "$(cat "$d/chart-dir")" "$S/charts")" > "$d/chart-ref"
+  mapfile -t ds < <("$CH" images "$(cat "$d/chart-dir")")
   "$GATE" chart-predicate "$3" "$d/record.json" "$S/charts/ingress-nginx" "$(cat "$d/chart-version")" \
-    "$(cut -d@ -f2 "$d/chart-ref")" $("$CH" images "$(cat "$d/chart-dir")") > "$d/chart.json"
+    "$(cut -d@ -f2 "$d/chart-ref")" "${ds[@]}" > "$d/chart.json"
   "$GATE" chart-attest "$S/controller" "$ci" "$d/chart.json" >/dev/null
 }
 publish() { "$PUB" "$T/$1/record.json" "$2" "$(cat "$T/$1/chart-ref")" "$(cat "$T/$1/chart-version")" "$P" "$C"; }
