@@ -5,6 +5,10 @@
 #
 #   distribution/chart/build-chart.sh --out DIR [--commit REV] [--name ingress-nginx] [--version V]
 #     [--tag v1.15.19-dev.g<sha8> --image-host HOST --image-path PATH --digest sha256:…]
+#     [--certgen-tag v1.6.9-p<hash> --certgen-digest sha256:… [--certgen-path PATH]]
+#
+# --certgen-*: the admission webhook jobs' kube-webhook-certgen pinned too (a release pins every image it
+# pulls, plan §6), on --image-host, path --certgen-path [the controller's path with kube-webhook-certgen].
 #
 # Writes DIR/<name>/ and prints CHART_DIR=…, CHART_VERSION=… and CHART_OVERLAY=… (last three lines).
 # Version: --version, else for a dev image tag (--tag v…-dev.g<sha8>) <chart version>-dev.g<sha8>, else
@@ -18,6 +22,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(git -C "$HERE" rev-parse --show-toplevel)"
 YQ="$(sed -n 's/^YQ=//p' "$HERE/../lint.sh")"   # digest-pinned mikefarah/yq, as in lint.sh
 COMMIT_REV=HEAD; OUT=""; NAME=ingress-nginx; TAG=""; IMG_HOST=""; IMG_PATH=""; DIGEST=""; VERSION=""
+CG_TAG=""; CG_DIGEST=""; CG_PATH=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --commit) COMMIT_REV="$2"; shift 2 ;;
@@ -27,6 +32,9 @@ while [ $# -gt 0 ]; do
     --image-host) IMG_HOST="$2"; shift 2 ;;
     --image-path) IMG_PATH="$2"; shift 2 ;;
     --digest) DIGEST="$2"; shift 2 ;;
+    --certgen-tag) CG_TAG="$2"; shift 2 ;;
+    --certgen-digest) CG_DIGEST="$2"; shift 2 ;;
+    --certgen-path) CG_PATH="$2"; shift 2 ;;
     --version) VERSION="$2"; shift 2 ;;
     -h|--help) sed -n '2,/^{  # parsed/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
@@ -39,6 +47,11 @@ COMMIT="$(git -C "$REPO" rev-parse -q --verify "$COMMIT_REV^{commit}")" || die "
 if [ -n "$TAG" ]; then
   [ -n "$IMG_HOST" ] && [ -n "$IMG_PATH" ] && [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] ||
     die "--tag needs --image-host, --image-path and --digest sha256:…"
+fi
+if [ -n "$CG_TAG$CG_DIGEST" ]; then
+  [ -n "$TAG" ] && [ -n "$CG_TAG" ] && [[ "$CG_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] ||
+    die "--certgen-tag needs --certgen-digest sha256:… and the controller's --tag"
+  CG_PATH="${CG_PATH:-${IMG_PATH%/*}/kube-webhook-certgen}"
 fi
 
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
@@ -61,9 +74,10 @@ if [ -z "$VERSION" ]; then
   esac
 fi
 
-python3 - "$CD" "$NAME" "$VERSION" "$TAG" "$IMG_HOST" "$IMG_PATH" "$DIGEST" "$COMMIT" "$HASH" <<'PY'
+python3 - "$CD" "$NAME" "$VERSION" "$TAG" "$IMG_HOST" "$IMG_PATH" "$DIGEST" "$COMMIT" "$HASH" \
+  "$CG_TAG" "$CG_PATH" "$CG_DIGEST" <<'PY'
 import re, sys
-d, name, version, tag, host, image, digest, commit, overlay = sys.argv[1:]
+d, name, version, tag, host, image, digest, commit, overlay, cg_tag, cg_path, cg_digest = sys.argv[1:]
 c = open(f"{d}/Chart.yaml").read()
 c, n1 = re.subn(r"(?m)^name: .*$", f"name: {name}", c)
 c, n2 = re.subn(r"(?m)^version: .*$", f"version: {version}", c)
@@ -85,7 +99,18 @@ if tag:
     new, t = re.subn(r'(?m)^    tag: .*$', f'    tag: "{tag}"', new)
     new, g = re.subn(r'(?m)^    digest: .*$', f'    digest: "{digest}"', new)
     assert n == m == t == g == 1, f"controller.image block layout changed ({n},{m},{t},{g})"
-    open(f"{d}/values.yaml", "w").write(v[:start] + new + v[end:])
+    v = v[:start] + new + v[end:]
+    if cg_tag:
+        start = v.index("    patch:\n      enabled: true\n      image:\n")
+        end = v.index("        pullPolicy:", start)
+        block = v[start:end]
+        new, n = re.subn(r"(?m)^        # registry: .*\n", f"        registry: {host}\n", block)
+        new, m = re.subn(r"(?m)^        image: .*$", f"        image: {cg_path}", new)
+        new, t = re.subn(r'(?m)^        tag: .*$', f'        tag: "{cg_tag}"', new)
+        new, g = re.subn(r'(?m)^        digest: .*$', f'        digest: "{cg_digest}"', new)
+        assert n == m == t == g == 1, f"admissionWebhooks.patch.image block layout changed ({n},{m},{t},{g})"
+        v = v[:start] + new + v[end:]
+    open(f"{d}/values.yaml", "w").write(v)
 PY
 
 # deep merge (maps merge, lists and scalars replace) with the digest-pinned yq, in a directory Docker can
@@ -96,7 +121,7 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$CD:/c" -w /c "$YQ" eval-all \
   die "yq merge of the overlay failed"
 mv "$CD/values.merged.yaml" "$CD/values.yaml"; rm -f "$CD/.overlay-values.yaml"
 git -C "$REPO" archive "$COMMIT" distribution/chart/templates | tar -x -C "$CD/templates" --strip-components=3
-echo "chart $NAME $VERSION: charts/ingress-nginx of ${COMMIT:0:8} ($UP_VERSION) + overlay c$HASH${TAG:+, image $IMG_HOST/$IMG_PATH:$TAG@$DIGEST}"
+echo "chart $NAME $VERSION: charts/ingress-nginx of ${COMMIT:0:8} ($UP_VERSION) + overlay c$HASH${TAG:+, image $IMG_HOST/$IMG_PATH:$TAG@$DIGEST}${CG_TAG:+, certgen $IMG_HOST/$CG_PATH:$CG_TAG@$CG_DIGEST}"
 echo "CHART_DIR=$CD"
 echo "CHART_VERSION=$VERSION"
 echo "CHART_OVERLAY=$HASH"
