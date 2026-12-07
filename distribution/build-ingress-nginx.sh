@@ -371,8 +371,12 @@ fi
 step "5/8 build controller $CONTROLLER_REF on $BASE_IMAGE"
 # Two calls: the Go build runs natively in the Go image and cross-compiles for ARCH (GOARCH, CGO off);
 # only the image build is linux/ARCH. make exports command-line variables to its recipes, so PLATFORM
-# in one call would also make run-in-docker.sh start the Go container emulated.
-make -C "$SRC" build \
+# in one call would also make run-in-docker.sh start the Go container emulated. HOME is an empty directory:
+# run-in-docker.sh mounts $HOME/.kube into the container, and the build needs no kubeconfig (DOCKER_CONFIG
+# keeps the Docker CLI's own configuration).
+mkdir -p "$WORK/empty-home/.kube"
+docker_config="${DOCKER_CONFIG:-$HOME/.docker}"
+DOCKER_CONFIG="$docker_config" HOME="$WORK/empty-home" make -C "$SRC" build \
   ARCH="$ARCH" \
   TAG="$RELEASE_TAG" \
   GO_VERSION="$GO_VER" \
