@@ -8,7 +8,7 @@ scripts stage `git archive <commit>` and patch nothing. Uncommitted changes are 
 | [`build-ingress-nginx.sh`](build-ingress-nginx.sh) | builds the nginx base and the controller image, verifies and scans them |
 | [`go-image`](go-image) | the golang build image, pinned by digest (must match `GOLANG_VERSION`) |
 | [`geoip/`](geoip/) | downloads and checks the DB-IP country database every controller image carries |
-| [`certgen/`](certgen/) | builds `kube-webhook-certgen` |
+| [`certgen/`](certgen/) | builds `kube-webhook-certgen` natively per architecture, tagged by the hash of its inputs, so a release builds it only when they change (`--print-ref`) |
 | [`chart/`](chart/README.md) | the Helm chart overlay (product defaults) and its build |
 | [`chart-multiplier`](chart-multiplier), [`chart/chart-version.py`](chart/chart-version.py) | release chart versions `<major>.<minor>.<patch × M + N>`: the multiplier table per chart minor line, the refusal at N ≥ M, the ordering check against the published versions, and the N ≥ 0.9 × M alert |
 | [`smoke/`](smoke/) | smoke test in kind with synthetic inputs, and the `nginx -t` snapshot check |
@@ -96,7 +96,7 @@ Each script's header has its options; results go to the script's `work/` directo
 | `registry/test-registry.sh` | the registry layer against a local registry: digests and referrers survive a copy, verification and its refusals, tags | Docker |
 | `crs-tests/run-crs-tests.sh IMAGE` | OWASP CRS's regression suite (go-ftw) against the image's libmodsecurity and rules | Docker |
 | `perf/run-perf.sh IMAGE…` | reload times, throughput and memory of images compared in kind | kind, kubectl, helm |
-| `certgen/build-certgen.sh` | builds `kube-webhook-certgen`, gated on Trivy and govulncheck | Docker |
+| `certgen/build-certgen.sh` | builds `kube-webhook-certgen` natively (`--arch`), checks the binary's Go version and architecture, gated on Trivy and govulncheck; with `--push --report-dir` the build record and SBOM | Docker |
 | `check-updates.sh` | newer releases and known vulnerabilities of everything the commit pins | network |
 | `release/test-revision.sh` | revision numbers against a throwaway remote: the floor, concurrent reservations, records the release refuses, abandoning | git |
 | `release/test-stage.sh` | the staging and the gate of a release against a local registry: the index, the attestations and signature as `registry.sh verify` requires them, the provenance, the staged record, the gate's pull of a staged digest, the gate attestation and its verification, and their refusals | Docker |
@@ -110,7 +110,7 @@ Each script's header has its options; results go to the script's `work/` directo
 | `nightly.yml` | daily 01:30 UTC, by hand, and pull requests that change it, `build-verify.yml` or `suites.yml` | `build-verify` with the smoke test on arm64 too, then `suites.yml`. A scheduled or manual run that fails opens or updates the issue "CI: nightly failed" |
 | `suites.yml` | called by `nightly.yml` and by `release.yml`'s gate | on amd64: the full e2e suite (no known failures), CRS's regression suite and nginx's tests under AddressSanitizer, on the nightly's build or on a release's staged digests |
 | `cve-check.yml` | daily 05:00 UTC, by hand, and pull requests that change the check (issue step dry-run) | `check-updates.sh` on `main` and every `release-v*` branch; its findings go into the issue "Updates or vulnerabilities to assess", kept current and closed when none are left. A failed run opens "CI: cve-check failed" |
-| `release.yml` | by hand, on `main` or a `release-v*` branch | the release of that branch's commit. So far it builds and stages: both architectures built as a release (`--revision release`) and pushed by digest to the private packages `ghcr.io/xbp-europe/ingress-nginx/staging/{controller,nginx}`, then the indexes, an SBOM and a provenance per platform and the signatures, all keyless under `release.yml`'s identity, verified as a release; then the gate on exactly those digests: the smoke test on both architectures and `suites.yml`, and when all pass the gate attestation on the staged controller index (`gate.sh`). The release number, the chart and the publication follow. A failed run opens "CI: release failed" |
+| `release.yml` | by hand, on `main` or a `release-v*` branch | the release of that branch's commit. So far it builds and stages: both architectures built as a release (`--revision release`) and pushed by digest to the private packages `ghcr.io/xbp-europe/ingress-nginx/staging/{controller,nginx}`, then the indexes, an SBOM and a provenance per platform and the signatures, all keyless under `release.yml`'s identity, verified as a release (and certgen the same way when its inputs changed, otherwise the published one, verified); then the gate on exactly those digests: the smoke test on both architectures and `suites.yml`, and when all pass the gate attestation on the staged controller index (`gate.sh`). The release number, the chart and the publication follow. A failed run opens "CI: release failed" |
 
 **Dependency updates:** Renovate (the Mend Renovate app, configured in
 [`.github/renovate.json`](../.github/renovate.json)) opens pull requests on Mondays for what this repository
