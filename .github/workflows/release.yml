@@ -8,8 +8,12 @@
 #     number is reserved only after the gate, so no build contains it) and pushed by digest to the private
 #     staging packages; then the multi-arch indexes, an SBOM and a SLSA v1 provenance on every platform
 #     manifest and the signature on each index (distribution/release/stage.sh), verified as a release must
-#     verify (distribution/registry/registry.sh verify). The run's artifact "staged" holds the staged record.
-#   - gate (plan §7 step 2) on exactly the staged digests: the smoke test on both architectures and the
+#     verify (distribution/registry/registry.sh verify). Certgen goes the same way when its inputs changed
+#     (a new -p<hash> tag, build-certgen.sh); otherwise the release reuses the published certgen of that tag,
+#     verified as signed by this workflow on a maintained branch. The run's artifact "staged" holds the staged
+#     record, certgen included.
+#   - gate (plan §7 step 2) on exactly the staged digests: the smoke test on both architectures (with the
+#     release's certgen for the admission webhook jobs) and the
 #     nightly's suites (suites.yml: e2e, CRS regression, nginx under ASan); when all pass, the gate
 #     attestation on the staged controller index (distribution/release/gate.sh), verified, its digest in the
 #     run's artifact "gate".
@@ -30,6 +34,7 @@ concurrency:
 
 env:
   STAGING: ghcr.io/xbp-europe/ingress-nginx/staging
+  PUBLIC: ghcr.io/xbp-europe/ingress-nginx
   # the signer every verifier expects (plan §7 step 1): this workflow at the branch it runs on
   SIGNER: ${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
 
@@ -45,8 +50,46 @@ jobs:
             *) echo "::error::release.yml releases main or a release-v* branch, not $GITHUB_REF"; exit 1 ;;
           esac
 
-  build:
+  certgen-plan:
+    # certgen is built only when its inputs changed: a new -p<hash> tag (build-certgen.sh --print-ref); a tag
+    # that is published already is reused (plan §7 step 1)
     needs: ref
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: tools
+        run: |
+          distribution/registry/fetch-tools.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - id: plan
+        name: build or reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          ref="$(distribution/certgen/build-certgen.sh --print-ref --commit "$GITHUB_SHA" --registry "$PUBLIC")"
+          if out="$(crane digest "$ref" 2>&1)"; then
+            build=false; echo "reusing the published $ref@$out"
+          elif grep -qE 'MANIFEST_UNKNOWN|NAME_UNKNOWN|NOT_FOUND|DENIED|404' <<<"$out"; then
+            build=true; echo "building $ref: not published ($out)"
+          else
+            echo "cannot tell whether $ref is published: $out" >&2; exit 1
+          fi
+          crane auth logout ghcr.io
+          { echo "tag=${ref##*:}"; echo "build=$build"; } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: [ref, certgen-plan]
     strategy:
       fail-fast: true
       matrix:
@@ -85,6 +128,13 @@ jobs:
           distribution/build-ingress-nginx.sh --commit "$GITHUB_SHA" --arch "$ARCH" --arch-suffix \
             --revision release --registry "$STAGING" --push \
             --work-dir "$RUNNER_TEMP/work" --report-dir "$RUNNER_TEMP/reports"
+      - name: certgen, built and pushed to staging (its inputs changed)
+        if: needs.certgen-plan.outputs.build == 'true'
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          distribution/certgen/build-certgen.sh --commit "$GITHUB_SHA" --arch "$ARCH" --arch-suffix \
+            --registry "$STAGING" --push --report-dir "$RUNNER_TEMP/reports/certgen"
       - name: log out
         if: always()
         run: docker logout ghcr.io
@@ -101,7 +151,7 @@ jobs:
           if-no-files-found: error
 
   stage:
-    needs: build
+    needs: [build, certgen-plan]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -126,10 +176,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: echo "$GH_TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - name: index, attest, sign
+        env:
+          CERTGEN_BUILD: ${{ needs.certgen-plan.outputs.build }}
+          CERTGEN_TAG: ${{ needs.certgen-plan.outputs.tag }}
         run: |
           set -euo pipefail
           S=distribution/release/stage.sh
-          mapfile -t builds < <(find "$RUNNER_TEMP/builds" -name build.json | sort)
+          mapfile -t records < <(find "$RUNNER_TEMP/builds" -name build.json | sort)
+          builds=(); cgbuilds=()
+          for b in "${records[@]}"; do
+            if [ "$(jq -r '.kind // "controller"' "$b")" = certgen ]; then cgbuilds+=("$b"); else builds+=("$b"); fi
+          done
           [ "${#builds[@]}" = 2 ] || { echo "expected 2 build records, found ${#builds[@]}" >&2; exit 1; }
           tag="$(jq -r .release_tag "${builds[0]}")"                       # v1.15.19-xbp.g<commit>
           base_tag="$(jq -r '.base.version + "-" + (.release_tag | sub("^v[0-9.]+-"; ""))' "${builds[0]}")"
@@ -152,6 +209,28 @@ jobs:
           done
           "$S" sign "$STAGING/controller" "$ci"
           "$S" sign "$STAGING/nginx" "$bi"
+          if [ "$CERTGEN_BUILD" = true ]; then
+            [ "${#cgbuilds[@]}" = 2 ] || { echo "expected 2 certgen build records, found ${#cgbuilds[@]}" >&2; exit 1; }
+            for b in "${cgbuilds[@]}"; do
+              [ "$(jq -r .tag "$b")" = "$CERTGEN_TAG" ] || { echo "$b is not certgen $CERTGEN_TAG" >&2; exit 1; }
+            done
+            mapfile -t cg < <(jq -r .certgen.digest "${cgbuilds[@]}")
+            gi="$("$S" index "$STAGING/kube-webhook-certgen" "$CERTGEN_TAG" "${cg[@]}")"
+            for b in "${cgbuilds[@]}"; do
+              arch="$(jq -r .arch "$b")"
+              distribution/release/provenance.py certgen "$b" .github/workflows/release.yml \
+                > "$RUNNER_TEMP/staged/provenance-certgen-$arch.json"
+              "$S" attest "$STAGING/kube-webhook-certgen" "$(jq -r .certgen.digest "$b")" \
+                "$(dirname "$b")/sbom.cdx.json" "$RUNNER_TEMP/staged/provenance-certgen-$arch.json"
+            done
+            "$S" sign "$STAGING/kube-webhook-certgen" "$gi"
+            "$S" certgen "$gi" "${cgbuilds[@]}" > "$RUNNER_TEMP/certgen.json"
+          else
+            [ "${#cgbuilds[@]}" = 0 ] || { echo "certgen was built, but the plan reuses $CERTGEN_TAG" >&2; exit 1; }
+            "$S" certgen-reuse "$PUBLIC/kube-webhook-certgen" "$CERTGEN_TAG" > "$RUNNER_TEMP/certgen.json"
+          fi
+          jq --slurpfile c "$RUNNER_TEMP/certgen.json" '.certgen = $c[0]' "$RUNNER_TEMP/staged/staged.json" \
+            > "$RUNNER_TEMP/staged.json" && mv "$RUNNER_TEMP/staged.json" "$RUNNER_TEMP/staged/staged.json"
       - name: verify as a release
         env:
           VERIFY_ISSUER: https://token.actions.githubusercontent.com
@@ -162,14 +241,23 @@ jobs:
             VERIFY_IDENTITY="$SIGNER" distribution/registry/registry.sh verify \
               "$(jq -r ".$kind.repository" "$r")" "$(jq -r ".$kind.index" "$r")"
           done
+          cg_repo="$(jq -r .certgen.repository "$r")"; cg_index="$(jq -r .certgen.index "$r")"
+          if [ "$(jq -r .certgen.published_by_this_release "$r")" = true ]; then
+            VERIFY_IDENTITY="$SIGNER" distribution/registry/registry.sh verify "$cg_repo" "$cg_index"
+          else  # published by an earlier release, of main or a release-v* branch
+            VERIFY_IDENTITY_REGEXP="^${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/\.github/workflows/release\.yml@refs/heads/(main|release-v[0-9][0-9.]*)\$" \
+              distribution/registry/registry.sh verify "$cg_repo" "$cg_index"
+          fi
           {
             echo "### Staged $(jq -r .release_tag "$r") ($(jq -r .commit "$r" | cut -c1-9))"
             echo
             echo "| image | index | amd64 | arm64 |"
             echo "|---|---|---|---|"
-            for kind in controller base; do
+            for kind in controller base certgen; do
               jq -r --arg k "$kind" '.[$k] | "| `\(.repository)` | `\(.index)` | `\(.platforms.amd64)` | `\(.platforms.arm64)` |"' "$r"
             done
+            echo
+            echo "certgen $(jq -r '.certgen.tag + (if .certgen.published_by_this_release then ": built by this release" else ": the published one, reused" end)' "$r")"
           } >> "$GITHUB_STEP_SUMMARY"
       - name: log out
         if: always()
@@ -205,14 +293,16 @@ jobs:
         with:
           name: staged
           path: ${{ runner.temp }}/staged
-      - name: the staged controller
+      - name: the staged controller and the release's certgen
         env:
           GH_TOKEN: ${{ github.token }}
           ARCH: ${{ matrix.arch }}
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
-          distribution/release/stage.sh pull "$RUNNER_TEMP/staged/staged.json" controller "$ARCH" \
-            "localhost/ingress-nginx/controller:staged-$ARCH"
+          for kind in controller certgen; do
+            distribution/release/stage.sh pull "$RUNNER_TEMP/staged/staged.json" "$kind" "$ARCH" \
+              "localhost/ingress-nginx/$kind:staged-$ARCH"
+          done
           docker logout ghcr.io
       - name: smoke test in kind
         env:
@@ -220,6 +310,7 @@ jobs:
         run: |
           distribution/smoke/fetch-tools.sh "$RUNNER_TEMP/bin"
           PATH="$RUNNER_TEMP/bin:$PATH" KIND="$RUNNER_TEMP/bin/kind" \
+            CERTGEN="localhost/ingress-nginx/certgen:staged-$ARCH" \
             distribution/smoke/kind-smoke.sh "localhost/ingress-nginx/controller:staged-$ARCH"
 
   suites:
@@ -266,9 +357,9 @@ jobs:
           set -euo pipefail
           r="$RUNNER_TEMP/staged/staged.json"; out="$RUNNER_TEMP/gate"; mkdir -p "$out"
           distribution/release/gate.sh predicate "$r" \
-            "build and verify, amd64 and arm64 (versions, modules, CRS, GeoIP, nginx -t, Trivy, govulncheck)=$BUILD" \
+            "build and verify, amd64 and arm64 (versions, modules, CRS, GeoIP, nginx -t, Trivy, govulncheck; certgen when its inputs changed)=$BUILD" \
             "staged: indexes, SBOM and provenance per platform, signatures, verified=$STAGE" \
-            "smoke test in kind, amd64 and arm64=$SMOKE" \
+            "smoke test in kind, amd64 and arm64, with the release's certgen=$SMOKE" \
             "e2e suite, CRS regression suite, nginx tests under AddressSanitizer=$SUITES" > "$out/gate.json"
           repo="$(jq -r .controller.repository "$r")"; index="$(jq -r .controller.index "$r")"
           distribution/release/gate.sh attest "$repo" "$index" "$out/gate.json" > "$out/attestation.txt"
@@ -291,7 +382,7 @@ jobs:
           if-no-files-found: error
 
   track-failure:
-    needs: [ref, build, stage, smoke, suites, gate]
+    needs: [ref, certgen-plan, build, stage, smoke, suites, gate]
     # not for a dispatch on another branch, which ran nothing
     if: (failure() || cancelled()) && needs.ref.result == 'success'
     runs-on: ubuntu-24.04

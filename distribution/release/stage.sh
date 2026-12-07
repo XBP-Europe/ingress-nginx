@@ -15,7 +15,14 @@
 #                                               the staged record (JSON): the builds of one commit, one per
 #                                               architecture, and both indexes, after checking that the
 #                                               indexes list exactly those platform manifests
-#   stage.sh pull RECORD controller|base ARCH LOCAL_REF
+#   stage.sh certgen INDEX BUILD_JSON...         the certgen part of the staged record when this release builds
+#                                               it (build-certgen.sh's build.json, one per architecture): the
+#                                               index INDEX of those builds, published_by_this_release true
+#   stage.sh certgen-reuse REPO TAG             the certgen part when a published certgen has the commit's
+#                                               tag (the same inputs): the index TAG names and its platform
+#                                               digests, published_by_this_release false; verify it with
+#                                               registry.sh verify before using it
+#   stage.sh pull RECORD controller|base|certgen ARCH LOCAL_REF
 #                                               the gate's copy of a staged image: docker pulls the platform
 #                                               digest of ARCH from the staged record and tags it LOCAL_REF (the
 #                                               test scripts take local names), after checking that LOCAL_REF is
@@ -124,8 +131,48 @@ RECORD
   echo "$out"
 }
 
+certgen() { # INDEX BUILD_JSON...
+  if [ $# -lt 2 ] || ! is_digest "$1"; then usage; fi
+  local idx="$1" out got want
+  shift
+  out="$(python3 -I - "$idx" "$@" <<'CERTGEN'
+import json, sys
+idx, files = sys.argv[1], sys.argv[2:]
+builds = [json.load(open(f, encoding="utf-8")) for f in files]
+if any(b.get("kind") != "certgen" for b in builds):
+    sys.exit("not every file is a certgen build record")
+for k in ("commit", "version", "tag", "go_image", "base_image"):
+    if len({b.get(k) for b in builds}) != 1:
+        sys.exit(f"the certgen builds differ in {k}")
+repos = {b["certgen"]["repository"] for b in builds}
+arches = [b["arch"] for b in builds]
+if len(repos) != 1 or len(set(arches)) != len(arches):
+    sys.exit(f"not one certgen: repositories {sorted(repos)}, architectures {arches}")
+print(json.dumps({"repository": repos.pop(), "tag": builds[0]["tag"], "index": idx,
+                  "platforms": {b["arch"]: b["certgen"]["digest"] for b in builds},
+                  "published_by_this_release": True}, indent=2, sort_keys=True))
+CERTGEN
+)" || die "the certgen builds do not make one certgen"
+  want="$(jq -r '.platforms[]' <<<"$out" | sort)"
+  got="$(crane "${CRANE[@]}" manifest "$(jq -r '.repository + "@" + .index' <<<"$out")" | jq -r '.manifests[].digest' | sort)" ||
+    die "cannot read the certgen index"
+  [ "$got" = "$want" ] || die "the certgen index lists other platform manifests than its builds"
+  echo "$out"
+}
+
+certgen_reuse() { # REPO TAG
+  [ $# = 2 ] || usage
+  local idx m
+  idx="$(crane "${CRANE[@]}" digest "$1:$2" 2>/dev/null)" || die "$1:$2 does not exist"
+  m="$(crane "${CRANE[@]}" manifest "$1@$idx")"
+  jq -e 'has("manifests")' <<<"$m" >/dev/null || die "$1:$2 is not a multi-arch index"
+  jq --arg r "$1" --arg t "$2" --arg i "$idx" '{repository: $r, tag: $t, index: $i,
+    platforms: ([.manifests[] | {key: .platform.architecture, value: .digest}] | from_entries),
+    published_by_this_release: false}' <<<"$m"
+}
+
 pull() { # RECORD KIND ARCH LOCAL_REF
-  if [ $# != 4 ] || [ ! -s "$1" ] || { [ "$2" != controller ] && [ "$2" != base ]; }; then usage; fi
+  if [ $# != 4 ] || [ ! -s "$1" ] || { [ "$2" != controller ] && [ "$2" != base ] && [ "$2" != certgen ]; }; then usage; fi
   local repo d commit got label
   repo="$(jq -r --arg k "$2" '.[$k].repository' "$1")"
   d="$(jq -r --arg k "$2" --arg a "$3" '.[$k].platforms[$a] // empty' "$1")"
@@ -148,6 +195,8 @@ pull() { # RECORD KIND ARCH LOCAL_REF
 cmd="$1"; shift
 case "$cmd" in
   pull) tools docker jq; pull "$@" ;;
+  certgen) tools crane jq python3; certgen "$@" ;;
+  certgen-reuse) tools crane jq; certgen_reuse "$@" ;;
   index) tools crane jq; [ $# -ge 3 ] || usage; index "$@" ;;
   attest) tools crane cosign jq; attest "$@" ;;
   sign) tools crane cosign jq; sign "$@" ;;
