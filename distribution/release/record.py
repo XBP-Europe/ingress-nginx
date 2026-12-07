@@ -3,6 +3,10 @@
 (stage.sh record, with its certgen part) and its gate (gate.sh predicate and the attestation's digest).
 
   record.py build STAGED_JSON GATE_JSON GATE_ATTESTATION_DIGEST CHART_INPUT_HASH > record.json
+  record.py refresh STAGED_JSON GATE_JSON GATE_ATTESTATION_DIGEST CHART_INPUT_HASH GUARD_VERDICT BASELINE_RECORD
+      an OS/GeoIP refresh: also refresh_of (the original build's index: a refresh of a refresh names the same
+      one), the guard's verdict (pass or manual), the DB-IP database and the .apk set of every platform; its
+      certgen is the baseline's, never published by it
 
 Refuses a gate that is not about exactly this staged record, and a gate with a check that did not pass.
 revision.sh check-record checks the result; revision.sh reserve pushes it. Exit 0 ok, 1 refused, 2 usage.
@@ -26,7 +30,8 @@ def image(part, name):
 
 
 def main(argv):
-    if len(argv) != 6 or argv[1] != "build":
+    kind = argv[1] if len(argv) > 1 else ""
+    if not (kind == "build" and len(argv) == 6 or kind == "refresh" and len(argv) == 8):
         print(__doc__, file=sys.stderr)
         return 2
     staged = json.load(open(argv[2], encoding="utf-8"))
@@ -63,6 +68,23 @@ def main(argv):
         "gate_checks": [c["name"] for c in gate["checks"]],
         "gate_attestation_digest": attestation,
     }
+    if kind == "refresh":
+        verdict, baseline = argv[6], json.load(open(argv[7], encoding="utf-8"))
+        if verdict not in ("pass", "manual"):
+            die(f"the refresh guard's verdict is {verdict!r}: only pass or manual is published")
+        if record["certgen"]["published_by_this_release"]:
+            die("a refresh never publishes a certgen")
+        sets = staged.get("refresh", {}).get("apk_sets", {})
+        if set(sets) != set(record["platform_digests"]) or not all(DIGEST.match(d) for d in sets.values()):
+            die("the staged refresh has no .apk set for every platform")
+        record.update({
+            "kind": "refresh",
+            "refresh_of": baseline["refresh_of"] if baseline.get("kind") == "refresh" else baseline["index_digest"],
+            "refresh_baseline": staged["refresh"].get("baseline_n"),
+            "guard_verdict": verdict,
+            "dbip": {"release": staged["geoip"]["release"], "sha256": staged["geoip"]["sha256"]},
+            "apk_set_digests": sets,
+        })
     json.dump(record, sys.stdout, indent=2, sort_keys=True)
     print()
     return 0
