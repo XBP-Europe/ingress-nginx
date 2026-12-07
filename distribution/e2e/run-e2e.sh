@@ -27,7 +27,9 @@
 #   - ginkgo runs without --fail-fast, and a failed suite still stores and fetches its JUnit report.
 # The cluster's DNS answers the suite's external names itself (see below), so no test depends on DNS outside
 # the cluster.
-# Own kubeconfig: the current kubectl context is never touched. Results: distribution/e2e/work/<image tag>/.
+# Own kubeconfig: the current kubectl context is never touched, and the suite runs with HOME an empty
+# directory: build/run-in-docker.sh, which builds the e2e binary, mounts $HOME/.kube into its container.
+# Results: distribution/e2e/work/<image tag>/.
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
    # script made it execute shifted code
 set -uo pipefail
@@ -149,7 +151,10 @@ workers="$("$KIND" get nodes --name "$CLUSTER" | grep worker | paste -sd,)"
 
 echo "==> e2e suite (test/e2e/run-kind-e2e.sh; builds the e2e test image, then runs the suite in the cluster)"
 start=$(date +%s)
-( cd "$W/src" && KIND_CLUSTER_NAME="$CLUSTER" SKIP_CLUSTER_CREATION=true SKIP_INGRESS_IMAGE_CREATION=true \
+mkdir -p "$W/empty-home/.kube"
+docker_config="${DOCKER_CONFIG:-$HOME/.docker}"
+( cd "$W/src" && HOME="$W/empty-home" DOCKER_CONFIG="$docker_config" \
+    KIND_CLUSTER_NAME="$CLUSTER" SKIP_CLUSTER_CREATION=true SKIP_INGRESS_IMAGE_CREATION=true \
     NGINX_BASE_IMAGE="$BASE" E2E_NODES="${E2E_NODES:-6}" FOCUS="${FOCUS:-}" E2E_CHECK_LEAKS="" \
     COMMIT_SHA="$SHORT" DEBUG=true test/e2e/run-kind-e2e.sh ) > "$OUT/e2e.log" 2>&1
 rc=$?
