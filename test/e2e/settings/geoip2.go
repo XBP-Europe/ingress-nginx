@@ -35,6 +35,16 @@ import (
 // is served by GitHub's web front end, which can fail while the file host works.
 const testdataURL = "https://raw.githubusercontent.com/maxmind/MaxMind-DB/5a0be1c0320490b8e4379dbd5295a18a648ff156/test-data/GeoLite2-Country-Test.mmdb"
 
+// fetchTestDBCommand downloads the test database to filename, unless the image
+// ships a database there already: the tests check the configuration and that
+// NGINX runs with the database, which any database of the edition does. An
+// image's database is read-only for the controller's user, so a download over
+// it fails.
+func fetchTestDBCommand(filename string) string {
+	return fmt.Sprintf(`sh -c "test -s '%s' || { mkdir -p '%s' && wget -O '%s' '%s'; } 2>&1"`,
+		filename, filepath.Dir(filename), filename, testdataURL)
+}
+
 var _ = framework.DescribeSetting("Geoip2", func() {
 	f := framework.NewDefaultFramework("geoip2")
 
@@ -57,7 +67,7 @@ var _ = framework.DescribeSetting("Geoip2", func() {
 		assert.Nil(ginkgo.GinkgoT(), err, "updating ingress controller deployment flags")
 
 		filename := fmt.Sprintf("/etc/ingress-controller/geoip/%s.mmdb", edition)
-		exec, err := f.ExecIngressPod(fmt.Sprintf(`sh -c "mkdir -p '%s' && wget -O '%s' '%s' 2>&1"`, filepath.Dir(filename), filename, testdataURL))
+		exec, err := f.ExecIngressPod(fetchTestDBCommand(filename))
 		framework.Logf(exec)
 		assert.Nil(ginkgo.GinkgoT(), err, fmt.Sprintln("error downloading test geoip2 db", filename))
 
@@ -134,7 +144,7 @@ var _ = framework.DescribeSetting("Geoip2", func() {
 		assert.Nil(ginkgo.GinkgoT(), err, "updating ingress controller deployment flags")
 
 		filename := fmt.Sprintf("/etc/ingress-controller/geoip/%s.mmdb", edition)
-		exec, err := f.ExecIngressPod(fmt.Sprintf(`sh -c "mkdir -p '%s' && wget -O '%s' '%s' 2>&1"`, filepath.Dir(filename), filename, testdataURL))
+		exec, err := f.ExecIngressPod(fetchTestDBCommand(filename))
 		framework.Logf(exec)
 		assert.Nil(ginkgo.GinkgoT(), err, fmt.Sprintln("error downloading test geoip2 db", filename))
 
