@@ -35,9 +35,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "build: a new build of this branch; refresh: an OS/GeoIP refresh of its latest release"
+        description: "build: a new build of this branch; refresh: an OS/GeoIP refresh of its latest release; chart-only: a new chart for its latest release's images"
         type: choice
-        options: [build, refresh]
+        options: [build, refresh, chart-only]
         default: build
       revision:
         description: "Recovery only: publish the reserved release N again from xbp-rev/<N> (no build). Empty: a new release."
@@ -83,7 +83,7 @@ jobs:
     # certgen is built only when its inputs changed: a new -p<hash> tag (build-certgen.sh --print-ref); a tag
     # that is published already is reused (plan §7 step 1)
     needs: ref
-    if: inputs.mode != 'refresh' && inputs.revision == ''
+    if: inputs.mode != 'refresh' && inputs.mode != 'chart-only' && inputs.revision == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -534,10 +534,63 @@ jobs:
           path: ${{ runner.temp }}/guard
           if-no-files-found: ignore
 
+  chartonly-stage:
+    # mode chart-only (plan §6): a new chart for the latest release's published images, unchanged; they get
+    # the new number on their digests. The commit must be of the same controller version and change the chart
+    # inputs; the gate is the smoke test of the new chart with those images.
+    needs: ref
+    if: inputs.mode == 'chart-only' && inputs.revision == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: tools
+        run: |
+          distribution/registry/fetch-tools.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: the staged record of the published images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          mkdir -p "$RUNNER_TEMP/staged"; p="$RUNNER_TEMP/plan.json"
+          distribution/refresh/plan.sh origin "$PUBLIC" "$GITHUB_SHA" > "$p"
+          crane auth logout ghcr.io
+          [ "$(jq -r '.n // empty' "$p")" != "" ] || { echo "::error::no published release of $(jq -r .version "$p"): the first release is a build"; exit 1; }
+          [ "$(jq -r .record.controller_version "$p")" = "$(tr -d '[:space:]' < TAG)" ] ||
+            { echo "::error::the latest release is $(jq -r .record.controller_version "$p"), this commit $(cat TAG): a build"; exit 1; }
+          h="$(distribution/release/chart.sh input-hash "$GITHUB_SHA")"
+          [ "$h" != "$(jq -r .record.chart_input_hash "$p")" ] ||
+            { echo "::error::the chart inputs are those of release $(jq -r .n "$p"): nothing to release"; exit 1; }
+          jq --arg c "$GITHUB_SHA" --arg pub "$PUBLIC" '.record as $r | {
+            commit: $c, controller_version: $r.controller_version, release_tag: $r.build_tag,
+            controller: {repository: ($pub + "/controller"), index: $r.index_digest, platforms: $r.platform_digests},
+            base: {repository: ($pub + "/nginx"), index: $r.base.index_digest, platforms: $r.base.platform_digests,
+                    version: $r.base.version},
+            certgen: {repository: ($pub + "/kube-webhook-certgen"), tag: $r.certgen.tag, index: $r.certgen.index_digest,
+                       platforms: $r.certgen.platform_digests, published_by_this_release: false},
+            go_image: $r.go_image, versions: $r.versions, geoip: ($r.geoip // $r.dbip),
+            chart_only_of: .n}' "$p" > "$RUNNER_TEMP/staged/staged.json"
+          echo "### Chart-only release of the images of release $(jq -r .n "$p")" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: staged
+          path: ${{ runner.temp }}/staged
+          if-no-files-found: error
+
   smoke:
     # the smoke test of plan §8 on both architectures, on the staged platform digests
-    needs: [stage, refresh-guard]
-    if: always() && (needs.stage.result == 'success' || needs.refresh-guard.result == 'success')
+    needs: [stage, refresh-guard, chartonly-stage]
+    if: >-
+      always() && (needs.stage.result == 'success' || needs.refresh-guard.result == 'success' ||
+      needs.chartonly-stage.result == 'success')
     strategy:
       fail-fast: false
       matrix:
@@ -581,7 +634,7 @@ jobs:
 
   suites:
     needs: [stage, refresh-guard]
-    if: always() && (needs.stage.result == 'success' || needs.refresh-guard.result == 'success')
+    if: always() && inputs.mode != 'chart-only' && (needs.stage.result == 'success' || needs.refresh-guard.result == 'success')
     uses: ./.github/workflows/suites.yml
     permissions:
       contents: read
@@ -590,10 +643,11 @@ jobs:
       images: staged
 
   gate:
-    needs: [build, stage, smoke, suites, refresh-build, refresh-stage, refresh-guard]
+    needs: [build, stage, smoke, suites, refresh-build, refresh-stage, refresh-guard, chartonly-stage]
     if: >-
-      always() && needs.smoke.result == 'success' && needs.suites.result == 'success' &&
-      (needs.stage.result == 'success' || needs.refresh-guard.result == 'success')
+      always() && needs.smoke.result == 'success' &&
+      (needs.suites.result == 'success' || (inputs.mode == 'chart-only' && needs.suites.result == 'skipped')) &&
+      (needs.stage.result == 'success' || needs.refresh-guard.result == 'success' || needs.chartonly-stage.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -625,13 +679,17 @@ jobs:
           REFRESH_STAGE: ${{ needs.refresh-stage.result }}
           REFRESH_GUARD: ${{ needs.refresh-guard.result }}
           VERDICT: ${{ needs.refresh-guard.outputs.verdict }}
+          CHARTONLY: ${{ needs.chartonly-stage.result }}
           SMOKE: ${{ needs.smoke.result }}
           SUITES: ${{ needs.suites.result }}
           VERIFY_ISSUER: https://token.actions.githubusercontent.com
         run: |
           set -euo pipefail
           r="$RUNNER_TEMP/staged/staged.json"; out="$RUNNER_TEMP/gate"; mkdir -p "$out"
-          if [ "$MODE" = refresh ]; then
+          if [ "$MODE" = chart-only ]; then
+            checks=("chart-only: the images of release $(jq -r .chart_only_of "$r"), unchanged, as published=$CHARTONLY")
+            SUITES=success  # images unchanged: their suites ran when they were released
+          elif [ "$MODE" = refresh ]; then
             checks=("refresh of the original builds, amd64 and arm64: one layer, versions unchanged, GeoIP, nginx -t, Trivy=$REFRESH_BUILD"
                     "staged: index, SBOM and provenance with the .apk set per platform, signature, verified=$REFRESH_STAGE"
                     "refresh guard steps 1-4 on both platforms, verdict $VERDICT=$REFRESH_GUARD")
@@ -725,7 +783,8 @@ jobs:
             distribution/release/record.py refresh "$s" "$g/gate.json" "$(cat "$g/attestation.txt")" \
               "$(distribution/release/chart.sh input-hash "$c")" "$VERDICT" "$RUNNER_TEMP/baseline-record.json" > "$r"
           else
-            distribution/release/record.py build "$s" "$g/gate.json" "$(cat "$g/attestation.txt")" \
+            # build or chart-only
+            distribution/release/record.py "$MODE" "$s" "$g/gate.json" "$(cat "$g/attestation.txt")" \
               "$(distribution/release/chart.sh input-hash "$c")" > "$r"
           fi
           distribution/release/revision.sh check-record "$r"
@@ -913,8 +972,8 @@ jobs:
           echo "### Published release $N: $tag" >> "$GITHUB_STEP_SUMMARY"
 
   track-failure:
-    needs: [ref, certgen-plan, build, stage, refresh-plan, refresh-build, refresh-stage, refresh-guard, smoke, suites,
-            gate, reserve, recover, chart, publish]
+    needs: [ref, certgen-plan, build, stage, refresh-plan, refresh-build, refresh-stage, refresh-guard, chartonly-stage,
+            smoke, suites, gate, reserve, recover, chart, publish]
     # not for a dispatch on another branch, which ran nothing
     if: (failure() || cancelled()) && needs.ref.result == 'success'
     runs-on: ubuntu-24.04
