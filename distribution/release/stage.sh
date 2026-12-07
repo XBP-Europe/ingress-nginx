@@ -15,17 +15,22 @@
 #                                               the staged record (JSON): the builds of one commit, one per
 #                                               architecture, and both indexes, after checking that the
 #                                               indexes list exactly those platform manifests
+#   stage.sh pull RECORD controller|base ARCH LOCAL_REF
+#                                               the gate's copy of a staged image: docker pulls the platform
+#                                               digest of ARCH from the staged record and tags it LOCAL_REF (the
+#                                               test scripts take local names), after checking that LOCAL_REF is
+#                                               exactly that digest (and, for the controller, the commit's build)
 #
 # Signing: keyless by default (the workflow's GitHub OIDC identity; the job needs id-token: write), or
 # SIGN_KEY=FILE and SIGNING_CONFIG=FILE (the tests: a throwaway key without a transparency log).
 # REGISTRY_PLAIN_HTTP=1: a local test registry. Needs crane, cosign (distribution/registry/fetch-tools.sh),
-# jq, python3. Exit 0 ok, 1 failed, 2 usage.
+# jq, python3; pull needs docker and no signing. Exit 0 ok, 1 failed, 2 usage.
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
    # script made it execute shifted code
 set -euo pipefail
 die() { echo "ERROR: $*" >&2; exit 1; }
 usage() { sed -n '2,/^{  # parsed/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2; }
-for t in crane cosign jq python3; do command -v "$t" >/dev/null || die "missing tool: $t"; done
+tools() { local t; for t in "$@"; do command -v "$t" >/dev/null || die "missing tool: $t"; done; }
 CRANE=(); SIGN=(--yes)
 if [ "${REGISTRY_PLAIN_HTTP:-0}" = 1 ]; then CRANE=(--insecure); SIGN+=(--allow-http-registry); fi
 if [ -n "${SIGN_KEY:-}" ]; then
@@ -119,13 +124,34 @@ RECORD
   echo "$out"
 }
 
+pull() { # RECORD KIND ARCH LOCAL_REF
+  if [ $# != 4 ] || [ ! -s "$1" ] || { [ "$2" != controller ] && [ "$2" != base ]; }; then usage; fi
+  local repo d commit got label
+  repo="$(jq -r --arg k "$2" '.[$k].repository' "$1")"
+  d="$(jq -r --arg k "$2" --arg a "$3" '.[$k].platforms[$a] // empty' "$1")"
+  commit="$(jq -r .commit "$1")"
+  is_digest "$d" || die "the staged record has no $2 for $3"
+  docker pull -q "$repo@$d" >/dev/null || die "cannot pull $repo@$d"
+  docker tag "$repo@$d" "$4"
+  # the local name must be that very digest: docker records the manifest it pulled among the repo digests
+  got="$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$4")"
+  grep -qxF "$repo@$d" <<<"$got" || die "$4 is not $repo@$d (repo digests: $(tr '\n' ' ' <<<"$got"))"
+  [ "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$4")" = "linux/$3" ] || die "$4 is not a linux/$3 image"
+  if [ "$2" = controller ]; then
+    label="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$4")"
+    [ "$label" = "$commit" ] || die "$4 is a build of '$label', the staged record of $commit"
+  fi
+  echo "$4 = $repo@$d"
+}
+
 [ $# -ge 1 ] || usage
 cmd="$1"; shift
 case "$cmd" in
-  index) [ $# -ge 3 ] || usage; index "$@" ;;
-  attest) attest "$@" ;;
-  sign) sign "$@" ;;
-  record) record "$@" ;;
+  pull) tools docker jq; pull "$@" ;;
+  index) tools crane jq; [ $# -ge 3 ] || usage; index "$@" ;;
+  attest) tools crane cosign jq; attest "$@" ;;
+  sign) tools crane cosign jq; sign "$@" ;;
+  record) tools crane jq python3; record "$@" ;;
   *) usage ;;
 esac
 exit
