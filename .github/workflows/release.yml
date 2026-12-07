@@ -17,12 +17,27 @@
 #     nightly's suites (suites.yml: e2e, CRS regression, nginx under ASan); when all pass, the gate
 #     attestation on the staged controller index (distribution/release/gate.sh), verified, its digest in the
 #     run's artifact "gate".
-# The reservation of the number, the chart and the publication (plan §7 steps 3-5) come in later changes;
-# until then a run publishes nothing.
+#   - reserve (plan §7 step 3): only after the gate, the release number N: the tag xbp-rev/<N> carrying the
+#     release record (record.py, revision.sh), pushed with the GitHub App's token (vars.RELEASE_APP_CLIENT_ID,
+#     secrets.RELEASE_APP_PRIVATE_KEY; the tag rulesets let only the App create it). Until the cutover records
+#     distribution/REVISION_FLOOR, a run ends after the gate, without a number.
+#   - chart (plan §7 step 4): the release chart with N, checked (render, images, order), staged by digest,
+#     installed in kind from that artifact with ghcr.io served only by a local registry of the record's
+#     digests (chart-gate.sh), and bound to the staged controller index by the chart attestation.
+#   - publish (plan §7 step 5, environment release): exactly the record's digests and the attested chart
+#     (publish.sh), then the release tag controller-<version>-xbp.<N> (revision.sh published) and the GitHub
+#     Release.
+# Recovery (plan §7 step 7): dispatched with revision N, it publishes xbp-rev/<N> again from its record,
+# never rebuilding: the gate attestation must hold, an attested chart of N is reused, otherwise made.
 name: release
 
 on:
   workflow_dispatch:
+    inputs:
+      revision:
+        description: "Recovery only: publish the reserved release N again from xbp-rev/<N> (no build). Empty: a new release."
+        type: string
+        default: ""
 
 permissions: {}
 
@@ -54,6 +69,7 @@ jobs:
     # certgen is built only when its inputs changed: a new -p<hash> tag (build-certgen.sh --print-ref); a tag
     # that is published already is reused (plan §7 step 1)
     needs: ref
+    if: inputs.revision == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -381,8 +397,241 @@ jobs:
           path: ${{ runner.temp }}/gate
           if-no-files-found: error
 
+  reserve:
+    needs: [stage, gate]
+    if: vars.RELEASE_APP_CLIENT_ID != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      n: ${{ steps.reserve.outputs.n }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: staged
+          path: ${{ runner.temp }}/staged
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gate
+          path: ${{ runner.temp }}/gate
+      - id: floor
+        name: the revision floor
+        run: |
+          if git show HEAD:distribution/REVISION_FLOOR >/dev/null 2>&1; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::no distribution/REVISION_FLOOR yet (the cutover records it, plan §11): this release ends after the gate, without a number"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+      - id: app
+        if: steps.floor.outputs.ready == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - id: reserve
+        if: steps.floor.outputs.ready == 'true'
+        name: the release record and xbp-rev/<N>
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+          distribution/ci/app-git.sh "$APP_SLUG"
+          r="$RUNNER_TEMP/record.json"
+          distribution/release/record.py build "$RUNNER_TEMP/staged/staged.json" "$RUNNER_TEMP/gate/gate.json" \
+            "$(cat "$RUNNER_TEMP/gate/attestation.txt")" "$(distribution/release/chart.sh input-hash "$GITHUB_SHA")" > "$r"
+          distribution/release/revision.sh check-record "$r"
+          n="$(distribution/release/revision.sh reserve origin "$GITHUB_SHA" "$r")"
+          echo "n=$n" >> "$GITHUB_OUTPUT"
+          echo "### Reserved release $n: xbp-rev/$n on ${GITHUB_SHA:0:12}" >> "$GITHUB_STEP_SUMMARY"
+
+  recover:
+    needs: ref
+    if: inputs.revision != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      n: ${{ steps.recover.outputs.n }}
+      chart_ref: ${{ steps.recover.outputs.chart_ref }}
+      chart_version: ${{ steps.recover.outputs.chart_version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: tools
+        run: |
+          distribution/registry/fetch-tools.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - id: recover
+        name: the record, its gate, and its chart if attested
+        env:
+          REVISION: ${{ inputs.revision }}
+          GH_TOKEN: ${{ github.token }}
+          VERIFY_ISSUER: https://token.actions.githubusercontent.com
+        run: |
+          set -euo pipefail
+          [[ "$REVISION" =~ ^[0-9]+$ ]] || { echo "::error::revision must be a number, not '$REVISION'"; exit 1; }
+          state="$(distribution/release/revision.sh state origin "$REVISION")"
+          case "$state" in
+            reserved | published) echo "xbp-rev/$REVISION is $state: publishing it again from its record" ;;
+            *) echo "::error::xbp-rev/$REVISION is $state: nothing to recover"; exit 1 ;;
+          esac
+          r="$RUNNER_TEMP/record.json"
+          distribution/release/revision.sh record origin "$REVISION" > "$r"
+          git merge-base --is-ancestor "$(jq -r .source_commit "$r")" HEAD ||
+            { echo "::error::release $REVISION is of $(jq -r .source_commit "$r"), not on $GITHUB_REF: recover it there"; exit 1; }
+          echo "$GH_TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          repo="$(jq -r .staged_in "$r")"; index="$(jq -r .index_digest "$r")"
+          VERIFY_IDENTITY="$SIGNER" distribution/release/gate.sh verify "$repo" "$index" >/dev/null
+          { echo "n=$REVISION"; } >> "$GITHUB_OUTPUT"
+          if pred="$(VERIFY_IDENTITY="$SIGNER" distribution/release/gate.sh chart-verify "$repo" "$index" "$REVISION" 2>/dev/null)"; then
+            echo "reusing the chart attested for $REVISION: $(jq -r '.chart.version + " " + .chart.digest' <<<"$pred")"
+            { echo "chart_ref=$(jq -r '.chart.repository + "@" + .chart.digest' <<<"$pred")"
+              echo "chart_version=$(jq -r .chart.version <<<"$pred")"; } >> "$GITHUB_OUTPUT"
+          fi
+          crane auth logout ghcr.io
+
+  chart:
+    needs: [reserve, recover]
+    if: >-
+      always() && ((needs.reserve.result == 'success' && needs.reserve.outputs.n != '') ||
+      (needs.recover.result == 'success' && needs.recover.outputs.chart_ref == ''))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      chart_ref: ${{ steps.chart.outputs.chart_ref }}
+      chart_version: ${{ steps.chart.outputs.chart_version }}
+    env:
+      N: ${{ needs.reserve.outputs.n || needs.recover.outputs.n }}
+      CHARTS: ghcr.io/xbp-europe/charts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: tools
+        run: |
+          distribution/registry/fetch-tools.sh "$RUNNER_TEMP/bin"
+          distribution/smoke/fetch-tools.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: log in to ghcr.io
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - id: chart
+        name: build, check, stage, install, attest
+        env:
+          VERIFY_ISSUER: https://token.actions.githubusercontent.com
+          KIND: ${{ runner.temp }}/bin/kind
+        run: |
+          set -euo pipefail
+          C=distribution/release/chart.sh; G=distribution/release/gate.sh; r="$RUNNER_TEMP/record.json"
+          distribution/release/revision.sh record origin "$N" > "$r"
+          c="$(jq -r .source_commit "$r")"; v="$(jq -r .controller_version "$r")"
+          rel="$("$C" build "$r" "$N" "$PUBLIC" "$RUNNER_TEMP/chart")"
+          distribution/chart/build-chart.sh --out "$RUNNER_TEMP/dev" --commit "$c" >/dev/null
+          "$C" check-render "$RUNNER_TEMP/dev/ingress-nginx" "$rel"
+          "$C" check-images "$rel" "$PUBLIC/controller:$v-xbp.$N@$(jq -r .index_digest "$r")" \
+            "$PUBLIC/kube-webhook-certgen:$(jq -r .certgen.tag "$r")@$(jq -r .certgen.index_digest "$r")"
+          version="$("$C" version "$c" "$N")"
+          "$C" check-order "$version" "$CHARTS/ingress-nginx"
+          digest="$("$C" push "$rel" "$STAGING/charts")"
+          ref="$STAGING/charts/ingress-nginx@$digest"
+          distribution/release/chart-gate.sh "$r" "$ref" "$PUBLIC"
+          mapfile -t images < <("$C" images "$rel")
+          "$G" chart-predicate "$N" "$r" "$STAGING/charts/ingress-nginx" "$version" "$digest" "${images[@]}" > "$RUNNER_TEMP/chart.json"
+          "$G" chart-attest "$(jq -r .staged_in "$r")" "$(jq -r .index_digest "$r")" "$RUNNER_TEMP/chart.json"
+          VERIFY_IDENTITY="$SIGNER" "$G" chart-verify "$(jq -r .staged_in "$r")" "$(jq -r .index_digest "$r")" "$N" >/dev/null
+          { echo "chart_ref=$ref"; echo "chart_version=$version"; } >> "$GITHUB_OUTPUT"
+          echo "### Chart $version of release $N: $ref" >> "$GITHUB_STEP_SUMMARY"
+      - name: log out
+        if: always()
+        run: |
+          crane auth logout ghcr.io || true
+          helm registry logout ghcr.io || true
+
+  publish:
+    needs: [reserve, recover, chart]
+    if: >-
+      always() && (needs.reserve.outputs.n != '' || needs.recover.outputs.n != '') &&
+      (needs.chart.result == 'success' || (needs.chart.result == 'skipped' && needs.recover.outputs.chart_ref != ''))
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      N: ${{ needs.reserve.outputs.n || needs.recover.outputs.n }}
+      CHART_REF: ${{ needs.chart.outputs.chart_ref || needs.recover.outputs.chart_ref }}
+      CHART_VERSION: ${{ needs.chart.outputs.chart_version || needs.recover.outputs.chart_version }}
+      CHARTS: ghcr.io/xbp-europe/charts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: tools
+        run: |
+          distribution/registry/fetch-tools.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: log in to ghcr.io
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "$GH_TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: publish exactly the record's digests and the attested chart
+        env:
+          VERIFY_ISSUER: https://token.actions.githubusercontent.com
+        run: |
+          set -euo pipefail
+          distribution/release/revision.sh record origin "$N" > "$RUNNER_TEMP/record.json"
+          VERIFY_IDENTITY="$SIGNER" \
+          VERIFY_IDENTITY_REGEXP="^${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/\.github/workflows/release\.yml@refs/heads/(main|release-v[0-9][0-9.]*)\$" \
+            distribution/release/publish.sh "$RUNNER_TEMP/record.json" "$N" "$CHART_REF" "$CHART_VERSION" "$PUBLIC" "$CHARTS"
+      - name: log out
+        if: always()
+        run: crane auth logout ghcr.io || true
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: the release tag and the GitHub Release
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+          distribution/ci/app-git.sh "$APP_SLUG"
+          tag="$(distribution/release/revision.sh published origin "$N")"
+          distribution/release/release-notes.py "$RUNNER_TEMP/record.json" "$N" "$CHART_VERSION" "${CHART_REF##*@}" \
+            "$PUBLIC" "$CHARTS" > "$RUNNER_TEMP/notes.md"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "the GitHub Release $tag exists"
+          else
+            gh release create "$tag" --verify-tag --title "$tag" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+          echo "### Published release $N: $tag" >> "$GITHUB_STEP_SUMMARY"
+
   track-failure:
-    needs: [ref, certgen-plan, build, stage, smoke, suites, gate]
+    needs: [ref, certgen-plan, build, stage, smoke, suites, gate, reserve, recover, chart, publish]
     # not for a dispatch on another branch, which ran nothing
     if: (failure() || cancelled()) && needs.ref.result == 'success'
     runs-on: ubuntu-24.04
