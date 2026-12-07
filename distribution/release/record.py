@@ -3,6 +3,8 @@
 (stage.sh record, with its certgen part) and its gate (gate.sh predicate and the attestation's digest).
 
   record.py build STAGED_JSON GATE_JSON GATE_ATTESTATION_DIGEST CHART_INPUT_HASH > record.json
+  record.py chart-only STAGED_JSON GATE_JSON GATE_ATTESTATION_DIGEST CHART_INPUT_HASH
+      a chart-only release: the latest release's published images, unchanged, with a new chart
   record.py refresh STAGED_JSON GATE_JSON GATE_ATTESTATION_DIGEST CHART_INPUT_HASH GUARD_VERDICT BASELINE_RECORD
       an OS/GeoIP refresh: also refresh_of (the original build's index: a refresh of a refresh names the same
       one), the guard's verdict (pass or manual), the DB-IP database and the .apk set of every platform; its
@@ -31,7 +33,7 @@ def image(part, name):
 
 def main(argv):
     kind = argv[1] if len(argv) > 1 else ""
-    if not (kind == "build" and len(argv) == 6 or kind == "refresh" and len(argv) == 8):
+    if not (kind in ("build", "chart-only") and len(argv) == 6 or kind == "refresh" and len(argv) == 8):
         print(__doc__, file=sys.stderr)
         return 2
     staged = json.load(open(argv[2], encoding="utf-8"))
@@ -68,6 +70,10 @@ def main(argv):
         "gate_checks": [c["name"] for c in gate["checks"]],
         "gate_attestation_digest": attestation,
     }
+    if kind == "chart-only":
+        if record["certgen"]["published_by_this_release"]:
+            die("a chart-only release never publishes a certgen")
+        record["kind"] = "chart-only"
     if kind == "refresh":
         verdict, baseline = argv[6], json.load(open(argv[7], encoding="utf-8"))
         if verdict not in ("pass", "manual"):
