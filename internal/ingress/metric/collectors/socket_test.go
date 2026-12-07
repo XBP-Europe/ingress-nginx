@@ -66,7 +66,13 @@ func TestNewUDPLogListener(t *testing.T) {
 	}
 	conn.Close()
 
-	time.Sleep(1 * time.Millisecond)
+	// the listener handles the message on its own goroutine: wait for it (a fixed 1 ms was too short on busy
+	// CI runners), then make sure no second one follows
+	deadline := time.Now().Add(5 * time.Second)
+	for atomic.LoadUint64(&count) == 0 && time.Now().Before(deadline) {
+		time.Sleep(1 * time.Millisecond)
+	}
+	time.Sleep(10 * time.Millisecond)
 	if atomic.LoadUint64(&count) != 1 {
 		t.Errorf("expected only one message from the socket listener but %v returned", atomic.LoadUint64(&count))
 	}
