@@ -9,7 +9,10 @@
 #   - publishing 16 again changes nothing;
 #   - publishing 17, which reuses 16's certgen, moves only the moving tag; 16's tags stay;
 #   - nothing is copied or tagged for a release whose gate or chart attestation does not hold on the staged
-#     digests: a record for 16 with 17's digests, a release 18 without a chart attestation.
+#     digests: a record for 16 with 17's digests, a release 18 without a chart attestation;
+#   - the mirror (distribution/mirror/mirror.sh) of 16 and 17 into another path: copied, tagged, verified,
+#     a mirror record each; again: nothing to do; a withdrawn release is not mirrored; a tag that the mirror
+#     has on another digest fails that release and writes no mirror record.
 #
 #   distribution/release/test-publish.sh      tools into distribution/release/work/bin and distribution/smoke/bin
 #
@@ -150,6 +153,43 @@ case_ "a record for 16 with 17's digests is refused: no chart attestation of 16 
 case_ "a release without its chart attestation is refused" expect-fail \
   "$PUB" "$T/b/record.json" 18 "$(cat "$T/b/chart-ref")" "$(cat "$T/b/chart-version")" "$P" "$C"
 case_ "and nothing of it was tagged" expect-fail crane --insecure digest "$P/controller:$VER-xbp.18"
+
+# the mirror: the release tags and records in a throwaway remote, the published releases mirrored to M
+RM="$T/remote.git"; git init -q --bare "$RM"; git init -q "$T/rs"
+git -C "$T/rs" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m releases
+git -C "$T/rs" push -q "$RM" HEAD:refs/heads/main
+tagrel() { # NAME N: xbp-rev/<N> with the release's record, and its release tag
+  git -C "$T/rs" -c user.name=t -c user.email=t@example.invalid tag -a "xbp-rev/$2" -F "$T/$1/record.json"
+  git -C "$T/rs" -c user.name=t -c user.email=t@example.invalid tag -a "controller-$VER-xbp.$2" -m published
+  git -C "$T/rs" push -q "$RM" "refs/tags/xbp-rev/$2" "refs/tags/controller-$VER-xbp.$2"
+}
+tagrel a 16; tagrel b 17
+M="$H/mirror/ghcr/xbp-europe/ingress-nginx"; MC="$H/mirror/helmcharts"
+MIRROR="$HERE/../mirror/mirror.sh"
+case_ "the mirror copies, tags and verifies 16 and 17" expect-ok sh -c "
+  '$MIRROR' '$RM' '$P' '$C' '$M' '$MC' &&
+  [ \"\$(crane --insecure digest '$M/controller:$VER-xbp.16')\" = '$A' ] && [ \"\$(crane --insecure digest '$M/controller:$VER-xbp.17')\" = '$B' ] &&
+  crane --insecure digest '$M/kube-webhook-certgen:v1.6.9-p12345678' >/dev/null &&
+  crane --insecure digest '$MC/ingress-nginx:$AV' >/dev/null &&
+  crane --insecure digest '$M/mirror-record:xbp.16' >/dev/null && crane --insecure digest '$M/mirror-record:xbp.17' >/dev/null"
+case_ "the mirrored controller verifies there, with its gate attestation" expect-ok sh -c "'$REG' verify '$M/controller' '$A' && '$GATE' verify '$M/controller' '$A' >/dev/null"
+case_ "mirroring again: nothing to do" expect-ok sh -c "'$MIRROR' '$RM' '$P' '$C' '$M' '$MC' | grep -q 'release 17: mirrored$'"
+# release 18: published to ghcr as the tags say, but withdrawn
+git -C "$T/rs" -c user.name=t -c user.email=t@example.invalid tag -a "xbp-rev/18" -F "$T/b/record.json"
+git -C "$T/rs" -c user.name=t -c user.email=t@example.invalid tag -a "controller-$VER-xbp.18" -m published
+git -C "$T/rs" -c user.name=t -c user.email=t@example.invalid tag -a "xbp-withdrawn/18" -m "test"
+git -C "$T/rs" push -q "$RM" --tags
+case_ "a withdrawn release is not mirrored" expect-ok sh -c "'$MIRROR' '$RM' '$P' '$C' '$M' '$MC' && ! crane --insecure digest '$M/mirror-record:xbp.18' 2>/dev/null"
+# release 19 (17's digests, with a chart attestation of 19 made here), but the mirror has its tag on 16's digest
+git -C "$T/rs" -c user.name=t -c user.email=t@example.invalid tag -a "xbp-rev/19" -F "$T/b/record.json"
+git -C "$T/rs" -c user.name=t -c user.email=t@example.invalid tag -a "controller-$VER-xbp.19" -m published
+git -C "$T/rs" push -q "$RM" --tags
+"$GATE" chart-predicate 19 "$T/b/record.json" "$S/charts/ingress-nginx" "$(cat "$T/b/chart-version")" \
+  "$(cut -d@ -f2 "$T/b/chart-ref")" placeholder > "$T/chart-19.json" 2>>"$LOG"
+"$GATE" chart-attest "$P/controller" "$B" "$T/chart-19.json" >> "$LOG" 2>&1
+crane --insecure tag "$M/controller@$A" "$VER-xbp.19" >/dev/null 2>&1
+case_ "a mirror tag on another digest fails the release, and no mirror record is written" expect-ok sh -c "
+  ! '$MIRROR' '$RM' '$P' '$C' '$M' '$MC' && ! crane --insecure digest '$M/mirror-record:xbp.19' 2>/dev/null"
 
 echo "$pass of $((pass + fail)) cases pass (log: $LOG)"
 [ "$fail" = 0 ]
