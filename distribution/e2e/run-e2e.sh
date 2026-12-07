@@ -25,6 +25,8 @@
 #   - the base image goes onto the nodes too: some tests start NGINX_BASE_IMAGE as a plain nginx, and the
 #     nodes cannot pull from a private registry
 #   - ginkgo runs without --fail-fast, and a failed suite still stores and fetches its JUnit report.
+# The cluster's DNS answers the suite's external names itself (see below), so no test depends on DNS outside
+# the cluster.
 # Own kubeconfig: the current kubectl context is never touched. Results: distribution/e2e/work/<image tag>/.
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
    # script made it execute shifted code
@@ -103,6 +105,42 @@ echo "==> kind cluster $CLUSTER (kindest/node:$k8s)"
 "$KIND" delete cluster --name "$CLUSTER" >/dev/null 2>&1
 "$KIND" create cluster --name "$CLUSTER" --config "$W/src/test/e2e/kind.yaml" --image "kindest/node:$k8s" --retain >/dev/null ||
   die "kind create cluster failed"
+
+# A resolver with DNS-rebinding protection returns nothing for nip.io names of private addresses, and outbound
+# DNS can be blocked, so cluster DNS answers the suite's external names itself: <a.b.c.d>.nip.io is a.b.c.d, as
+# nip.io answers it (the ExternalName tests); google-public-dns-a.google.com is the cluster's DNS service, which
+# answers google-public-dns-b.google.com with 8.8.4.4, as Google's does (the TCP ExternalName test proxies a DNS
+# query to the one and asks for the other). The tests still go through cluster DNS, the ExternalName service
+# and NGINX; only the answers come from inside the cluster.
+echo "==> cluster DNS for the suite's external names"
+dns_ip="$(kubectl -n kube-system get service kube-dns -o jsonpath='{.spec.clusterIP}')" && [ -n "$dns_ip" ] ||
+  die "no kube-dns service"
+kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' > "$W/Corefile" ||
+  die "no CoreDNS configuration"
+python3 - "$W/Corefile" "$dns_ip" <<'PY' || die "cannot extend the CoreDNS configuration"
+import sys
+path, dns_ip = sys.argv[1:3]
+lines = open(path).read().split("\n")
+i = lines.index(".:53 {")
+lines[i + 1:i + 1] = [
+    "    hosts {",
+    f"        {dns_ip} google-public-dns-a.google.com",
+    "        8.8.4.4 google-public-dns-b.google.com",
+    "        fallthrough",
+    "    }",
+    "    template IN A nip.io {",
+    '        match "^(?P<a>[0-9]{1,3})[.](?P<b>[0-9]{1,3})[.](?P<c>[0-9]{1,3})[.](?P<d>[0-9]{1,3})[.]nip[.]io[.]$"',
+    '        answer "{{ .Name }} 60 IN A {{ .Group.a }}.{{ .Group.b }}.{{ .Group.c }}.{{ .Group.d }}"',
+    "        fallthrough",
+    "    }",
+]
+open(path, "w").write("\n".join(lines))
+PY
+kubectl -n kube-system patch configmap coredns --type merge \
+  -p "$(jq -n --rawfile c "$W/Corefile" '{data: {Corefile: $c}}')" >/dev/null &&
+  kubectl -n kube-system rollout restart deployment coredns >/dev/null &&
+  kubectl -n kube-system rollout status deployment coredns --timeout=180s >/dev/null ||
+  die "CoreDNS did not come up with the suite's names"
 
 echo "==> images onto the nodes"
 docker tag "$IMAGE" ingress-controller/controller:1.0.0-dev
