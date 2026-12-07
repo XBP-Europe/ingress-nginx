@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# Tests of the release's staging (stage.sh, provenance.py; plan §7 step 1) against a local registry
+# (registry:2.8.3, pinned by digest, on 127.0.0.1 only; like ghcr.io it has no OCI referrers API). Throwaway
+# two-platform controller and base images stand in for the builds, with their build records; staging signs and
+# attests with a throwaway cosign key (no transparency log), and then:
+#   - the index lists each build's platform manifest with its platform, and the same builds give the same
+#     index; two images of one architecture, and an index in place of a platform image, are refused;
+#   - the staged index verifies as a release must (registry.sh verify: the signature, and an SBOM and a
+#     provenance on each platform), and copies with every referrer; without its signature it does not verify;
+#   - the provenance names the builder workflow, the source commit and, for the controller, its base, the Go
+#     image and the GeoIP database by digest; a build of another commit than the run's is refused;
+#   - the staged record names both indexes and every platform digest; builds of different commits, and an
+#     index that is not the builds', make no record.
+# Keyless signing (the release workflow's identity) needs GitHub's OIDC token and is not covered here.
+#
+#   distribution/release/test-stage.sh        tools from registry/fetch-tools.sh into distribution/release/work/bin
+#
+# Exit 0 when every case passes. Log: distribution/release/work/test-stage-<time>.log.
+{  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
+   # script made it execute shifted code
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REGISTRY_IMAGE=registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+WORK="$HERE/work"; mkdir -p "$WORK"
+LOG="$WORK/test-stage-$(date -u +%Y%m%dT%H%M%S).log"
+"$HERE/../registry/fetch-tools.sh" "$WORK/bin" >/dev/null
+export PATH="$WORK/bin:$PATH" REGISTRY_PLAIN_HTTP=1 COSIGN_PASSWORD=""
+# the GitHub Actions run the provenance describes (the tests set their own, also when they run in Actions)
+COMMIT=473215ec8d1e0fa3b0e4c5d6a7b8c9d0e1f2a3b4
+export GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=XBP-Europe/ingress-nginx GITHUB_REF=refs/heads/main \
+  GITHUB_SHA=$COMMIT GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REPOSITORY_ID=11 GITHUB_REPOSITORY_OWNER_ID=22 \
+  RUNNER_ENVIRONMENT=github-hosted GITHUB_RUN_ID=33 GITHUB_RUN_ATTEMPT=2
+T="$(mktemp -d)"; NAME="xbp-stage-test-$$"
+# shellcheck disable=SC2317  # called by the trap
+cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$T"; }
+trap cleanup EXIT
+docker run -d --name "$NAME" -p 127.0.0.1::5000 "$REGISTRY_IMAGE" >/dev/null
+PORT="$(docker port "$NAME" 5000/tcp | head -1 | sed 's/.*://')"
+H="localhost:$PORT"
+for _ in $(seq 1 30); do curl -fsS "http://$H/v2/" >/dev/null 2>&1 && break; sleep 1; done
+curl -fsS "http://$H/v2/" >/dev/null || { echo "the test registry did not start" >&2; exit 1; }
+
+STAGE="$HERE/stage.sh"; PROV="$HERE/provenance.py"; REG="$HERE/../registry/registry.sh"; pass=0; fail=0
+cd "$T"
+cosign generate-key-pair >/dev/null 2>&1
+cosign signing-config create --out sc.json >/dev/null 2>&1    # no transparency log, no timestamps
+export SIGN_KEY=cosign.key SIGNING_CONFIG=sc.json
+echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}' > sbom.cdx.json
+cp sbom.cdx.json sbom-base.cdx.json
+
+image() { # REPO TAG ARCH -> the digest of a throwaway linux/ARCH image
+  echo "$1 $2 $3" > "payload-$3"; tar -cf "layer-$3.tar" "payload-$3"
+  crane append --insecure -f "layer-$3.tar" -t "$1:$2" >/dev/null 2>&1
+  crane mutate --insecure "$1:$2" --set-platform "linux/$3" -t "$1:$2" >/dev/null 2>&1
+  crane digest --insecure "$1:$2"
+}
+build() { # ARCH COMMIT -> build.json of a throwaway build of COMMIT, as build-ingress-nginx.sh --push writes it
+  local c b
+  c="$(image "$S" "v1.15.19-xbp.g${2:0:8}-$1" "$1")"; b="$(image "$SB" "v2.2.26-xbp.g${2:0:8}-$1" "$1")"
+  jq -n --arg a "$1" --arg commit "$2" --arg s "$S" --arg sb "$SB" --arg c "$c" --arg b "$b" '{
+    commit: $commit, controller_version: "v1.15.19", release_tag: ("v1.15.19-xbp.g" + $commit[0:8]), arch: $a,
+    controller: {repository: $s, tag: ("v1.15.19-xbp.g" + $commit[0:8] + "-" + $a), digest: $c},
+    base: {repository: $sb, tag: ("v2.2.26-xbp.g" + $commit[0:8] + "-" + $a), digest: $b, version: "v2.2.26"},
+    go_image: ("golang:1.26.11-alpine3.23@sha256:" + ("c" * 64)),
+    geoip: {release: "2026-12", url: "https://download.db-ip.com/free/dbip-country-lite-2026-12.mmdb.gz",
+            sha256: ("d" * 64)},
+    sbom: {controller: "sbom.cdx.json", base: "sbom-base.cdx.json"}}' > "build-$1-${2:0:8}.json"
+}
+case_() { # NAME expect-ok|expect-fail COMMAND...
+  local name="$1" want="$2" rc=0; shift 2
+  { echo "== $name"; "$@"; } >> "$LOG" 2>&1 || rc=$?
+  if { [ "$want" = expect-ok ] && [ "$rc" = 0 ]; } || { [ "$want" = expect-fail ] && [ "$rc" = 1 ]; }; then
+    pass=$((pass + 1)); echo "ok    $name"
+  else
+    fail=$((fail + 1)); echo "FAIL  $name (exit $rc)"
+  fi
+}
+field() { jq -r "$1" "$2"; }
+
+S="$H/staging/controller"; SB="$H/staging/nginx"; P="$H/ingress-nginx/controller"
+build amd64 "$COMMIT"; build arm64 "$COMMIT"; OTHER=0123456789abcdef0123456789abcdef01234567; build arm64 "$OTHER"
+CA="$(field .controller.digest build-amd64-473215ec.json)"; CR="$(field .controller.digest build-arm64-473215ec.json)"
+BA="$(field .base.digest build-amd64-473215ec.json)"; BR="$(field .base.digest build-arm64-473215ec.json)"
+
+CI="$("$STAGE" index "$S" v1.15.19-xbp.g473215ec "$CA" "$CR" 2>>"$LOG")"
+BI="$("$STAGE" index "$SB" v2.2.26-xbp.g473215ec "$BA" "$BR" 2>>"$LOG")"
+case_ "the index lists each platform manifest with its platform" expect-ok bash -c \
+  "crane manifest --insecure '$S@$CI' | jq -r '.manifests[] | \"\(.digest) \(.platform.architecture)\"' | sort | tee -a /dev/stderr |
+   diff - <(printf '%s amd64\n%s arm64\n' '$CA' '$CR' | sort)"
+case_ "the same builds give the same index" expect-ok sh -c "[ \"\$('$STAGE' index '$S' again '$CR' '$CA')\" = '$CI' ]"
+case_ "two images of one architecture are refused" expect-fail "$STAGE" index "$S" bad "$CA" "$(field .controller.digest build-amd64-473215ec.json)"
+case_ "an index in place of a platform image is refused" expect-fail "$STAGE" index "$S" bad "$CI"
+
+for arch in amd64 arm64; do
+  for kind in controller base; do
+    "$PROV" "$kind" "build-$arch-473215ec.json" .github/workflows/release.yml > "prov-$kind-$arch.json" 2>>"$LOG"
+  done
+done
+case_ "the controller's provenance names the workflow, the commit, its base, the Go image and the GeoIP database" \
+  expect-ok jq -e --arg c "$COMMIT" --arg b "${BA#sha256:}" '
+    .runDetails.builder.id == "https://github.com/XBP-Europe/ingress-nginx/.github/workflows/release.yml@refs/heads/main"
+    and .runDetails.metadata.invocationId == "https://github.com/XBP-Europe/ingress-nginx/actions/runs/33/attempts/2"
+    and .buildDefinition.externalParameters.workflow.path == ".github/workflows/release.yml"
+    and ([.buildDefinition.resolvedDependencies[].digest] ==
+         [{gitCommit: $c}, {sha256: $b}, {sha256: ("c" * 64)}, {sha256: ("d" * 64)}])
+    and (.buildDefinition.resolvedDependencies[1].uri | startswith("pkg:oci/nginx@sha256%3A"))' prov-controller-amd64.json
+case_ "the base's provenance names the source commit only" expect-ok jq -e --arg c "$COMMIT" \
+  '[.buildDefinition.resolvedDependencies[].digest] == [{gitCommit: $c}]' prov-base-arm64.json
+case_ "a provenance for a build of another commit is refused" expect-fail "$PROV" controller build-arm64-01234567.json .github/workflows/release.yml
+
+for arch in amd64 arm64; do
+  "$STAGE" attest "$S" "$(field .controller.digest "build-$arch-473215ec.json")" sbom.cdx.json "prov-controller-$arch.json" >> "$LOG" 2>&1
+  "$STAGE" attest "$SB" "$(field .base.digest "build-$arch-473215ec.json")" sbom-base.cdx.json "prov-base-$arch.json" >> "$LOG" 2>&1
+done
+case_ "attested but not signed: the index does not verify" expect-fail env VERIFY_KEY=cosign.pub "$REG" verify "$S" "$CI"
+"$STAGE" sign "$S" "$CI" >> "$LOG" 2>&1; "$STAGE" sign "$SB" "$BI" >> "$LOG" 2>&1
+case_ "the staged controller verifies (signature, SBOM and provenance per platform)" expect-ok env VERIFY_KEY=cosign.pub "$REG" verify "$S" "$CI"
+case_ "the staged base verifies" expect-ok env VERIFY_KEY=cosign.pub "$REG" verify "$SB" "$BI"
+case_ "signing a platform image instead of the index is refused" expect-fail "$STAGE" sign "$S" "$CA"
+case_ "the staged index copies with its 5 referrers" expect-ok \
+  sh -c "'$REG' copy '$S' '$P' '$CI' | tee -a /dev/stderr | grep -q '2 platform manifest(s), 5 referrer(s)'"
+
+case_ "the staged record names both indexes and every platform digest" expect-ok sh -c "
+  '$STAGE' record '$CI' '$BI' build-amd64-473215ec.json build-arm64-473215ec.json > record.json &&
+  jq -e --arg ci '$CI' --arg bi '$BI' --arg ca '$CA' --arg cr '$CR' --arg ba '$BA' --arg br '$BR' --arg c '$COMMIT' '
+    .commit == \$c and .release_tag == \"v1.15.19-xbp.g473215ec\" and .controller.index == \$ci
+    and .controller.platforms == {amd64: \$ca, arm64: \$cr} and .base.index == \$bi
+    and .base.platforms == {amd64: \$ba, arm64: \$br} and .base.version == \"v2.2.26\"
+    and .geoip.release == \"2026-12\"' record.json"
+case_ "builds of different commits make no record" expect-fail "$STAGE" record "$CI" "$BI" build-amd64-473215ec.json build-arm64-01234567.json
+CX="$("$STAGE" index "$S" mixed "$CA" "$(field .controller.digest build-arm64-01234567.json)" 2>>"$LOG")"
+case_ "an index that is not the builds' makes no record" expect-fail "$STAGE" record "$CX" "$BI" build-amd64-473215ec.json build-arm64-473215ec.json
+
+echo "$pass of $((pass + fail)) cases pass (log: $LOG)"
+[ "$fail" = 0 ]
+exit
+}

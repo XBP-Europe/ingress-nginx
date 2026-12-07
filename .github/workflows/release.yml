@@ -1,0 +1,195 @@
+# The release workflow (plan §7, §8): the only producer of what is published, so every image, signature and
+# attestation carries this workflow's identity. It releases the commit of the branch it runs on (main or a
+# release-* branch, whose rulesets required the build checks on that commit).
+#
+# This part builds and stages (plan §7 step 1): both architectures on native runners, built as a release
+# (build-ingress-nginx.sh --revision release: the controller reports v<version>-xbp.g<commit>; the release
+# number is reserved only after the gate, so no build contains it) and pushed by digest to the private
+# staging packages; then the multi-arch indexes, an SBOM and a SLSA v1 provenance on every platform manifest
+# and the signature on each index (distribution/release/stage.sh), verified as a release must verify
+# (distribution/registry/registry.sh verify). The run's artifact "staged" holds the staged record. The gate,
+# the reservation of the number, the chart and the publication (plan §7 steps 2-5) come in later changes;
+# until then a run stages and publishes nothing.
+name: release
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  # one release at a time, never cancelled; correctness comes from the reservation tag and the idempotent
+  # publish, not from this group (plan §8)
+  group: release
+  cancel-in-progress: false
+
+env:
+  STAGING: ghcr.io/xbp-europe/ingress-nginx/staging
+  # the signer every verifier expects (plan §7 step 1): this workflow at the branch it runs on
+  SIGNER: ${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
+
+jobs:
+  ref:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: a maintained branch
+        run: |
+          case "$GITHUB_REF" in
+            refs/heads/main | refs/heads/release-*) echo "releasing $GITHUB_REF at $GITHUB_SHA" ;;
+            *) echo "::error::release.yml releases main or a release-* branch, not $GITHUB_REF"; exit 1 ;;
+          esac
+
+  build:
+    needs: ref
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # the build checks TAG against the nearest controller-v* tag
+          fetch-depth: 0
+          persist-credentials: false
+      - name: free disk space
+        # the nginx base build needs about 15 GB; hosted runners start with roughly 14 GB free
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker system prune -af >/dev/null
+          df -h / /var/lib/docker
+      - name: log in to ghcr.io
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: build, verify and push to staging
+        env:
+          # authenticated git fetches in the base build (GitHub limits anonymous ones per IP)
+          GITHUB_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          distribution/build-ingress-nginx.sh --commit "$GITHUB_SHA" --arch "$ARCH" --arch-suffix \
+            --revision release --registry "$STAGING" --push \
+            --work-dir "$RUNNER_TEMP/work" --report-dir "$RUNNER_TEMP/reports"
+      - name: log out
+        if: always()
+        run: docker logout ghcr.io
+      - name: keep the build record
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/reports/*/build.json
+            ${{ runner.temp }}/reports/*/sbom.cdx.json
+            ${{ runner.temp }}/reports/*/sbom-base.cdx.json
+            ${{ runner.temp }}/reports/*/trivy-report.json
+            ${{ runner.temp }}/reports/*/govulncheck.json
+          if-no-files-found: error
+
+  stage:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      # keyless signing: the workflow's OIDC token gets the Sigstore certificate of SIGNER
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          path: ${{ runner.temp }}/builds
+      - name: tools
+        run: |
+          distribution/registry/fetch-tools.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: log in to ghcr.io
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "$GH_TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: index, attest, sign
+        run: |
+          set -euo pipefail
+          S=distribution/release/stage.sh
+          mapfile -t builds < <(find "$RUNNER_TEMP/builds" -name build.json | sort)
+          [ "${#builds[@]}" = 2 ] || { echo "expected 2 build records, found ${#builds[@]}" >&2; exit 1; }
+          tag="$(jq -r .release_tag "${builds[0]}")"                       # v1.15.19-xbp.g<commit>
+          base_tag="$(jq -r '.base.version + "-" + (.release_tag | sub("^v[0-9.]+-"; ""))' "${builds[0]}")"
+          mapfile -t ctrl < <(jq -r .controller.digest "${builds[@]}")
+          mapfile -t base < <(jq -r .base.digest "${builds[@]}")
+          ci="$("$S" index "$STAGING/controller" "$tag" "${ctrl[@]}")"
+          bi="$("$S" index "$STAGING/nginx" "$base_tag" "${base[@]}")"
+          mkdir -p "$RUNNER_TEMP/staged"
+          "$S" record "$ci" "$bi" "${builds[@]}" > "$RUNNER_TEMP/staged/staged.json"
+          for b in "${builds[@]}"; do
+            d="$(dirname "$b")"; arch="$(jq -r .arch "$b")"
+            for kind in controller base; do
+              distribution/release/provenance.py "$kind" "$b" .github/workflows/release.yml \
+                > "$RUNNER_TEMP/staged/provenance-$kind-$arch.json"
+            done
+            "$S" attest "$STAGING/controller" "$(jq -r .controller.digest "$b")" "$d/sbom.cdx.json" \
+              "$RUNNER_TEMP/staged/provenance-controller-$arch.json"
+            "$S" attest "$STAGING/nginx" "$(jq -r .base.digest "$b")" "$d/sbom-base.cdx.json" \
+              "$RUNNER_TEMP/staged/provenance-base-$arch.json"
+          done
+          "$S" sign "$STAGING/controller" "$ci"
+          "$S" sign "$STAGING/nginx" "$bi"
+      - name: verify as a release
+        env:
+          VERIFY_ISSUER: https://token.actions.githubusercontent.com
+        run: |
+          set -euo pipefail
+          r="$RUNNER_TEMP/staged/staged.json"
+          for kind in controller base; do
+            VERIFY_IDENTITY="$SIGNER" distribution/registry/registry.sh verify \
+              "$(jq -r ".$kind.repository" "$r")" "$(jq -r ".$kind.index" "$r")"
+          done
+          {
+            echo "### Staged $(jq -r .release_tag "$r") ($(jq -r .commit "$r" | cut -c1-9))"
+            echo
+            echo "| image | index | amd64 | arm64 |"
+            echo "|---|---|---|---|"
+            for kind in controller base; do
+              jq -r --arg k "$kind" '.[$k] | "| `\(.repository)` | `\(.index)` | `\(.platforms.amd64)` | `\(.platforms.arm64)` |"' "$r"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: log out
+        if: always()
+        run: crane auth logout ghcr.io
+      - name: keep the staged record
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: staged
+          path: ${{ runner.temp }}/staged
+          if-no-files-found: error
+
+  track-failure:
+    needs: [ref, build, stage]
+    # not for a dispatch on another branch, which ran nothing
+    if: (failure() || cancelled()) && needs.ref.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: open or update the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: distribution/ci/track-failure.sh
