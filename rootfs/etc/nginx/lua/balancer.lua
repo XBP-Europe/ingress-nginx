@@ -177,6 +177,10 @@ local function sync_backends()
       local backend_with_external_name = util.deepcopy(new_backend)
       backends_with_external_name[backend_with_external_name.name] = backend_with_external_name
     else
+      -- xbp patch 0019: a backend that is no longer of type ExternalName
+      -- (its service was deleted, or changed its type) drops its former external name, which
+      -- sync_backends_with_external_name would otherwise keep resolving into the balancer
+      backends_with_external_name[new_backend.name] = nil
       sync_backend(new_backend)
     end
     balancers_to_keep[new_backend.name] = true
@@ -376,6 +380,8 @@ end
 setmetatable(_M, {__index = {
   get_implementation = get_implementation,
   sync_backend = sync_backend,
+  sync_backends = sync_backends,
+  sync_backends_with_external_name = sync_backends_with_external_name,
   route_to_alternative_balancer = route_to_alternative_balancer,
   get_balancer = get_balancer,
   get_balancer_by_upstream_name = get_balancer_by_upstream_name,
