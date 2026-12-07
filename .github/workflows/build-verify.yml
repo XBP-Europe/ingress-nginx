@@ -81,6 +81,9 @@ jobs:
       - name: release staging tests
         if: success() || failure()
         run: distribution/release/test-stage.sh
+      - name: release chart tests
+        if: success() || failure()
+        run: distribution/release/test-chart.sh
       - name: log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -89,6 +92,7 @@ jobs:
           path: |
             distribution/registry/work/test-*.log
             distribution/release/work/test-stage-*.log
+            distribution/release/work/test-chart-*.log
           if-no-files-found: ignore
 
   build:
