@@ -10,8 +10,13 @@
 #   - the provenance names the builder workflow, the source commit and, for the controller, its base, the Go
 #     image and the GeoIP database by digest; a build of another commit than the run's is refused;
 #   - the staged record names both indexes and every platform digest; builds of different commits, and an
-#     index that is not the builds', make no record.
+#     index that is not the builds', make no record;
+#   - the gate's local copy of a staged image is that very digest; an architecture the record lacks, and a
+#     controller of another commit, are refused;
+#   - a gate with a check that did not pass has no predicate; the gate attestation is found by its digest,
+#     verifies for its index, and not with another key, not on the base, not for another index.
 # Keyless signing (the release workflow's identity) needs GitHub's OIDC token and is not covered here.
+# Images the gate cases pull are removed afterwards.
 #
 #   distribution/release/test-stage.sh        tools from registry/fetch-tools.sh into distribution/release/work/bin
 #
@@ -30,9 +35,14 @@ COMMIT=473215ec8d1e0fa3b0e4c5d6a7b8c9d0e1f2a3b4
 export GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=XBP-Europe/ingress-nginx GITHUB_REF=refs/heads/main \
   GITHUB_SHA=$COMMIT GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REPOSITORY_ID=11 GITHUB_REPOSITORY_OWNER_ID=22 \
   RUNNER_ENVIRONMENT=github-hosted GITHUB_RUN_ID=33 GITHUB_RUN_ATTEMPT=2
-T="$(mktemp -d)"; NAME="xbp-stage-test-$$"
+T="$(mktemp -d)"; NAME="xbp-stage-test-$$"; LOCAL="xbp-stage-test-$$/controller"
 # shellcheck disable=SC2317  # called by the trap
-cleanup() { docker rm -f "$NAME" >/dev/null 2>&1 || true; rm -rf "$T"; }
+cleanup() {
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  docker image ls -q --filter "reference=$LOCAL" --filter "reference=localhost:${PORT:-0}/*/*" | sort -u |
+    xargs -r docker rmi -f >/dev/null 2>&1 || true
+  rm -rf "$T"
+}
 trap cleanup EXIT
 docker run -d --name "$NAME" -p 127.0.0.1::5000 "$REGISTRY_IMAGE" >/dev/null
 PORT="$(docker port "$NAME" 5000/tcp | head -1 | sed 's/.*://')"
@@ -40,23 +50,26 @@ H="localhost:$PORT"
 for _ in $(seq 1 30); do curl -fsS "http://$H/v2/" >/dev/null 2>&1 && break; sleep 1; done
 curl -fsS "http://$H/v2/" >/dev/null || { echo "the test registry did not start" >&2; exit 1; }
 
-STAGE="$HERE/stage.sh"; PROV="$HERE/provenance.py"; REG="$HERE/../registry/registry.sh"; pass=0; fail=0
+STAGE="$HERE/stage.sh"; PROV="$HERE/provenance.py"; REG="$HERE/../registry/registry.sh"; GATE="$HERE/gate.sh"
+pass=0; fail=0
 cd "$T"
-cosign generate-key-pair >/dev/null 2>&1
+cosign generate-key-pair >/dev/null 2>&1; cosign generate-key-pair --output-key-prefix other >/dev/null 2>&1
 cosign signing-config create --out sc.json >/dev/null 2>&1    # no transparency log, no timestamps
 export SIGN_KEY=cosign.key SIGNING_CONFIG=sc.json
 echo '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}' > sbom.cdx.json
 cp sbom.cdx.json sbom-base.cdx.json
 
-image() { # REPO TAG ARCH -> the digest of a throwaway linux/ARCH image
+image() { # REPO TAG ARCH [COMMIT] -> the digest of a throwaway linux/ARCH image (labelled as COMMIT's build)
+  local label=()
+  [ -z "${4:-}" ] || label=(--label "org.opencontainers.image.revision=$4")
   echo "$1 $2 $3" > "payload-$3"; tar -cf "layer-$3.tar" "payload-$3"
   crane append --insecure -f "layer-$3.tar" -t "$1:$2" >/dev/null 2>&1
-  crane mutate --insecure "$1:$2" --set-platform "linux/$3" -t "$1:$2" >/dev/null 2>&1
+  crane mutate --insecure "$1:$2" --set-platform "linux/$3" "${label[@]}" -t "$1:$2" >/dev/null 2>&1
   crane digest --insecure "$1:$2"
 }
 build() { # ARCH COMMIT -> build.json of a throwaway build of COMMIT, as build-ingress-nginx.sh --push writes it
   local c b
-  c="$(image "$S" "v1.15.19-xbp.g${2:0:8}-$1" "$1")"; b="$(image "$SB" "v2.2.26-xbp.g${2:0:8}-$1" "$1")"
+  c="$(image "$S" "v1.15.19-xbp.g${2:0:8}-$1" "$1" "$2")"; b="$(image "$SB" "v2.2.26-xbp.g${2:0:8}-$1" "$1")"
   jq -n --arg a "$1" --arg commit "$2" --arg s "$S" --arg sb "$SB" --arg c "$c" --arg b "$b" '{
     commit: $commit, controller_version: "v1.15.19", release_tag: ("v1.15.19-xbp.g" + $commit[0:8]), arch: $a,
     controller: {repository: $s, tag: ("v1.15.19-xbp.g" + $commit[0:8] + "-" + $a), digest: $c},
@@ -130,6 +143,31 @@ case_ "the staged record names both indexes and every platform digest" expect-ok
 case_ "builds of different commits make no record" expect-fail "$STAGE" record "$CI" "$BI" build-amd64-473215ec.json build-arm64-01234567.json
 CX="$("$STAGE" index "$S" mixed "$CA" "$(field .controller.digest build-arm64-01234567.json)" 2>>"$LOG")"
 case_ "an index that is not the builds' makes no record" expect-fail "$STAGE" record "$CX" "$BI" build-amd64-473215ec.json build-arm64-473215ec.json
+
+# the gate (gate.sh) on the staged record
+case_ "the gate's copy of a staged image is that very digest" expect-ok sh -c \
+  "'$STAGE' pull record.json controller amd64 '$LOCAL:amd64' &&
+   docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' '$LOCAL:amd64' | grep -qxF '$S@$CA'"
+case_ "an architecture the staged record lacks is refused" expect-fail "$STAGE" pull record.json controller s390x "$LOCAL:s390x"
+jq --arg o "$OTHER" '.commit = $o' record.json > record-other.json
+case_ "a controller of another commit than the record's is refused" expect-fail "$STAGE" pull record-other.json controller arm64 "$LOCAL:other"
+case_ "a gate with a check that did not pass has no predicate" expect-fail "$GATE" predicate record.json smoke-amd64=success e2e=failure
+"$GATE" predicate record.json build-amd64=success build-arm64=success smoke-amd64=success smoke-arm64=success \
+  e2e=success crs=success nginx-tests=success > gate.json 2>>"$LOG"
+case_ "a gate predicate is attested on its own index only" expect-fail "$GATE" attest "$SB" "$BI" gate.json
+case_ "the gate attestation is found by its digest" expect-ok sh -c "
+  g=\"\$('$GATE' attest '$S' '$CI' gate.json)\" && echo \"gate attestation \$g\" &&
+  '$REG' referrers '$S' '$CI' | grep -qx \"$CI \$g .* https://github.com/XBP-Europe/ingress-nginx/attestation/gate/v1\""
+case_ "the gate verifies for its index, with every check" expect-ok sh -c "
+  VERIFY_KEY=cosign.pub '$GATE' verify '$S' '$CI' > verified.json &&
+  jq -e '.staged.controller.index == \"$CI\" and (.checks | length == 7) and .run == \"https://github.com/XBP-Europe/ingress-nginx/actions/runs/33/attempts/2\"' verified.json"
+case_ "the gate does not verify with another key" expect-fail env VERIFY_KEY=other.pub "$GATE" verify "$S" "$CI"
+case_ "there is no gate on the base" expect-fail env VERIFY_KEY=cosign.pub "$GATE" verify "$SB" "$BI"
+jq --arg i "$CX" '.staged.controller.index = $i' gate.json > gate-other.json
+SIGN_KEY=cosign.key SIGNING_CONFIG=sc.json cosign attest --yes --allow-http-registry --key cosign.key \
+  --signing-config sc.json --type https://github.com/XBP-Europe/ingress-nginx/attestation/gate/v1 \
+  --predicate gate-other.json "$SB@$BI" >> "$LOG" 2>&1 || true
+case_ "a signed gate about another index does not count" expect-fail env VERIFY_KEY=cosign.pub "$GATE" verify "$SB" "$BI"
 
 echo "$pass of $((pass + fail)) cases pass (log: $LOG)"
 [ "$fail" = 0 ]
