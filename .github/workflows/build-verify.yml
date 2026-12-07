@@ -1,7 +1,8 @@
 # Build and verify every change: the nginx base and the controller for amd64 and arm64 (native runners),
 # with every check of distribution/build-ingress-nginx.sh (versions, modules, CRS, GeoIP, nginx -t on the
 # smoke snapshot, Trivy, govulncheck), the kind smoke test on amd64, and the Go and Lua unit tests. Nothing
-# is pushed.
+# is pushed. nightly.yml calls it with nightly: true, which adds the smoke test on arm64 and keeps the amd64
+# images as an artifact for its e2e and CRS jobs.
 name: build-verify
 
 on:
@@ -9,12 +10,19 @@ on:
   push:
     # update/*: a rebase onto a new base, built here before it replaces a release-* branch
     branches: [main, "release-*", "update/**"]
+  workflow_call:
+    inputs:
+      nightly:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-verify-${{ github.ref }}
+  # github.workflow is the caller's name when called (nightly-<ref>), so a nightly run and a push to the
+  # same branch do not replace each other's pending run; nightly.yml's own group differs (no deadlock)
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -76,17 +84,44 @@ jobs:
       - name: build and verify
         env:
           # authenticated git fetches in the base build (GitHub limits anonymous ones per IP); a read-only
-          # token, and only for pushes, never for pull request code
-          GITHUB_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+          # token, and only for pushes and nightly runs, never for pull request code
+          GITHUB_TOKEN: ${{ github.event_name != 'pull_request' && github.token || '' }}
         run: |
           distribution/build-ingress-nginx.sh --arch "${{ matrix.arch }}" \
             --work-dir "$RUNNER_TEMP/work" --report-dir "$RUNNER_TEMP/reports"
       - name: smoke test in kind
-        if: matrix.arch == 'amd64'
+        if: matrix.arch == 'amd64' || inputs.nightly
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
-          image="localhost/ingress-nginx/controller:$(cat TAG)-dev.g$(git rev-parse HEAD | cut -c1-8)"
+          # the build tags arm64 images with an -arm64 suffix (distribution/README.md, Tags)
+          suffix=""; [ "$ARCH" = amd64 ] || suffix="-$ARCH"
+          image="localhost/ingress-nginx/controller:$(cat TAG)-dev.g$(git rev-parse HEAD | cut -c1-8)$suffix"
           distribution/smoke/fetch-tools.sh "$RUNNER_TEMP/bin"
           PATH="$RUNNER_TEMP/bin:$PATH" KIND="$RUNNER_TEMP/bin/kind" distribution/smoke/kind-smoke.sh "$image"
+      - name: keep the images for the nightly jobs
+        if: inputs.nightly && matrix.arch == 'amd64'
+        run: |
+          set -o pipefail
+          rev="dev.g$(git rev-parse HEAD | cut -c1-8)"
+          controller="localhost/ingress-nginx/controller:$(cat TAG)-$rev"
+          base="$(docker image ls --format '{{.Repository}}:{{.Tag}}' localhost/ingress-nginx/nginx | grep -- "-$rev\$" || true)"
+          if [ -z "$base" ] || [ "$(printf '%s\n' "$base" | wc -l)" != 1 ]; then
+            echo "not exactly one base image for $rev: '$base'" >&2; exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/images"
+          printf '%s\n%s\n' "$controller" "$base" > "$RUNNER_TEMP/images/images.txt"
+          docker save "$controller" "$base" | zstd -q -T0 -3 -o "$RUNNER_TEMP/images/images.tar.zst"
+          ls -l "$RUNNER_TEMP/images"
+      - name: upload the images
+        if: inputs.nightly && matrix.arch == 'amd64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-amd64
+          path: ${{ runner.temp }}/images
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
       - name: reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
