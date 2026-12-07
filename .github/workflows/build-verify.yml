@@ -27,6 +27,9 @@ jobs:
           persist-credentials: false
       - name: lint
         run: distribution/lint.sh
+      - name: chart version rules
+        # the examples of plan §6: an upstream patch change, N = M - 1, the refusal at N = M, an M transition
+        run: python3 -I distribution/chart/chart-version.py test && python3 -I distribution/chart/chart-version.py headroom 1
 
   unit-tests:
     runs-on: ubuntu-24.04
