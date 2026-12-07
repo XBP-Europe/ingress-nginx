@@ -100,7 +100,7 @@ record() { # CONTROLLER_INDEX BASE_INDEX BUILD_JSON...
 import json, sys
 ci, bi, files = sys.argv[1], sys.argv[2], sys.argv[3:]
 builds = [json.load(open(f, encoding="utf-8")) for f in files]
-same = ("commit", "controller_version", "release_tag", "go_image", "geoip")
+same = ("commit", "controller_version", "release_tag", "go_image", "geoip", "versions")
 for k in same:
     vals = {json.dumps(b.get(k), sort_keys=True) for b in builds}
     if len(vals) != 1:
