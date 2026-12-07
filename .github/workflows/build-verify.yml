@@ -1,6 +1,7 @@
 # Build and verify every change: the nginx base and the controller for amd64 and arm64 (native runners),
 # with every check of distribution/build-ingress-nginx.sh (versions, modules, CRS, GeoIP, nginx -t on the
-# smoke snapshot, Trivy, govulncheck), and the kind smoke test on amd64. Nothing is pushed.
+# smoke snapshot, Trivy, govulncheck), the kind smoke test on amd64, and the Go and Lua unit tests. Nothing
+# is pushed.
 name: build-verify
 
 on:
@@ -26,6 +27,28 @@ jobs:
           persist-credentials: false
       - name: lint
         run: distribution/lint.sh
+
+  unit-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Go unit tests
+        run: distribution/go-tests/run-go-tests.sh
+      - name: Lua unit tests
+        if: ${{ !cancelled() }}
+        run: distribution/lua-tests/run-lua-tests.sh
+      - name: logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-test-logs
+          path: |
+            distribution/go-tests/work
+            distribution/lua-tests/work
+          if-no-files-found: ignore
 
   build:
     strategy:
