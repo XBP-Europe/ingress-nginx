@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""The release record of a build (plan §7 step 3): what xbp-rev/<N> carries, from the run's staged record
+(stage.sh record, with its certgen part) and its gate (gate.sh predicate and the attestation's digest).
+
+  record.py build STAGED_JSON GATE_JSON GATE_ATTESTATION_DIGEST CHART_INPUT_HASH > record.json
+
+Refuses a gate that is not about exactly this staged record, and a gate with a check that did not pass.
+revision.sh check-record checks the result; revision.sh reserve pushes it. Exit 0 ok, 1 refused, 2 usage.
+"""
+import json
+import re
+import sys
+
+DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+def die(msg):
+    print(f"ERROR: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def image(part, name):
+    if not DIGEST.match(part.get("index", "")) or not part.get("platforms"):
+        die(f"the staged record has no {name} index and platforms")
+    return {"index_digest": part["index"], "platform_digests": part["platforms"], "staged_in": part["repository"]}
+
+
+def main(argv):
+    if len(argv) != 6 or argv[1] != "build":
+        print(__doc__, file=sys.stderr)
+        return 2
+    staged = json.load(open(argv[2], encoding="utf-8"))
+    gate = json.load(open(argv[3], encoding="utf-8"))
+    attestation, chart_hash = argv[4], argv[5]
+    if not DIGEST.match(attestation):
+        die(f"the gate attestation digest {attestation!r} is no sha256 digest")
+    if not re.fullmatch(r"[0-9a-f]{8,64}", chart_hash):
+        die(f"the chart input hash {chart_hash!r} is not 8 to 64 hex digits")
+    if gate.get("staged") != staged:
+        die("the gate is not about this staged record")
+    if not gate.get("checks") or any(c.get("result") != "success" for c in gate["checks"]):
+        die("the gate has a check that did not pass")
+    if "certgen" not in staged:
+        die("the staged record has no certgen part")
+    cg = staged["certgen"]
+    controller = image(staged["controller"], "controller")
+    record = {
+        "kind": "build",
+        "source_commit": staged["commit"],
+        "controller_version": staged["controller_version"],
+        "build_tag": staged["release_tag"],
+        "index_digest": controller["index_digest"],
+        "platform_digests": controller["platform_digests"],
+        "staged_in": controller["staged_in"],
+        "base": dict(image(staged["base"], "base"), version=staged["base"]["version"]),
+        "certgen": dict(image(cg, "certgen"), tag=cg["tag"],
+                        published_by_this_release=bool(cg["published_by_this_release"])),
+        "go_image": staged["go_image"],
+        "geoip": staged["geoip"],
+        "chart_input_hash": chart_hash,
+        "gate_run_url": gate["run"],
+        "gate_checks": [c["name"] for c in gate["checks"]],
+        "gate_attestation_digest": attestation,
+    }
+    json.dump(record, sys.stdout, indent=2, sort_keys=True)
+    print()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

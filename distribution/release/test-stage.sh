@@ -205,6 +205,19 @@ case_ "a controller build record is no certgen record" expect-fail "$PROV" certg
 jq --slurpfile c cg.json '.certgen = $c[0]' record.json > record-cg.json
 case_ "the gate's copy of the record's certgen" expect-ok "$STAGE" pull record-cg.json certgen arm64 "$LOCAL:certgen-arm64"
 
+# the release record (record.py) from the staged record with its certgen part and the gate
+REC="$HERE/record.py"; REV="$HERE/revision.sh"
+jq --slurpfile c cg.json '.certgen = $c[0]' record.json > staged-cg.json
+"$GATE" predicate staged-cg.json build=success smoke=success suites=success > gate-cg.json 2>>"$LOG"
+GA="sha256:$(printf 'f%.0s' {1..64})"
+case_ "the release record of a gated build passes revision.sh check-record" expect-ok sh -c "
+  '$REC' build staged-cg.json gate-cg.json '$GA' 0123456789abcdef > release-record.json &&
+  '$REV' check-record release-record.json &&
+  jq -e --arg ci '$CI' '.index_digest == \$ci and .certgen.published_by_this_release == true
+    and .certgen.tag == \"v1.6.9-p12345678\" and .gate_attestation_digest == \"$GA\" and .kind == \"build\"' release-record.json"
+case_ "a gate about another staged record makes no release record" expect-fail "$REC" build staged-cg.json gate.json "$GA" 0123456789abcdef
+case_ "a staged record without certgen makes no release record" expect-fail "$REC" build record.json gate.json "$GA" 0123456789abcdef
+
 echo "$pass of $((pass + fail)) cases pass (log: $LOG)"
 [ "$fail" = 0 ]
 exit
