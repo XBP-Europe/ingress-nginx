@@ -11,7 +11,7 @@ scripts stage `git archive <commit>` and patch nothing. Uncommitted changes are 
 | [`certgen/`](certgen/) | builds `kube-webhook-certgen` |
 | [`chart/`](chart/README.md) | the Helm chart overlay (product defaults) and its build |
 | [`smoke/`](smoke/) | smoke test in kind with synthetic inputs, and the `nginx -t` snapshot check |
-| [`e2e/`](e2e/), [`nginx-tests/`](nginx-tests/), [`lua-tests/`](lua-tests/), [`crs-tests/`](crs-tests/), [`perf/`](perf/) | the other test suites |
+| [`e2e/`](e2e/), [`nginx-tests/`](nginx-tests/), [`go-tests/`](go-tests/), [`lua-tests/`](lua-tests/), [`crs-tests/`](crs-tests/), [`perf/`](perf/) | the other test suites |
 | [`check-updates.sh`](check-updates.sh) | reports newer upstream releases of everything pinned |
 | [`lint.sh`](lint.sh) | ShellCheck, YAML and JSON syntax of this directory and `.github/` |
 
@@ -82,6 +82,7 @@ Each script's header has its options; results go to the script's `work/` directo
 | `smoke/nginx-t-snapshot.sh IMAGE` | `nginx -t` on the snapshot in the image, no cluster (step 6 of the build) | Docker |
 | `e2e/run-e2e.sh CONTROLLER BASE` | the repository's e2e suite (`test/e2e`) in kind; passes only when exactly the tests in `e2e/known-failures.txt` fail | kind |
 | `nginx-tests/run-nginx-tests.sh` | nginx's own test suite against the commit's nginx and patch series, built with AddressSanitizer | Docker |
+| `go-tests/run-go-tests.sh` | the Go unit tests (`make test`: every package but the e2e suite, with envtest) | Docker |
 | `lua-tests/run-lua-tests.sh` | the Lua unit tests (`rootfs/etc/nginx/lua/test`) | Docker |
 | `crs-tests/run-crs-tests.sh IMAGE` | OWASP CRS's regression suite (go-ftw) against the image's libmodsecurity and rules | Docker |
 | `perf/run-perf.sh IMAGE…` | reload times, throughput and memory of images compared in kind | kind, kubectl, helm |
