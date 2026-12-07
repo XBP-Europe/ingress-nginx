@@ -19,7 +19,9 @@
 #                                                    all from the expected signer
 #
 # Signer: VERIFY_KEY=FILE (a public key; the tests), or VERIFY_IDENTITY and VERIFY_ISSUER (keyless: the
-# release workflow's certificate identity and the GitHub Actions OIDC issuer, plan §7 step 1).
+# release workflow's certificate identity and the GitHub Actions OIDC issuer, plan §7 step 1), or
+# VERIFY_IDENTITY_REGEXP and VERIFY_ISSUER (the release workflow on any maintained branch: a published
+# certgen that a later release reuses).
 # REGISTRY_PLAIN_HTTP=1: the registries speak plain HTTP (a local test registry only).
 # Needs crane, oras, cosign (distribution/registry/fetch-tools.sh), jq. Exit 0 ok, 1 failed, 2 usage.
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
@@ -79,8 +81,10 @@ verify() { # REPO DIGEST
     signer=(--key "$VERIFY_KEY" --insecure-ignore-tlog)
   elif [ -n "${VERIFY_IDENTITY:-}" ] && [ -n "${VERIFY_ISSUER:-}" ]; then
     signer=(--certificate-identity "$VERIFY_IDENTITY" --certificate-oidc-issuer "$VERIFY_ISSUER")
+  elif [ -n "${VERIFY_IDENTITY_REGEXP:-}" ] && [ -n "${VERIFY_ISSUER:-}" ]; then
+    signer=(--certificate-identity-regexp "$VERIFY_IDENTITY_REGEXP" --certificate-oidc-issuer "$VERIFY_ISSUER")
   else
-    die "set VERIFY_KEY, or VERIFY_IDENTITY and VERIFY_ISSUER"
+    die "set VERIFY_KEY, or VERIFY_IDENTITY (or VERIFY_IDENTITY_REGEXP) and VERIFY_ISSUER"
   fi
   cosign verify "${signer[@]}" "${COSIGN_NET[@]}" "$1@$2" >/dev/null 2>&1 || die "no valid signature on $1@$2"
   echo "signature ok: $2"
