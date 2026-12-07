@@ -1,6 +1,6 @@
 # The release workflow (plan §7, §8): the only producer of what is published, so every image, signature and
 # attestation carries this workflow's identity. It releases the commit of the branch it runs on (main or a
-# release-* branch, whose rulesets required the build checks on that commit).
+# release-v* branch, whose rulesets required the build checks on that commit).
 #
 # So far it builds, stages and gates:
 #   - build and stage (plan §7 step 1): both architectures on native runners, built as a release
@@ -41,8 +41,8 @@ jobs:
       - name: a maintained branch
         run: |
           case "$GITHUB_REF" in
-            refs/heads/main | refs/heads/release-*) echo "releasing $GITHUB_REF at $GITHUB_SHA" ;;
-            *) echo "::error::release.yml releases main or a release-* branch, not $GITHUB_REF"; exit 1 ;;
+            refs/heads/main | refs/heads/release-v*) echo "releasing $GITHUB_REF at $GITHUB_SHA" ;;
+            *) echo "::error::release.yml releases main or a release-v* branch, not $GITHUB_REF"; exit 1 ;;
           esac
 
   build:
