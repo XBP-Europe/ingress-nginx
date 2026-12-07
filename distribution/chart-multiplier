@@ -1,0 +1,9 @@
+# Chart version multiplier M per chart minor line (plan §6): a release's chart version is
+# <major>.<minor>.<upstream patch × M + N>, N the global release number (xbp.N). distribution/chart/chart-version.py
+# reads this table; the release refuses N ≥ M (the version would read as the next upstream patch), and the
+# daily check alerts at N ≥ 0.9 × M. Answer that alert by adding a row with M × 10 from the next N on (a
+# reviewed commit): versions keep rising across the change (4.15.7999, then 4.15.71000). M is a power of ten
+# and is never lowered; rows of a minor are in the order of their first N.
+#
+# minor  M     first N
+4.15     1000  1
