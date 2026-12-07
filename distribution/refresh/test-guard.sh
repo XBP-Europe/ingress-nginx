@@ -7,8 +7,8 @@
 #   - the libraries-only refresh passes; the busybox refresh is manual (the system account its script appends,
 #     the reviewed rule) and nothing else; a refresh that removes a package is manual;
 #   - each bad candidate (fixtures.py: the refresh with one thing changed) fails at the step the plan names.
-# Steps 1 (signatures, the provenance's .apk set) and 5 (the live release) need the release workflow and
-# production and are tested there. Downloads Alpine packages from Alpine's mirror (the owner's go, 2026-12-07).
+# Step 1 (refresh-guard.sh: the provenance from the release workflow, the .apk set it binds) with a throwaway
+# cosign key; step 5 (the live release) needs production and is tested there. Downloads Alpine packages from Alpine's mirror (the owner's go, 2026-12-07).
 #
 #   distribution/refresh/test-guard.sh       tools from registry/fetch-tools.sh into distribution/refresh/work/bin
 #
@@ -187,6 +187,46 @@ if [ -n "$rm_pkg" ]; then
 else
   echo "skip  a removed package: the refresh's database has no scanelf"
 fi
+
+# step 1: refresh-guard.sh, the provenance and the .apk set it binds
+cd "$T"; export COSIGN_PASSWORD=""
+cosign generate-key-pair >/dev/null 2>&1; cosign generate-key-pair --output-key-prefix other >/dev/null 2>&1
+cosign signing-config create --out sc.json >/dev/null 2>&1
+GITHUB_SHA="$(git -C "$HERE" rev-parse HEAD)"
+export GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=XBP-Europe/ingress-nginx GITHUB_REF=refs/heads/main \
+  GITHUB_SHA GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REPOSITORY_ID=1 \
+  GITHUB_REPOSITORY_OWNER_ID=2 RUNNER_ENVIRONMENT=github-hosted GITHUB_RUN_ID=3 GITHUB_RUN_ATTEMPT=1
+attest() { # KEY_PREFIX CANDIDATE PREDICATE
+  cosign attest --yes --allow-http-registry --key "$1.key" --signing-config sc.json --type slsaprovenance1 \
+    --predicate "$3" "$2" >> "$LOG" 2>&1
+}
+"$HERE/../release/provenance.py" refresh "$T/out-libs/build.json" .github/workflows/release.yml > prov-libs.json
+"$HERE/../release/provenance.py" refresh "$T/out-busybox/build.json" .github/workflows/release.yml > prov-busybox.json
+rg() { # NAME VERDICT TEXT BASELINE CANDIDATE: refresh-guard.sh with the throwaway key
+  local rc=0 got
+  echo "== $1" >> "$LOG"
+  VERIFY_KEY=cosign.pub "$HERE/refresh-guard.sh" "$4" "$5" "$ARCH" "$DBIP_SHA256" "$DBIP_RELEASE" "$DBIP_URL" > v1.json 2>>"$LOG" || rc=$?
+  jq -c '{verdict, findings: [.findings[] | {step, finding: .finding[:160]}]}' v1.json >> "$LOG" 2>&1 || true
+  got="$(jq -r .verdict v1.json 2>/dev/null || echo none)"
+  if [ "$got" = "$2" ] && { [ -z "$3" ] || jq -e --arg t "$3" 'any(.findings[]; (.finding | contains($t)))' v1.json >/dev/null; }; then
+    pass=$((pass + 1)); echo "ok    $1"
+  else
+    fail=$((fail + 1)); echo "FAIL  $1 (verdict $got, exit $rc; want $2${3:+: $3})"
+  fi
+}
+rg "step 1: an unsigned candidate" fail "no provenance" "$BB" "$CB"
+attest other "$CB" prov-busybox.json
+rg "step 1: a candidate signed by another key" fail "no provenance" "$BB" "$CB"
+attest cosign "$CL" prov-libs.json
+rg "step 1-4: the signed libraries-only refresh, its bound .apk set pulled by digest, passes" pass "" "$BL" "$CL"
+jq '(.buildDefinition.resolvedDependencies[] | select(.name == "apk-set")) |= (.digest.sha256 = "'"$(jq -r .apk_set.digest "$T/out-libs/build.json" | cut -d: -f2)"'")' \
+  prov-busybox.json > prov-busybox-other-set.json
+attest cosign "$CB" prov-busybox-other-set.json
+rg "step 1: a provenance that binds another image's .apk set" fail "belongs to" "$BB" "$CB"
+d="$(python3 -I "$HERE/fixtures.py" "$CL" noset label x.unbound 1 2>>"$LOG")"
+jq 'del(.buildDefinition.resolvedDependencies[] | select(.name == "apk-set"))' prov-libs.json > prov-noset.json
+attest cosign "$S@$d" prov-noset.json
+rg "step 1: a provenance that binds no .apk set" fail "binds no .apk set" "$BL" "$S@$d"
 
 echo "$pass of $((pass + fail)) cases pass (log: $LOG)"
 [ "$fail" = 0 ]
