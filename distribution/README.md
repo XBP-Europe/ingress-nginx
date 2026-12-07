@@ -13,6 +13,7 @@ scripts stage `git archive <commit>` and patch nothing. Uncommitted changes are 
 | [`smoke/`](smoke/) | smoke test in kind with synthetic inputs, and the `nginx -t` snapshot check |
 | [`e2e/`](e2e/), [`nginx-tests/`](nginx-tests/), [`go-tests/`](go-tests/), [`lua-tests/`](lua-tests/), [`crs-tests/`](crs-tests/), [`perf/`](perf/) | the other test suites |
 | [`check-updates.sh`](check-updates.sh) | reports newer upstream releases of everything pinned |
+| [`ci/`](ci/) | `track-failure.sh`: the tracking issue of a failed scheduled workflow |
 | [`lint.sh`](lint.sh) | ShellCheck, YAML and JSON syntax of this directory and `.github/` |
 
 Requirements: Docker with buildx, git, make, curl, gpg, python3; about 15 GB free for Docker.
@@ -88,6 +89,14 @@ Each script's header has its options; results go to the script's `work/` directo
 | `perf/run-perf.sh IMAGE…` | reload times, throughput and memory of images compared in kind | kind, kubectl, helm |
 | `certgen/build-certgen.sh` | builds `kube-webhook-certgen`, gated on Trivy and govulncheck | Docker |
 | `check-updates.sh` | newer releases and known vulnerabilities of everything the commit pins | network |
+
+## CI (GitHub Actions)
+
+| Workflow | When | What |
+|---|---|---|
+| `build-verify.yml` | every pull request; pushes to `main`, `release-*` and `update/**` | lint, the Go and Lua unit tests, both images built and verified on native amd64 and arm64 runners (every step above but push), the smoke test on amd64. Its checks and `dco` are required to merge |
+| `dco.yml` | every pull request | every commit is signed off |
+| `nightly.yml` | daily 01:30 UTC, by hand, and pull requests that change it or `build-verify.yml` | `build-verify` with the smoke test on arm64 too, then on amd64 the full e2e suite (no known failures), CRS's regression suite and nginx's tests under AddressSanitizer. A scheduled or manual run that fails opens or updates the issue "CI: nightly failed" |
 
 ## Notes for Ingress authors
 
