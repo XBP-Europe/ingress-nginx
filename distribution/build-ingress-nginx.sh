@@ -24,7 +24,7 @@
 #   distribution/build-ingress-nginx.sh                         # build HEAD locally, no push
 #   distribution/build-ingress-nginx.sh --commit release-v1.15  # another commit (any git revision)
 #   distribution/build-ingress-nginx.sh --verify-only           # steps 1-3 only
-#   distribution/build-ingress-nginx.sh --registry REG --revision 15 --push
+#   distribution/build-ingress-nginx.sh --registry REG --revision release --push
 #   distribution/build-ingress-nginx.sh --arch arm64            # arm64 images (needs QEMU, see --arch)
 #
 # Options (defaults in brackets):
@@ -41,8 +41,11 @@
 #                         reports the same version as the amd64 build. amd64 is unchanged.
 #   --arch-suffix         also amd64 tags get their suffix (-amd64): the per-architecture images of a
 #                         multi-arch release, which a later step combines into the index <tag>
-#   --revision N|dev      tag revision: N gives <version>-xbp.N (release builds); dev, the default,
-#                         gives <version>-dev.g<commit, 8 hex digits>. --push needs it given explicitly.
+#   --revision dev|release  what the controller reports and the tags say [dev]
+#                         dev: <version>-dev.g<commit, 8 hex digits>, any build of a commit.
+#                         release: <version>-xbp.g<commit>, the build of a release (release.yml stages
+#                         it). The release number N is not part of the build: it is reserved after the
+#                         gate and tagged on the gated digest (<version>-xbp.<N>). --push needs it given.
 #   --push                push base and controller to --registry
 #   --verify-only         stop after step 3
 #   --min-free-gb N       required free space for Docker   [15]
@@ -120,12 +123,12 @@ esac
 [ "$ARCH_SUFFIX_ALWAYS" = 0 ] || ARCH_SUFFIX="-$ARCH"
 if [ "$PUSH" = 1 ]; then
   [ "$REGISTRY_GIVEN" = 1 ] || die "--push needs --registry"
-  [ "$REVISION_GIVEN" = 1 ] || die "--push needs --revision (N for a release, dev for a dev build)"
+  [ "$REVISION_GIVEN" = 1 ] || die "--push needs --revision (release or dev)"
   [ "$SNAPSHOT_CHECK" = 1 ] || die "--no-snapshot is for trial builds, not with --push"
 fi
 case "$REVISION" in
-  dev) ;;
-  *) [[ "$REVISION" =~ ^[1-9][0-9]*$ ]] || die "--revision must be a positive number or dev, not '$REVISION'" ;;
+  dev|release) ;;
+  *) die "--revision must be dev or release, not '$REVISION' (the release number is never a build input)" ;;
 esac
 BUILD_PLATFORM="linux/$ARCH"   # not named PLATFORM: the Makefile reads that variable
 # Alpine as images/nginx/rootfs/Dockerfile pins it, a multi-platform index: runs as linux/$ARCH to prove
@@ -216,17 +219,16 @@ else
 fi
 echo "controller $CONTROLLER_VERSION, nginx base $BASE_VERSION"
 
-# Tags (README "Tags"): <version>-xbp.<N> for a release, <version>-dev.g<commit> otherwise; what is
-# inside (commit, nginx/ModSecurity/CRS/Go versions) goes into labels.
-if [ "$REVISION" = dev ]; then REV_ID="dev.g$SHORT"; else REV_ID="xbp.$REVISION"; fi
+# Tags (README "Tags"): <version>-xbp.g<commit> for the build of a release, <version>-dev.g<commit>
+# otherwise; what is inside (commit, nginx/ModSecurity/CRS/Go versions) goes into labels. The release
+# number is not known here (release.yml reserves it after the gate, on this build's digest), so it is in
+# no tag, label or binary of the build.
+if [ "$REVISION" = dev ]; then REV_ID="dev.g$SHORT"; else REV_ID="xbp.g$SHORT"; fi
 BASE_REF_LOCAL="$REGISTRY/nginx:${BASE_VERSION}-${REV_ID}${ARCH_SUFFIX}"
 # The controller reports RELEASE_TAG on every architecture; only the image tags carry the suffix.
 RELEASE_TAG="${CONTROLLER_VERSION}-${REV_ID}"
 CONTROLLER_TAG="${RELEASE_TAG}${ARCH_SUFFIX}"
 CONTROLLER_REF="$REGISTRY/controller:$CONTROLLER_TAG"
-if [ "$PUSH" = 1 ] && [ "$REVISION" != dev ] && [ -n "$(manifest_digest "$CONTROLLER_REF")" ]; then
-  die "$CONTROLLER_REF exists already; release tags never move"
-fi
 echo "base $BASE_REF_LOCAL, controller $CONTROLLER_REF"
 
 # Go for the controller binaries (nginx-ingress-controller, dbg, wait-shutdown): GOLANG_VERSION, in the

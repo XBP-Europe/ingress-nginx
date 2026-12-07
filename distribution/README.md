@@ -37,7 +37,7 @@ distribution/build-ingress-nginx.sh --registry REG --revision dev --push   # pus
 | 5 controller | `make build` (Go, cross-compiled for `--arch`) and `make image` on that base, then one layer with the GeoIP database and the labels of the commit | |
 | 6 verify | controller release and build; architecture of the image and its Go binaries; exact nginx, libmodsecurity and Go versions; ModSecurity and the CRS load (every rule file included); the same PCRE in nginx and ModSecurity; every dynamic module loads and `ldd` finds every library; OpenTelemetry traces; `drop-alias-root`; no GNU `patch`; GeoIP lookups; `nginx -t` on the smoke snapshot | any of them |
 | 7 scan | Trivy (report and CycloneDX SBOM in `--report-dir`), govulncheck on the three Go binaries | a fixable HIGH/CRITICAL finding or a reachable Go vulnerability, unless `--allow-findings` (trials) |
-| 8 push | `--push`: base, then the controller built on the base **by digest** | a release tag exists already |
+| 8 push | `--push`: base, then the controller built on the base **by digest** | the registry refuses it |
 
 `--work-dir` (default `distribution/work/`) holds the staged source with the Go caches the build container
 leaves (root-owned); in CI keep it outside the checkout. `TRIVY_CACHE` (env) keeps Trivy's database between
@@ -49,11 +49,16 @@ runs. To test the push path without a real registry: `docker run -d -p 127.0.0.1
 | Tag | Example | Meaning |
 |---|---|---|
 | dev build | `controller:v1.15.18-dev.g1a2b3c4d` | any build of a commit (`--revision dev`, the default) |
-| release | `controller:v1.15.18-xbp.15` | one release (a build or an OS/GeoIP refresh); never moves |
+| release build | `controller:v1.15.18-xbp.g1a2b3c4d` | the build of a release (`--revision release`), staged and gated before it has a number |
+| release | `controller:v1.15.18-xbp.15` | one release (a build, an OS/GeoIP refresh or a chart-only change): the number reserved after the gate, tagged on the gated digest; never moves |
 | base image | `nginx:v2.2.26-xbp.15` | `<images/nginx/TAG>-<revision>` of the build that built it |
 
+The controller reports the tag of its build (`v1.15.18-xbp.g1a2b3c4d`), not the release number: the number
+is reserved after the gate, which tests the exact digest that is published, so no build contains it. An
+OS/GeoIP refresh keeps the build's binary and reports its build.
+
 What is inside is in labels, not in the tag: `org.opencontainers.image.source` and `.revision` name this
-repository and the commit, `.version` the release tag; the GeoIP database has
+repository and the commit, `.version` what the controller reports; the GeoIP database has
 `eu.xbp-europe.geoip.{source,release,sha256}`.
 
 ### GeoIP database
