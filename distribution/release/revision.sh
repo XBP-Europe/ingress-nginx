@@ -16,6 +16,11 @@
 #                                                     exists; the terminal tags win)
 #   revision.sh abandon REMOTE N REASON               the terminal tag xbp-abandoned/<N> (reserved, never
 #                                                     published); refused for a published or unreserved N
+#   revision.sh published REMOTE N                    the release tag controller-<version>-xbp.<N> on the
+#                                                     record's commit, pushed at the very end of a verified
+#                                                     publish (it makes N published); again: no change
+#   revision.sh withdraw REMOTE N REASON              the terminal tag xbp-withdrawn/<N> (published, then
+#                                                     withdrawn, plan §7 step 9); refused for any other state
 #   revision.sh check-record RECORD.json              the record has every field its kind needs
 #
 # REMOTE is a git remote or URL. In the release workflow the tags are pushed with the GitHub App's token:
@@ -143,6 +148,37 @@ PY
       die "push of xbp-abandoned/$2 refused"
     rm -f "$(git -C "$REPO" rev-parse --git-dir)/XBP_ABANDON_MSG"
     echo "xbp-abandoned/$2" ;;
+  published)
+    if [ $# != 2 ] || ! is_n "$2"; then usage; fi
+    s="$(state "$1" "$2")"
+    case "$s" in reserved|published) ;; *) die "xbp-rev/$2 is $s: only a reserved revision gets published" ;; esac
+    git -C "$REPO" fetch -q --no-tags "$1" "+refs/tags/xbp-rev/$2:refs/xbp-record/$2" || die "cannot fetch xbp-rev/$2"
+    c="$(git -C "$REPO" rev-parse "refs/xbp-record/$2^{commit}")"
+    v="$(git -C "$REPO" for-each-ref --format='%(contents)' "refs/xbp-record/$2" |
+      python3 -I -c 'import json, sys; print(json.load(sys.stdin)["controller_version"])')" || die "xbp-rev/$2 has no record"
+    git -C "$REPO" update-ref -d "refs/xbp-record/$2"
+    tag="controller-$v-xbp.$2"
+    have="$(git -C "$REPO" ls-remote --tags "$1" "refs/tags/$tag^{}" "refs/tags/$tag" | sort | head -1 | cut -f1)"
+    if [ -n "$have" ]; then
+      peeled="$(git -C "$REPO" ls-remote --tags "$1" "refs/tags/$tag^{}" | cut -f1)"
+      [ "${peeled:-$have}" = "$c" ] || die "$tag exists on ${peeled:-$have}, not on $c"
+      echo "$tag"; exit 0
+    fi
+    printf 'release %s: %s, published\n' "$2" "$v" > "$(git -C "$REPO" rev-parse --git-dir)/XBP_PUBLISHED_MSG"
+    push_tag "$1" "$tag" "$c" "$(git -C "$REPO" rev-parse --git-dir)/XBP_PUBLISHED_MSG" || die "push of $tag refused"
+    rm -f "$(git -C "$REPO" rev-parse --git-dir)/XBP_PUBLISHED_MSG"
+    echo "$tag" ;;
+  withdraw)
+    if [ $# != 3 ] || ! is_n "$2" || [ -z "$3" ]; then usage; fi
+    s="$(state "$1" "$2")"
+    [ "$s" = published ] || die "xbp-rev/$2 is $s: only a published revision can be withdrawn"
+    git -C "$REPO" fetch -q --no-tags "$1" "+refs/tags/xbp-rev/$2:refs/xbp-record/$2" || die "cannot fetch xbp-rev/$2"
+    c="$(git -C "$REPO" rev-parse "refs/xbp-record/$2^{commit}")"; git -C "$REPO" update-ref -d "refs/xbp-record/$2"
+    printf '%s\n' "$3" > "$(git -C "$REPO" rev-parse --git-dir)/XBP_WITHDRAW_MSG"
+    push_tag "$1" "xbp-withdrawn/$2" "$c" "$(git -C "$REPO" rev-parse --git-dir)/XBP_WITHDRAW_MSG" ||
+      die "push of xbp-withdrawn/$2 refused"
+    rm -f "$(git -C "$REPO" rev-parse --git-dir)/XBP_WITHDRAW_MSG"
+    echo "xbp-withdrawn/$2" ;;
   check-record) [ $# = 1 ] || usage; check_record "$1" && echo "record ok" ;;
   *) usage ;;
 esac

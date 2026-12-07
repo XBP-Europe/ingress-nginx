@@ -95,6 +95,19 @@ check "state of 42: abandoned" expect-ok equals abandoned "$REV" state "$R" 42
 check "abandoning twice is refused" expect-fail "$REV" abandon "$R" 42 "again"
 check "an unreserved number cannot be abandoned" expect-fail "$REV" abandon "$R" 99 "test"
 check "the abandon reason is the tag's message" expect-ok sh -c "git fetch -q '$R' refs/tags/xbp-abandoned/42 && git cat-file -p FETCH_HEAD | grep -qx 'gate passed, publish failed; superseded by 43'"
+
+check "published: the release tag of a reserved revision, on its commit" expect-ok equals controller-v1.15.19-xbp.43 "$REV" published "$R" 43
+check "state of 43: published" expect-ok equals published "$REV" state "$R" 43
+check "the release tag is on the record's commit" expect-ok sh -c "[ \"\$(git ls-remote '$R' 'refs/tags/controller-v1.15.19-xbp.43^{}' | cut -f1)\" = '$C' ]"
+check "published again: no change" expect-ok equals controller-v1.15.19-xbp.43 "$REV" published "$R" 43
+check "an abandoned revision is not published" expect-fail "$REV" published "$R" 42
+check "an unreserved number is not published" expect-fail "$REV" published "$R" 98
+git push -q "$R" "$(git commit-tree -m other "$C^{tree}"):refs/tags/controller-v1.15.19-xbp.44"
+check "a release tag on another commit is refused" expect-fail "$REV" published "$R" 44
+check "a reserved revision cannot be withdrawn" expect-fail "$REV" withdraw "$R" 41 "test"
+check "a published one can" expect-ok equals xbp-withdrawn/43 "$REV" withdraw "$R" 43 "broke TLS passthrough; back to 16"
+check "state of 43: withdrawn" expect-ok equals withdrawn "$REV" state "$R" 43
+check "a withdrawn revision cannot be withdrawn again" expect-fail "$REV" withdraw "$R" 43 "again"
 echo "$pass of $((pass + fail)) cases pass"
 [ "$fail" = 0 ]
 exit
