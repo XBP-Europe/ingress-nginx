@@ -78,6 +78,7 @@ build() { # ARCH COMMIT -> build.json of a throwaway build of COMMIT, as build-i
     controller: {repository: $s, tag: ("v1.15.19-xbp.g" + $commit[0:8] + "-" + $a), digest: $c},
     base: {repository: $sb, tag: ("v2.2.26-xbp.g" + $commit[0:8] + "-" + $a), digest: $b, version: "v2.2.26"},
     go_image: ("golang:1.26.11-alpine3.23@sha256:" + ("c" * 64)),
+    versions: {nginx: "1.31.10", modsecurity: "3.0.17", go: "1.26.11"},
     geoip: {release: "2026-12", url: "https://download.db-ip.com/free/dbip-country-lite-2026-12.mmdb.gz",
             sha256: ("d" * 64)},
     sbom: {controller: "sbom.cdx.json", base: "sbom-base.cdx.json"}}' > "build-$1-${2:0:8}.json"
