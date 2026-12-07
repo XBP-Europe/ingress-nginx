@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Download kind, kubectl and helm at pinned versions (linux/amd64), verified by sha256, into DIR — for CI
-# runners that have none of them. Existing verified binaries are reused.
+# Download kind, kubectl and helm at pinned versions for this machine (linux, amd64 or arm64), verified by
+# sha256, into DIR — for CI runners that have none of them. Existing verified binaries are reused.
 #
 #   smoke/fetch-tools.sh DIR        then: export PATH="DIR:$PATH"
 #   smoke/fetch-tools.sh smoke/bin  kind-smoke.sh finds kind there without PATH
@@ -16,11 +16,22 @@ fetch() { # name url sha256 [tar member]
   if [ -n "${4:-}" ]; then tar -xzf "$T/dl" -C "$T" "$4" && mv "$T/$4" "$DIR/$1"; else mv "$T/dl" "$DIR/$1"; fi
   chmod +x "$DIR/$1"; echo "$3" > "$DIR/.$1.sha256"; echo "$1 ok"
 }
-fetch kind    https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 \
-  aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
-fetch kubectl https://dl.k8s.io/release/v1.35.9/bin/linux/amd64/kubectl \
-  3cfeaf80be482b435b0aa214aff6e0b2c312ee23c0ff20810c75517b6004c6eb
-fetch helm    https://get.helm.sh/helm-v3.22.1-linux-amd64.tar.gz \
-  896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea linux-amd64/helm
+# the projects' own checksum files (kind's also GitHub's asset digests), per architecture
+case "$(uname -m)" in
+  x86_64)
+    A=amd64
+    KIND_SHA=aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+    KUBECTL_SHA=3cfeaf80be482b435b0aa214aff6e0b2c312ee23c0ff20810c75517b6004c6eb
+    HELM_SHA=896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea ;;
+  aarch64 | arm64)
+    A=arm64
+    KIND_SHA=20022bee6cfcd5086cb7234d218e3454e6090022f2a8f55d1fa7fcf42c3867a2
+    KUBECTL_SHA=39c98bca82875d9a9ddfb6f3c5ab17c3f78ea0801230683e538a67d5c053308d
+    HELM_SHA=4c29e286b279d170fa048ddfc3e4e83dcd069ca9c52102766ba672d7149e694d ;;
+  *) echo "no pinned tools for $(uname -m)" >&2; exit 1 ;;
+esac
+fetch kind    "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-$A" "$KIND_SHA"
+fetch kubectl "https://dl.k8s.io/release/v1.35.9/bin/linux/$A/kubectl" "$KUBECTL_SHA"
+fetch helm    "https://get.helm.sh/helm-v3.22.1-linux-$A.tar.gz" "$HELM_SHA" "linux-$A/helm"
 exit
 }
