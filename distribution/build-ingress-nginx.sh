@@ -676,7 +676,8 @@ if [ "$PUSH" = 1 ]; then
   COMMIT="$COMMIT" CONTROLLER_VERSION="$CONTROLLER_VERSION" RELEASE_TAG="$RELEASE_TAG" ARCH="$ARCH" \
   CONTROLLER_REF="$CONTROLLER_REF" DIGEST="$DIGEST" BASE_VERSION="$BASE_VERSION" BASE_IMAGE="$BASE_IMAGE" \
   BASE_TAG="$BASE_REF_LOCAL" GO_PIN="$GO_PIN" GEOIP="$GEOIP" DBIP_RELEASE="${DBIP_RELEASE:-}" \
-  DBIP_URL="${DBIP_URL:-}" DBIP_SHA256="${DBIP_SHA256:-}" python3 -I - "$RD/build.json" <<'RECORD' ||
+  DBIP_URL="${DBIP_URL:-}" DBIP_SHA256="${DBIP_SHA256:-}" NGINX_V="$want_ngx" MODSEC_V="${want_msc#v}" GO_V="$GO_VER" \
+  python3 -I - "$RD/build.json" <<'RECORD' ||
 import json, os, sys
 e = os.environ
 def ref(tagged, pinned):  # where it was pushed: repository, tag (if that tag is in the repository), digest
@@ -688,6 +689,8 @@ rec = {
     "arch": e["ARCH"], "controller": ref(e["CONTROLLER_REF"], e["DIGEST"]),
     "base": dict(ref(e["BASE_TAG"], e["BASE_IMAGE"]), version=e["BASE_VERSION"]),
     "go_image": e["GO_PIN"],
+    # the versions the verify step checked in the image (the release's descriptive tag)
+    "versions": {"nginx": e["NGINX_V"], "modsecurity": e["MODSEC_V"], "go": e["GO_V"]},
     "geoip": {"release": e["DBIP_RELEASE"], "url": e["DBIP_URL"], "sha256": e["DBIP_SHA256"]}
              if e["GEOIP"] == "1" else None,
     "sbom": {"controller": "sbom.cdx.json", "base": "sbom-base.cdx.json"},

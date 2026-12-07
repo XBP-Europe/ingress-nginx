@@ -56,6 +56,7 @@ def main(argv):
         "certgen": dict(image(cg, "certgen"), tag=cg["tag"],
                         published_by_this_release=bool(cg["published_by_this_release"])),
         "go_image": staged["go_image"],
+        "versions": staged["versions"],
         "geoip": staged["geoip"],
         "chart_input_hash": chart_hash,
         "gate_run_url": gate["run"],
