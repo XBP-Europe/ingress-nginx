@@ -104,10 +104,10 @@ Each script's header has its options; results go to the script's `work/` directo
 
 | Workflow | When | What |
 |---|---|---|
-| `build-verify.yml` | every pull request; pushes to `main`, `release-*` and `update/**` | lint, the Go and Lua unit tests, both images built and verified on native amd64 and arm64 runners (every step above but push), the smoke test on amd64. Its checks and `dco` are required to merge |
+| `build-verify.yml` | every pull request; pushes to `main`, `release-v*` and `update/**` | lint, the Go and Lua unit tests, both images built and verified on native amd64 and arm64 runners (every step above but push), the smoke test on amd64. Its checks and `dco` are required to merge |
 | `dco.yml` | every pull request | every commit is signed off |
 | `nightly.yml` | daily 01:30 UTC, by hand, and pull requests that change it or `build-verify.yml` | `build-verify` with the smoke test on arm64 too, then on amd64 the full e2e suite (no known failures), CRS's regression suite and nginx's tests under AddressSanitizer. A scheduled or manual run that fails opens or updates the issue "CI: nightly failed" |
-| `cve-check.yml` | daily 05:00 UTC, by hand, and pull requests that change the check (issue step dry-run) | `check-updates.sh` on `main` and every `release-*` branch; its findings go into the issue "Updates or vulnerabilities to assess", kept current and closed when none are left. A failed run opens "CI: cve-check failed" |
+| `cve-check.yml` | daily 05:00 UTC, by hand, and pull requests that change the check (issue step dry-run) | `check-updates.sh` on `main` and every `release-v*` branch; its findings go into the issue "Updates or vulnerabilities to assess", kept current and closed when none are left. A failed run opens "CI: cve-check failed" |
 
 ## Notes for Ingress authors
 

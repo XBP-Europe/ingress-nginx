@@ -8,8 +8,9 @@ name: build-verify
 on:
   pull_request:
   push:
-    # update/*: a rebase onto a new base, built here before it replaces a release-* branch
-    branches: [main, "release-*", "update/**"]
+    # release-v*: the maintained release branches (release-v1.15), not any branch named release-…;
+    # update/*: a rebase onto a new base, built here before it replaces a release branch
+    branches: [main, "release-v*", "update/**"]
   workflow_call:
     inputs:
       nightly:
