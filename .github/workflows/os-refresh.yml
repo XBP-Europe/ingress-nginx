@@ -1,0 +1,139 @@
+# The weekly OS/GeoIP refresh (plan §8): detects and calls, builds nothing itself. On both architectures it
+# simulates `apk upgrade` on the latest published release of main's controller version (distribution/refresh/
+# plan.sh; a refresh starts from the original build, so pending updates of the latest release are what a new
+# refresh would change), and it compares DB-IP's current database with that release's. When either differs,
+# it calls release.yml in mode refresh (workflow_call: the same workflow signs, plan §7 step 1); otherwise
+# nothing. Before the first public release there is nothing to refresh. A failed or cancelled run opens or
+# updates the issue "CI: os-refresh failed".
+name: os-refresh
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: os-refresh
+  cancel-in-progress: false
+
+env:
+  PUBLIC: ghcr.io/xbp-europe/ingress-nginx
+
+jobs:
+  detect:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: tools
+        run: |
+          distribution/registry/fetch-tools.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: pending package updates of the latest release
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/detect"; out="$RUNNER_TEMP/detect"
+          distribution/refresh/plan.sh origin "$PUBLIC" "$GITHUB_SHA" > "$out/plan.json"
+          d="$(jq -r --arg a "$ARCH" '.published[$a] // empty' "$out/plan.json")"
+          if [ -z "$d" ]; then
+            echo "no published release of $(jq -r .version "$out/plan.json") yet" | tee "$out/pending-$ARCH.txt"
+            exit 0
+          fi
+          docker run --rm --user 0 --entrypoint sh "$PUBLIC/controller@$d" -c 'apk upgrade --simulate --no-cache 2>&1' |
+            grep -E '^\( *[0-9]+/[0-9]+\) (Upgrading|Installing|Purging|Downgrading)' > "$out/pending-$ARCH.txt" || true
+          echo "$ARCH: $(grep -c . "$out/pending-$ARCH.txt") pending package changes"
+          cat "$out/pending-$ARCH.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: detect-${{ matrix.arch }}
+          path: ${{ runner.temp }}/detect
+          if-no-files-found: error
+
+  decide:
+    needs: detect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      refresh: ${{ steps.decide.outputs.refresh }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: detect-*
+          path: ${{ runner.temp }}/detect
+      - id: decide
+        name: refresh or not
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/detect"; plan="$(find "$d" -name plan.json | head -1)"
+          if [ "$(jq -r '.n // empty' "$plan")" = "" ]; then
+            echo "refresh=false" >> "$GITHUB_OUTPUT"
+            echo "### No published release of $(jq -r .version "$plan") yet: nothing to refresh" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          pending="$(cat "$d"/detect-*/pending-*.txt | grep -c . || true)"
+          mkdir -p "$RUNNER_TEMP/geoip"
+          distribution/geoip/fetch-dbip.sh "$RUNNER_TEMP/geoip" >/dev/null
+          # shellcheck disable=SC1091
+          . "$RUNNER_TEMP/geoip/dbip.env"
+          geoip_changed=false; [ "$DBIP_SHA256" = "$(jq -r .geoip_sha256 "$plan")" ] || geoip_changed=true
+          refresh=false; { [ "$pending" -gt 0 ] || [ "$geoip_changed" = true ]; } && refresh=true
+          echo "refresh=$refresh" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Release $(jq -r .n "$plan") ($(jq -r .version "$plan")): refresh $refresh"
+            echo
+            echo "- pending package changes: $pending"
+            echo "- DB-IP: current $DBIP_RELEASE, changed: $geoip_changed"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  refresh:
+    needs: decide
+    if: needs.decide.outputs.refresh == 'true'
+    uses: ./.github/workflows/release.yml
+    with:
+      mode: refresh
+    secrets: inherit
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      issues: write
+
+  track-failure:
+    needs: [detect, decide, refresh]
+    if: failure() || cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: open or update the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: distribution/ci/track-failure.sh
