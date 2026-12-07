@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+# The refresh guard's test suite (plan §9.5), on real refreshes built by build-refresh.sh from real baselines:
+# alpine:3.24.4 (pinned by digest, older than its mirror) with controller-like files at the protected paths and
+# an old GeoIP database. Baseline "libs" already has the updates of busybox and apk-tools, so its refresh upgrades
+# libraries only and runs no script or trigger; baseline "busybox" does not, so its refresh runs busybox's
+# scripts and trigger. Then:
+#   - the libraries-only refresh passes; the busybox refresh is manual (the system account its script appends,
+#     the reviewed rule) and nothing else; a refresh that removes a package is manual;
+#   - each bad candidate (fixtures.py: the refresh with one thing changed) fails at the step the plan names.
+# Steps 1 (signatures, the provenance's .apk set) and 5 (the live release) need the release workflow and
+# production and are tested there. Downloads Alpine packages from Alpine's mirror (the owner's go, 2026-12-07).
+#
+#   distribution/refresh/test-guard.sh       tools from registry/fetch-tools.sh into distribution/refresh/work/bin
+#
+# Exit 0 when every case passes. Log: distribution/refresh/work/test-guard-<time>.log.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REGISTRY_IMAGE=registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+ALPINE="$(sed -n 's/^PLATFORM_PROBE_IMAGE=//p' "$HERE/../build-ingress-nginx.sh")"
+WORK="$HERE/work"; mkdir -p "$WORK"
+LOG="$WORK/test-guard-$(date -u +%Y%m%dT%H%M%S).log"
+"$HERE/../registry/fetch-tools.sh" "$WORK/bin" >/dev/null
+export PATH="$WORK/bin:$PATH" REGISTRY_PLAIN_HTTP=1
+case "$(uname -m)" in x86_64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;; *) echo "unsupported machine" >&2; exit 2 ;; esac
+T="$(mktemp -d -p "$WORK" guard-test-XXXXXX)"; NAME="xbp-guard-test-$$"
+# shellcheck disable=SC2317  # called by the trap
+cleanup() {
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  docker image ls -q --filter "reference=xbp-guard-fixture-$$:*" --filter "reference=localhost:${PORT:-0}/*/*" | sort -u |
+    xargs -r docker rmi -f >/dev/null 2>&1 || true
+  docker run --rm -v "$T:/t" --entrypoint sh "$ALPINE" -c 'rm -rf /t/*' >/dev/null 2>&1 || true
+  rm -rf "$T"
+}
+trap cleanup EXIT
+docker run -d --name "$NAME" -p 127.0.0.1::5000 "$REGISTRY_IMAGE" >/dev/null
+PORT="$(docker port "$NAME" 5000/tcp | head -1 | sed 's/.*://')"; S="localhost:$PORT/staging/controller"
+for _ in $(seq 1 30); do curl -fsS "http://localhost:$PORT/v2/" >/dev/null 2>&1 && break; sleep 1; done
+
+# the GeoIP databases: the baseline's old one, the refresh's new one (as geoip/fetch-dbip.sh writes them)
+geoip() { # DIR RELEASE CONTENT
+  mkdir -p "$1"; printf '%s' "$3" > "$1/GeoLite2-Country.mmdb"
+  local s; s="$(sha256sum "$1/GeoLite2-Country.mmdb" | cut -d' ' -f1)"
+  sed -n '/^cat > "$OUT\/DBIP-LICENSE.txt" <<EOF$/,/^EOF$/p' "$HERE/../geoip/fetch-dbip.sh" | sed '1d;$d' |
+    sed "s#\$release#$2#; s#\$url#https://download.db-ip.com/fixture-$2.mmdb.gz#; s#\$sha256#$s#" > "$1/DBIP-LICENSE.txt"
+  printf 'DBIP_RELEASE=%s\nDBIP_URL=%s\nDBIP_SHA1=-\nDBIP_SHA256=%s\n' "$2" "https://download.db-ip.com/fixture-$2.mmdb.gz" "$s" > "$1/dbip.env"
+}
+geoip "$T/geoip-old" 2026-11 "fixture database 2026-11"; geoip "$T/geoip-new" 2026-12 "fixture database 2026-12"
+# shellcheck disable=SC1091
+. "$T/geoip-new/dbip.env"
+
+baseline() { # NAME PRE_UPGRADE -> the pushed baseline <repository>@<digest>
+  mkdir -p "$T/ctx-$1"; cp "$T/geoip-old/GeoLite2-Country.mmdb" "$T/geoip-old/DBIP-LICENSE.txt" "$T/ctx-$1/"
+  cat > "$T/ctx-$1/Dockerfile" <<EOF
+FROM $ALPINE
+RUN ${2:-true}
+RUN mkdir -p /etc/nginx/template /usr/local/nginx/sbin /etc/ingress-controller/geoip && \
+    printf 'controller\n' > /nginx-ingress-controller && chmod 0755 /nginx-ingress-controller && \
+    printf 'nginx template\n' > /etc/nginx/template/nginx.tmpl && printf 'nginx\n' > /usr/local/nginx/sbin/nginx
+COPY GeoLite2-Country.mmdb DBIP-LICENSE.txt /etc/ingress-controller/geoip/
+LABEL eu.xbp-europe.geoip.release="2026-11" \
+      eu.xbp-europe.geoip.sha256="$(sha256sum "$T/geoip-old/GeoLite2-Country.mmdb" | cut -d' ' -f1)" \
+      org.opencontainers.image.source="https://github.com/XBP-Europe/ingress-nginx"
+EOF
+  docker build -q --platform "linux/$ARCH" -t "xbp-guard-fixture-$$:$1" "$T/ctx-$1" >/dev/null
+  docker tag "xbp-guard-fixture-$$:$1" "$S:baseline-$1"; docker push -q "$S:baseline-$1" >/dev/null
+  echo "$S@$(crane digest --insecure "$S:baseline-$1")"
+}
+echo "baselines and their refreshes (apk from Alpine's mirror) ..."
+BL="$(baseline libs 'apk upgrade --no-cache busybox busybox-binsh ssl_client apk-tools libapk')"; BB="$(baseline busybox)"
+for b in libs busybox; do
+  v="BL"; [ "$b" = busybox ] && v="BB"
+  GEOIP_DIR="$T/geoip-new" "$HERE/build-refresh.sh" "${!v}" "$ARCH" "$S" "refresh-$b" "$T/out-$b" >> "$LOG" 2>&1 ||
+    { echo "the $b refresh did not build (log: $LOG)" >&2; exit 1; }
+done
+CL="$S@$(jq -r .refresh.digest "$T/out-libs/build.json")"; CB="$S@$(jq -r .refresh.digest "$T/out-busybox/build.json")"
+echo "libs refresh: $(jq -c '.packages.upgraded | keys' "$T/out-libs/build.json")"
+echo "busybox refresh: $(jq -c '.packages.upgraded | keys' "$T/out-busybox/build.json")"
+
+pass=0; fail=0
+guard() { # BASELINE CANDIDATE SET_DIR -> verdict JSON in $T/v.json, its exit code
+  local rc=0
+  python3 -I "$HERE/guard.py" "$1" "$2" "$3" "$ARCH" "$DBIP_SHA256" "$DBIP_RELEASE" "$DBIP_URL" > "$T/v.json" 2>>"$LOG" || rc=$?
+  { echo "-- guard $2"; jq -c '{verdict, ran: .scripts_ran, findings: [.findings[] | {step, class, finding: .finding[:160], path, unattributed, attributed}]}' "$T/v.json"; } >> "$LOG" 2>&1
+  return "$rc"
+}
+case_() { # NAME VERDICT STEP TEXT BASELINE CANDIDATE [SET_DIR]: the verdict, and a finding of that step containing TEXT
+  local name="$1" want="$2" step="$3" text="$4" rc=0 got
+  echo "== $name" >> "$LOG"
+  guard "$5" "$6" "${7:-$T/out-libs/apk-set}" || rc=$?
+  got="$(jq -r .verdict "$T/v.json" 2>/dev/null || echo none)"
+  if [ "$got" = "$want" ] && { [ -z "$text" ] || jq -e --argjson s "$step" --arg t "$text" \
+       'any(.findings[]; .step == $s and (.finding | contains($t)))' "$T/v.json" >/dev/null; }; then
+    pass=$((pass + 1)); echo "ok    $name"
+  else
+    fail=$((fail + 1)); echo "FAIL  $name (verdict $got, exit $rc; want $want${text:+ at step $step: $text})"
+  fi
+}
+bad() { # NAME STEP TEXT BASE MUTATION...: the libs refresh (or BASE's) changed by fixtures.py; must fail
+  local name="$1" step="$2" text="$3" base="$4" cand d; shift 4
+  cand="$CL"; [ "$base" = busybox ] && cand="$CB"
+  if ! d="$(python3 -I "$HERE/fixtures.py" "$cand" "bad-$pass-$fail" "$@" 2>>"$LOG")"; then
+    fail=$((fail + 1)); echo "FAIL  $name (the fixture did not build)"; return
+  fi
+  local b="$BL" set="$T/out-libs/apk-set"; [ "$base" = busybox ] && b="$BB" set="$T/out-busybox/apk-set"
+  case_ "$name" fail "$step" "$text" "$b" "$S@$d" "$set"
+}
+
+case_ "the libraries-only refresh passes" pass 0 "" "$BL" "$CL"
+case_ "the busybox refresh is manual: the system account its script appends" manual 3 "reviewed rule: system accounts" \
+  "$BB" "$CB" "$T/out-busybox/apk-set"
+lib="$(jq -r '.packages.upgraded | keys[]' "$T/out-libs/build.json" | grep -m1 -E '^(zlib|libcrypto3)$')"
+libfile="$(python3 -I -c '
+import sys; sys.path.insert(0, sys.argv[1]); import apk, glob
+p = apk.Package(glob.glob(sys.argv[2] + "/" + sys.argv[3] + "-*.apk")[0], sys.argv[1] + "/keys/" + sys.argv[4])
+print(sorted(f for f, e in p.files.items() if e["type"] == "f" and "/lib/" in f and ".so" in f)[0])' "$HERE" "$T/out-libs/apk-set" "$lib" "$([ "$ARCH" = amd64 ] && echo x86_64 || echo aarch64)")"
+echo "library under test: $lib ($libfile)"
+
+bad "a file added under /usr/local/nginx" 3 "protected path" libs add-file /usr/local/nginx/sbin/evil x
+bad "a replaced controller binary" 3 "protected path" libs replace-file /nginx-ingress-controller evil
+bad "a library replaced with content that is not its package's" 3 "owned by $lib" libs replace-file "$libfile" evil
+bad "a symlink pointing a library elsewhere" 3 "owned by $lib" libs symlink "$libfile" /tmp/evil
+bad "a whiteout deleting a template in /etc/nginx" 3 "protected path" libs whiteout /etc/nginx/template/nginx.tmpl
+bad "a forged apk database entry for a file not in the package" 3 "package payload" libs db-add-file "$lib" forged
+bad "a changed ENTRYPOINT" 4 "beyond the refresh's own fields" libs entrypoint /bin/sh
+bad "a changed ENV" 4 "beyond the refresh's own fields" libs env EVIL=1
+bad "two extra layers" 2 "not exactly one more" libs extra-layer
+bad "a changed base layer" 2 "differs from the baseline" libs base-layer
+bad "a layer that does not match its manifest (size)" 2 "does not match its digest or size" libs size-mismatch
+# registries refuse to store a foreign or non-distributable layer without its URLs, so this one is checked on
+# the manifest alone: step 2 refuses it before fetching anything
+case_py() { # NAME PYTHON: a check of guard.py's functions without a registry
+  if python3 -I -c "import sys; sys.path.insert(0, '$HERE'); import guard; $2" >> "$LOG" 2>&1; then
+    pass=$((pass + 1)); echo "ok    $1"
+  else
+    fail=$((fail + 1)); echo "FAIL  $1"
+  fi
+}
+for t in application/vnd.docker.image.rootfs.foreign.diff.tar.gzip application/vnd.oci.image.layer.nondistributable.v1.tar+gzip; do
+  case_py "a foreign or non-distributable layer ($t)" "
+g = guard.Guard(); base = {'layers': [{'mediaType': 'application/vnd.docker.image.rootfs.diff.tar.gzip', 'digest': 'sha256:' + 'a' * 64, 'size': 1}]}
+cand = {'layers': base['layers'] + [{'mediaType': '$t', 'digest': 'sha256:' + 'b' * 64, 'size': 1}]}
+assert guard.step2(g, base, cand, 'r@sha256:' + 'c' * 64) is None
+assert any(f['step'] == 2 and 'not a plain layer' in f['finding'] for f in g.findings), g.findings"
+done
+bad "a layer with urls" 2 "urls" libs urls
+bad "an appended diff_id that does not match the layer" 4 "diff_ids" libs diffid-mismatch
+bad "a wrong refresh-of" 4 "eu.xbp-europe.refresh-of" libs refresh-of "sha256:$(printf '0%.0s' {1..64})"
+bad "a GeoIP file whose sha256 differs from the refresh's" 3 "GeoIP" libs replace-file /etc/ingress-controller/geoip/GeoLite2-Country.mmdb other
+bad "a directory entry that changes /etc's mode" 3 "directory entry" libs dir-mode /etc 0777
+bad "a changed /etc/apk/world" 3 "world changed" libs world-append evil
+bad "an apk.log in the layer" 3 "apk database" libs add-apklog
+bad "a device file" 3 "device" libs device /dev/evil
+bad "an opaque whiteout" 3 "opaque" libs opaque /usr/lib
+bad "an unowned new file when no script or trigger ran" 3 "no script or trigger ran" libs add-file /usr/share/unowned x
+bad "a trigger rewriting a file another package ships" 3 "unchanged package" libs replace-file /etc/ssl/certs/ca-certificates.crt evil
+bad "an extra label" 4 "label" libs label evil.label x
+bad "a second history entry" 4 "history" libs history
+bad "an updated library left out of the layer (database new, file old)" 3 "owned by $lib" libs drop "$libfile"
+wh="$(crane blob --insecure "$S@$(crane manifest --insecure "$CL" | jq -r '.layers[-1].digest')" | tar -tz | grep -m1 '/\.wh\.' || true)"
+if [ -n "$wh" ]; then
+  bad "an old file left behind (its deletion marker left out)" 3 "left over" libs drop "/$wh"
+else
+  echo "skip  an old file left behind: this refresh deletes no file"
+fi
+# a trigger effect together with a real finding: the strictest class decides
+d="$(python3 -I "$HERE/fixtures.py" "$CB" trig-1 add-file /usr/share/trigger-written x 2>>"$LOG")"
+d="$(python3 -I "$HERE/fixtures.py" "$S@$d" trig-2 replace-file /nginx-ingress-controller evil 2>>"$LOG")"
+case_ "a trigger-written file together with another finding fails" fail 3 "protected path" "$BB" "$S@$d" "$T/out-busybox/apk-set"
+d="$(python3 -I "$HERE/fixtures.py" "$CB" trig-3 add-file /usr/share/trigger-written x 2>>"$LOG")"
+case_ "a trigger-written unowned file alone is manual, unattributed" manual 3 "unowned paths while scripts or triggers ran" \
+  "$BB" "$S@$d" "$T/out-busybox/apk-set"
+# the .apk set
+mkdir -p "$T/set-missing" "$T/set-extra"; cp "$T/out-libs/apk-set/"*.apk "$T/set-missing/"; rm "$T/set-missing/$lib-"*.apk
+case_ "an .apk set that lacks a package" fail 3 "package payload: the .apk set has no $lib" "$BL" "$CL" "$T/set-missing"
+cp "$T/out-libs/apk-set/"*.apk "$T/out-busybox/apk-set/busybox-"*.apk "$T/set-extra/"
+case_ "an .apk set with an extra package" fail 3 "which this refresh does not install" "$BL" "$CL" "$T/set-extra"
+mkdir -p "$T/set-tampered"; cp "$T/out-libs/apk-set/"*.apk "$T/set-tampered/"
+for f in "$T/set-tampered/$lib-"*.apk; do printf 'x' >> "$f"; done
+case_ "a tampered .apk (no longer what Alpine signed)" fail 3 "package payload" "$BL" "$CL" "$T/set-tampered"
+
+# a removed package: its database entry gone, its files whited out
+rm_pkg="$(crane blob --insecure "$S@$(crane manifest --insecure "$CL" | jq -r '.layers[-1].digest')" | tar -xzO lib/apk/db/installed |
+  awk -v RS= '/\nP:scanelf\n/ {print "scanelf"}' | head -1)"
+if [ -n "$rm_pkg" ]; then
+  d="$(python3 -I "$HERE/fixtures.py" "$CL" removed remove-package scanelf 2>>"$LOG")"
+  case_ "a refresh that removes a package is manual" manual 3 "is removed" "$BL" "$S@$d"
+else
+  echo "skip  a removed package: the refresh's database has no scanelf"
+fi
+
+echo "$pass of $((pass + fail)) cases pass (log: $LOG)"
+[ "$fail" = 0 ]
