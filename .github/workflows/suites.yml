@@ -1,0 +1,113 @@
+# The test suites that run after a build (plan §8), all on amd64: the repository's full e2e suite in kind
+# (no known failures), OWASP CRS's regression suite against the controller image, and nginx's own tests under
+# AddressSanitizer (built from the commit, not taken from an image). nightly.yml calls it on the images its
+# build-verify run kept (images: artifact); release.yml calls it as part of the gate on the staged images
+# (images: staged: the digests of the run's staged record, pulled by digest with
+# distribution/release/stage.sh pull), so a release passes exactly the nightly's suites.
+name: suites
+
+on:
+  workflow_call:
+    inputs:
+      images:
+        description: "artifact: the run's images-amd64 artifact; staged: the images of the run's staged record (artifact staged)"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker system prune -af >/dev/null
+          df -h / /var/lib/docker
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.images == 'staged' && 'staged' || 'images-amd64' }}
+          path: ${{ runner.temp }}/images
+      - name: the images
+        env:
+          IMAGES: ${{ inputs.images }}
+          GH_TOKEN: ${{ github.token }}
+        run: distribution/ci/suite-images.sh "$IMAGES" "$RUNNER_TEMP/images"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          # run-e2e.sh installs the suite's ginkgo with go
+          go-version-file: GOLANG_VERSION
+          cache: false
+      - name: e2e suite
+        run: |
+          { read -r controller; read -r base; } < "$RUNNER_TEMP/images/images.txt"
+          distribution/smoke/fetch-tools.sh "$RUNNER_TEMP/bin"
+          PATH="$RUNNER_TEMP/bin:$PATH" KIND="$RUNNER_TEMP/bin/kind" E2E_NODES=4 \
+            distribution/e2e/run-e2e.sh "$controller" "$base"
+      - name: results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-results
+          path: distribution/e2e/work
+          retention-days: 14
+          if-no-files-found: ignore
+
+  crs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.images == 'staged' && 'staged' || 'images-amd64' }}
+          path: ${{ runner.temp }}/images
+      - name: the images
+        env:
+          IMAGES: ${{ inputs.images }}
+          GH_TOKEN: ${{ github.token }}
+        run: distribution/ci/suite-images.sh "$IMAGES" "$RUNNER_TEMP/images"
+      - name: CRS regression suite
+        run: |
+          controller="$(head -1 "$RUNNER_TEMP/images/images.txt")"
+          distribution/crs-tests/run-crs-tests.sh "$controller"
+      - name: results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crs-results
+          path: distribution/crs-tests/work
+          retention-days: 14
+          if-no-files-found: ignore
+
+  nginx-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: nginx tests under AddressSanitizer
+        run: distribution/nginx-tests/run-nginx-tests.sh
+      - name: results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nginx-tests-results
+          path: distribution/nginx-tests/work
+          retention-days: 14
+          if-no-files-found: ignore

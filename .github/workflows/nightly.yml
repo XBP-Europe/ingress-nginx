@@ -1,8 +1,9 @@
 # Nightly (plan §8): everything build-verify does, with the smoke test on arm64 as well, plus the
 # repository's full e2e suite in kind, nginx's own tests under AddressSanitizer, and OWASP CRS's regression
-# suite against the controller image, all on amd64. A failure or a cancellation opens or updates the tracking
-# issue "CI: nightly failed" (distribution/ci/track-failure.sh). A pull request that changes this workflow
-# or build-verify runs it too, without the tracking issue, so a change is tested before it is merged.
+# suite against the controller image, all on amd64 (suites.yml, which the release gate runs as well). A
+# failure or a cancellation opens or updates the tracking issue "CI: nightly failed"
+# (distribution/ci/track-failure.sh). A pull request that changes this workflow, build-verify or suites runs
+# it too, without the tracking issue, so a change is tested before it is merged.
 name: nightly
 
 on:
@@ -13,6 +14,7 @@ on:
     paths:
       - .github/workflows/nightly.yml
       - .github/workflows/build-verify.yml
+      - .github/workflows/suites.yml
 
 permissions:
   contents: read
@@ -28,98 +30,18 @@ jobs:
     with:
       nightly: true
 
-  e2e:
+  suites:
+    # e2e, CRS regression and nginx under ASan on the images verify kept (the release gate runs the same)
     needs: verify
-    runs-on: ubuntu-24.04
-    timeout-minutes: 300
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          docker system prune -af >/dev/null
-          df -h / /var/lib/docker
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: images-amd64
-          path: ${{ runner.temp }}/images
-      - name: load the images
-        run: |
-          set -o pipefail
-          zstd -dc "$RUNNER_TEMP/images/images.tar.zst" | docker load
-          rm "$RUNNER_TEMP/images/images.tar.zst"
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          # run-e2e.sh installs the suite's ginkgo with go
-          go-version-file: GOLANG_VERSION
-          cache: false
-      - name: e2e suite
-        run: |
-          { read -r controller; read -r base; } < "$RUNNER_TEMP/images/images.txt"
-          distribution/smoke/fetch-tools.sh "$RUNNER_TEMP/bin"
-          PATH="$RUNNER_TEMP/bin:$PATH" KIND="$RUNNER_TEMP/bin/kind" E2E_NODES=4 \
-            distribution/e2e/run-e2e.sh "$controller" "$base"
-      - name: results
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-results
-          path: distribution/e2e/work
-          retention-days: 14
-          if-no-files-found: ignore
-
-  crs:
-    needs: verify
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: images-amd64
-          path: ${{ runner.temp }}/images
-      - name: load the images
-        run: |
-          set -o pipefail
-          zstd -dc "$RUNNER_TEMP/images/images.tar.zst" | docker load
-          rm "$RUNNER_TEMP/images/images.tar.zst"
-      - name: CRS regression suite
-        run: |
-          controller="$(head -1 "$RUNNER_TEMP/images/images.txt")"
-          distribution/crs-tests/run-crs-tests.sh "$controller"
-      - name: results
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: crs-results
-          path: distribution/crs-tests/work
-          retention-days: 14
-          if-no-files-found: ignore
-
-  nginx-tests:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: nginx tests under AddressSanitizer
-        run: distribution/nginx-tests/run-nginx-tests.sh
-      - name: results
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: nginx-tests-results
-          path: distribution/nginx-tests/work
-          retention-days: 14
-          if-no-files-found: ignore
+    uses: ./.github/workflows/suites.yml
+    permissions:
+      contents: read
+      packages: read
+    with:
+      images: artifact
 
   track-failure:
-    needs: [verify, e2e, crs, nginx-tests]
+    needs: [verify, suites]
     if: (failure() || cancelled()) && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
