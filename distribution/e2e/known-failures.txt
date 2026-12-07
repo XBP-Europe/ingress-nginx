@@ -1,9 +1,6 @@
-# e2e tests that fail in a local kind cluster: the ExternalName tests need external DNS, the two GeoIP2
-# tests a database where they expect it. run-e2e.sh passes only when exactly these fail. Remove a line in
-# the change that makes its test pass.
+# e2e tests that fail in a local kind cluster: the ExternalName tests need external DNS. run-e2e.sh passes
+# only when exactly these fail. Remove a line in the change that makes its test pass.
 [It] [Service] Type ExternalName should return 200 for service type=ExternalName using a port name
 [It] [Service] Type ExternalName should sync ingress on external name service addition/deletion
 [It] [Service] Type ExternalName should update the external name after a service update
 [It] [TCP] tcp-services should expose an ExternalName TCP service
-[It] [Setting] Geoip2 should include geoip2 line in config when enabled and db file exists
-[It] [Setting] Geoip2 should up and running nginx controller using autoreload flag
