@@ -160,6 +160,32 @@ describe("Configuration", function()
         assert.same("[]", ngx.shared.configuration_data:get("backends"))
       end)
 
+      it("rejects a backend whose endpoints are not a list of address and port strings", function()
+        local existing_backends = cjson.encode(get_backends())
+        local payloads = {
+          [[ [{"name":"my-dummy-backend-1","endpoints":"10.0.0.1"}] ]],
+          [[ [{"name":"my-dummy-backend-1","endpoints":[1]}] ]],
+          [[ [{"name":"my-dummy-backend-1","endpoints":[{"address":"10.0.0.1","port":8080}]}] ]],
+        }
+        for _, payload in ipairs(payloads) do
+          ngx.shared.configuration_data:set("backends", existing_backends)
+          ngx.req.get_body_data = function() return payload end
+
+          assert.has_no.errors(configuration.call)
+          assert.same(ngx.HTTP_BAD_REQUEST, ngx.status)
+          assert.same(existing_backends, ngx.shared.configuration_data:get("backends"))
+        end
+      end)
+
+      it("accepts backends without endpoints and with address and port strings", function()
+        local payload = [[ [{"name":"a"},{"name":"b","endpoints":[{"address":"10.0.0.1","port":"8080"}]}] ]]
+        ngx.req.get_body_data = function() return payload end
+
+        assert.has_no.errors(configuration.call)
+        assert.same(ngx.HTTP_CREATED, ngx.status)
+        assert.same(payload, ngx.shared.configuration_data:get("backends"))
+      end)
+
       it("rejects malformed JSON without overwriting the shared dictionary", function()
         local existing_backends = cjson.encode(get_backends())
         ngx.shared.configuration_data:set("backends", existing_backends)

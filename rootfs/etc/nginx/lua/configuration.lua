@@ -77,6 +77,28 @@ local function is_string_map(value)
   return true
 end
 
+-- xbp patch 0008: the controller omits an empty endpoint list and sends {address, port}
+-- strings otherwise. balancer.lua's sync_backend raises an error on anything else, and that
+-- error stops the sync of every backend after this one, on every run of the sync timer.
+local function is_valid_endpoints(endpoints)
+  if endpoints == nil then
+    return true
+  end
+
+  if type(endpoints) ~= "table" then
+    return false
+  end
+
+  for _, endpoint in pairs(endpoints) do
+    if type(endpoint) ~= "table" or type(endpoint.address) ~= "string" or
+        type(endpoint.port) ~= "string" then
+      return false
+    end
+  end
+
+  return true
+end
+
 local function is_valid_backends(raw_value, value)
   -- cjson decodes both an empty object and an empty array to an empty table.
   if not string.match(raw_value, "^%s*%[") or type(value) ~= "table" then
@@ -84,7 +106,8 @@ local function is_valid_backends(raw_value, value)
   end
 
   for _, backend in pairs(value) do
-    if type(backend) ~= "table" or type(backend.name) ~= "string" or backend.name == "" then
+    if type(backend) ~= "table" or type(backend.name) ~= "string" or backend.name == "" or
+        not is_valid_endpoints(backend.endpoints) then
       return false
     end
   end
