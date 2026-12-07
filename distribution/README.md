@@ -13,6 +13,7 @@ scripts stage `git archive <commit>` and patch nothing. Uncommitted changes are 
 | [`smoke/`](smoke/) | smoke test in kind with synthetic inputs, and the `nginx -t` snapshot check |
 | [`e2e/`](e2e/), [`nginx-tests/`](nginx-tests/), [`go-tests/`](go-tests/), [`lua-tests/`](lua-tests/), [`crs-tests/`](crs-tests/), [`perf/`](perf/) | the other test suites |
 | [`check-updates.sh`](check-updates.sh) | reports newer upstream releases of everything pinned |
+| [`release/`](release/) | release revision numbers: N from `REVISION_FLOOR` and the `xbp-rev/*` tags, the reservation tag that carries the release record, the states and the terminal tag `xbp-abandoned/<N>` |
 | [`ci/`](ci/) | the daily update check over every maintained line (`cve-check.sh`), and the tracking issues of its findings and of failed scheduled workflows |
 | [`lint.sh`](lint.sh) | ShellCheck, YAML and JSON syntax of this directory and `.github/` |
 
@@ -89,6 +90,7 @@ Each script's header has its options; results go to the script's `work/` directo
 | `perf/run-perf.sh IMAGE…` | reload times, throughput and memory of images compared in kind | kind, kubectl, helm |
 | `certgen/build-certgen.sh` | builds `kube-webhook-certgen`, gated on Trivy and govulncheck | Docker |
 | `check-updates.sh` | newer releases and known vulnerabilities of everything the commit pins | network |
+| `release/test-revision.sh` | revision numbers against a throwaway remote: the floor, concurrent reservations, records the release refuses, abandoning | git |
 
 ## CI (GitHub Actions)
 
