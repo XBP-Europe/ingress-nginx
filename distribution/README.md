@@ -10,6 +10,7 @@ scripts stage `git archive <commit>` and patch nothing. Uncommitted changes are 
 | [`geoip/`](geoip/) | downloads and checks the DB-IP country database every controller image carries |
 | [`certgen/`](certgen/) | builds `kube-webhook-certgen` |
 | [`chart/`](chart/README.md) | the Helm chart overlay (product defaults) and its build |
+| [`chart-multiplier`](chart-multiplier), [`chart/chart-version.py`](chart/chart-version.py) | release chart versions `<major>.<minor>.<patch × M + N>`: the multiplier table per chart minor line, the refusal at N ≥ M, the ordering check against the published versions, and the N ≥ 0.9 × M alert |
 | [`smoke/`](smoke/) | smoke test in kind with synthetic inputs, and the `nginx -t` snapshot check |
 | [`e2e/`](e2e/), [`nginx-tests/`](nginx-tests/), [`go-tests/`](go-tests/), [`lua-tests/`](lua-tests/), [`crs-tests/`](crs-tests/), [`perf/`](perf/) | the other test suites |
 | [`check-updates.sh`](check-updates.sh) | reports newer upstream releases of everything pinned |
