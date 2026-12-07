@@ -30,7 +30,7 @@
 set -euo pipefail
 die() { echo "ERROR: $*" >&2; exit 1; }
 usage() { sed -n '2,/^{  # parsed/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2; }
-REPO="$(git rev-parse --show-toplevel)"
+REPO="$(git rev-parse --show-toplevel 2>/dev/null || true)"   # check-record needs no clone
 ATTEMPTS="${ATTEMPTS:-5}"
 
 remote_tags() { # REMOTE PATTERN -> tag names
@@ -103,6 +103,7 @@ state() { # REMOTE N
 }
 
 cmd="${1:-}"; shift || true
+[ "$cmd" = check-record ] || [ -n "$REPO" ] || die "revision.sh $cmd runs inside a clone of the repository"
 case "$cmd" in
   next)
     [ $# = 2 ] || usage
