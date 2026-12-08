@@ -38,6 +38,11 @@
   ],
   "packageRules": [
     {
+      "description": "Every update as build(deps): ... (config:recommended's semantic prefix rules would make it chore or fix)",
+      "matchPackageNames": ["*"],
+      "semanticCommitType": "build"
+    },
+    {
       "description": "All GitHub Actions in one PR (GitHub-owned actions only, pinned by SHA with the version as a comment)",
       "matchManagers": ["github-actions"],
       "groupName": "GitHub Actions"
