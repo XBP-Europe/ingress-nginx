@@ -16,6 +16,14 @@ fetch() { # name url sha256 [tar member]
   if [ -n "${4:-}" ]; then tar -xzf "$T/dl" -C "$T" "$4" && mv "$T/$4" "$DIR/$1"; else mv "$T/dl" "$DIR/$1"; fi
   chmod +x "$DIR/$1"; echo "$3" > "$DIR/.$1.sha256"; echo "$1 ok"
 }
+# Versions: Renovate's (.github/renovate.json); a bump needs the sha256 below from the project's own checksum
+# file in the same change, or the download is refused.
+# renovate: datasource=github-releases depName=kubernetes-sigs/kind
+KIND_VERSION=v0.33.0
+# renovate: datasource=github-releases depName=kubernetes/kubernetes
+KUBECTL_VERSION=v1.35.9
+# renovate: datasource=github-releases depName=helm/helm
+HELM_VERSION=v3.22.1
 # the projects' own checksum files (kind's also GitHub's asset digests), per architecture
 case "$(uname -m)" in
   x86_64)
@@ -30,8 +38,8 @@ case "$(uname -m)" in
     HELM_SHA=4c29e286b279d170fa048ddfc3e4e83dcd069ca9c52102766ba672d7149e694d ;;
   *) echo "no pinned tools for $(uname -m)" >&2; exit 1 ;;
 esac
-fetch kind    "https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-$A" "$KIND_SHA"
-fetch kubectl "https://dl.k8s.io/release/v1.35.9/bin/linux/$A/kubectl" "$KUBECTL_SHA"
-fetch helm    "https://get.helm.sh/helm-v3.22.1-linux-$A.tar.gz" "$HELM_SHA" "linux-$A/helm"
+fetch kind    "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-$A" "$KIND_SHA"
+fetch kubectl "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/$A/kubectl" "$KUBECTL_SHA"
+fetch helm    "https://get.helm.sh/helm-$HELM_VERSION-linux-$A.tar.gz" "$HELM_SHA" "linux-$A/helm"
 exit
 }
