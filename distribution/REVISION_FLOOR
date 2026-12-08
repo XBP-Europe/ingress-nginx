@@ -1,0 +1,4 @@
+# The highest release number N of the private releases before the cutover (plan §6, §11 step 2, 2026-12-08).
+# The first public release takes the next number above this and above every xbp-rev/* tag
+# (distribution/release/revision.sh). Never lowered.
+15
