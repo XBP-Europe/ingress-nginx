@@ -145,6 +145,11 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           docker system prune -af >/dev/null
           df -h / /var/lib/docker
+      - name: tools
+        # crane pushes the images (build-ingress-nginx.sh push_image: no cross-repository mounts)
+        run: |
+          distribution/registry/fetch-tools.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: log in to ghcr.io
         env:
           GH_TOKEN: ${{ github.token }}
