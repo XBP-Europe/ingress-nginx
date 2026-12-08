@@ -6,7 +6,11 @@
 #
 #   registry.sh copy SRC_REPO DST_REPO DIGEST        the index (or manifest) DIGEST, its platform manifests and
 #                                                    every referrer of each (signatures, SBOMs, provenance, the
-#                                                    gate and chart attestations), then check-copy
+#                                                    gate and chart attestations), then check-copy; both again
+#                                                    after a failure, up to 5 times (a copy is idempotent, and
+#                                                    ghcr.io answered 404 for a manifest oras cp had just pushed
+#                                                    into a package that push created; COPY_RETRY_SECONDS, 15:
+#                                                    the first pause, the next ones longer)
 #   registry.sh check-copy SRC_REPO DST_REPO DIGEST  DST has DIGEST, the same platform digests, and every
 #                                                    referrer SRC has, by digest, on the same subject
 #   registry.sh referrers REPO DIGEST                "<subject> <referrer> <artifact type> <predicate type>"
@@ -64,6 +68,18 @@ check_copy() { # SRC DST DIGEST
   echo "copy ok: $dst@$d, $(children "$dst" "$d" | wc -l) platform manifest(s), $(referrers "$dst" "$d" | wc -l) referrer(s)"
 }
 
+copy() { # SRC DST DIGEST
+  local i
+  for i in 1 2 3 4 5; do
+    # check_copy in a subshell: its die ends this attempt, not the script
+    if oras cp -r "${ORAS_FROM[@]}" "${ORAS_TO[@]}" "$1@$3" "$2@$3" >/dev/null && (check_copy "$@"); then return; fi
+    [ "$i" = 5 ] && break
+    echo "copy $1@$3 -> $2: attempt $i failed, again in $((i * ${COPY_RETRY_SECONDS:-15}))s" >&2
+    sleep "$((i * ${COPY_RETRY_SECONDS:-15}))"
+  done
+  die "cannot copy $1@$3 to $2 (5 attempts)"
+}
+
 tag() { # REPO DIGEST TAG
   local cur
   if cur="$(crane digest "$1:$3" 2>/dev/null)"; then
@@ -99,10 +115,7 @@ verify() { # REPO DIGEST
 
 cmd="${1:-}"; shift || true
 case "$cmd" in
-  copy)
-    need 3 3 "$@"
-    oras cp -r "${ORAS_FROM[@]}" "${ORAS_TO[@]}" "$1@$3" "$2@$3" >/dev/null
-    check_copy "$@" ;;
+  copy) need 3 3 "$@"; copy "$@" ;;
   check-copy) need 3 3 "$@"; check_copy "$@" ;;
   referrers) need 2 2 "$@"; referrers "$@" ;;
   tag) need 3 2 "$@"; tag "$@" ;;

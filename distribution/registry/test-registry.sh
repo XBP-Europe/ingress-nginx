@@ -5,6 +5,7 @@
 # throwaway cosign key (no transparency log), and then:
 #   - a copy keeps every digest and brings the index signature and each platform's SBOM and provenance;
 #   - copying again changes nothing;
+#   - a copy whose oras cp pushes and then fails (as on ghcr.io for a package that push created) is retried;
 #   - the copy verifies; a wrong key, an unsigned index and a platform without provenance do not;
 #   - a copy without its referrers fails check-copy;
 #   - a tag on the same digest is fine, a tag on another digest fails, the moving tag moves.
@@ -72,6 +73,27 @@ A="$(image "$S" a)"; B="$(image "$S" b)"; U="$(image "$S" u unsigned)"; N="$(ima
 case_ "copy keeps the digests and brings 5 referrers" expect-ok \
   sh -c "'$REG' copy '$S' '$P' '$A' | tee -a /dev/stderr | grep -q '2 platform manifest(s), 5 referrer(s)'"
 case_ "copying again changes nothing" expect-ok "$REG" copy "$S" "$P" "$A"
+# an oras that copies and then fails once, as ghcr.io's 404 for a manifest just pushed into a new package
+mkdir flaky
+cat > flaky/oras <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = cp ] && [ ! -e "$FLAKY_MARK" ]; then
+  : > "$FLAKY_MARK"; "$REAL_ORAS" "$@" >/dev/null || true
+  echo "Error response from registry: sha256:0000: not found" >&2; exit 1
+fi
+exec "$REAL_ORAS" "$@"
+EOF
+chmod +x flaky/oras
+# shellcheck disable=SC2317  # called by case_
+flaky_copy() {
+  local rc=0
+  env PATH="$T/flaky:$PATH" REAL_ORAS="$(command -v oras)" FLAKY_MARK="$T/flaky.mark" COPY_RETRY_SECONDS=1 \
+    "$REG" copy "$S" "$H/flaky/controller" "$A" > flaky.out 2>&1 || rc=$?
+  cat flaky.out
+  [ "$rc" = 0 ] && [ -e "$T/flaky.mark" ] && grep -q 'attempt 1 failed' flaky.out &&
+    grep -q '2 platform manifest(s), 5 referrer(s)' flaky.out
+}
+case_ "a copy that fails once is retried" expect-ok flaky_copy
 case_ "the copy verifies (signature, SBOM and provenance per platform)" expect-ok env VERIFY_KEY=cosign.pub "$REG" verify "$P" "$A"
 case_ "a wrong key does not verify" expect-fail env VERIFY_KEY=other.pub "$REG" verify "$P" "$A"
 "$REG" copy "$S" "$P" "$U" >> "$LOG" 2>&1; "$REG" copy "$S" "$P" "$N" >> "$LOG" 2>&1
