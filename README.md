@@ -13,11 +13,43 @@ libmodsecurity and OWASP CRS releases, and fixes from running it in production.
 > If you do not run ingress-nginx yet, look at a [Gateway API](https://gateway-api.sigs.k8s.io/)
 > implementation instead.
 
-## Status
+## Releases
 
-**Source only for now.** This branch is what we build and run in production. Images and a Helm chart on
-`ghcr.io/xbp-europe` follow once the release pipeline is in place: signed images, SBOMs and provenance for
-every release. Until then, this repository publishes no artifacts.
+Every release is built by [`release.yml`](.github/workflows/release.yml) on GitHub's runners from a commit of
+`main` or a `release-v*` branch, and published only after all of its gates passed. Releases share one number N;
+the git tag of a release is `controller-v<version>-xbp.<N>`, and its GitHub release lists its digests, what it
+passed and how to verify it.
+
+| What | Where |
+|---|---|
+| Controller (linux/amd64, linux/arm64) | `ghcr.io/xbp-europe/ingress-nginx/controller:v<version>-xbp.<N>`, also tagged with its nginx, ModSecurity and Go versions |
+| Its nginx base image | `ghcr.io/xbp-europe/ingress-nginx/nginx:<base version>-xbp.<N>` |
+| Certgen of the admission webhook jobs | `ghcr.io/xbp-europe/ingress-nginx/kube-webhook-certgen`, rebuilt only when its inputs change |
+| Helm chart | `oci://ghcr.io/xbp-europe/charts/ingress-nginx`, every image pinned by digest |
+
+There are three kinds of release:
+
+- **Build:** a new source commit, such as a fix or a new upstream base. Both images are built and checked on
+  native amd64 and arm64 runners. A HIGH or CRITICAL vulnerability with a fix, or a Go vulnerability on a call
+  path (govulncheck), fails the build. The gates are the smoke test in kind, the full e2e suite, the OWASP CRS
+  regression suite, nginx's own tests under AddressSanitizer, and the chart installed in kind from the release's
+  digests.
+- **OS refresh:** weekly, when Alpine has updates for the released image or DB-IP has a newer GeoIP database.
+  One layer is added to the released image, which is not rebuilt. A guard checks that this layer holds exactly
+  the Alpine packages it names (each verified with Alpine's signing keys) and the GeoIP database, and nothing
+  else, before the same gates run.
+- **Chart only:** a new chart for the latest release's images, which stay unchanged.
+
+Signatures, SBOMs (CycloneDX), SLSA provenance and the gate attestation are keyless (Sigstore), made by this
+repository's `release.yml` on `main` or a `release-v*` branch:
+
+```sh
+cosign verify ghcr.io/xbp-europe/ingress-nginx/controller:v<version>-xbp.<N> \
+  --certificate-identity-regexp '^https://github.com/XBP-Europe/ingress-nginx/\.github/workflows/release\.yml@refs/heads/(main|release-v[0-9.]+)$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Each release's notes give the exact commands for its digests, including the attestations.
 
 ## What is different from the base
 
@@ -60,7 +92,10 @@ verifies and scans them; `distribution/smoke/kind-smoke.sh` tests an image in ki
 
 ## Support
 
-Best effort, without an SLA or response times. Bugs and questions go to
+Best effort, without an SLA or response times. A daily check ([`cve-check.yml`](.github/workflows/cve-check.yml))
+looks for newer upstream releases and known vulnerabilities in everything a release pins and in the published
+images, and tracks what it finds in an issue; the weekly OS refresh picks up Alpine's security updates. Bugs and
+questions go to
 [issues](https://github.com/XBP-Europe/ingress-nginx/issues); vulnerabilities go through private reporting
 ([SECURITY.md](SECURITY.md)); contributions are welcome ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
