@@ -6,6 +6,8 @@
 #   - a copy keeps every digest and brings the index signature and each platform's SBOM and provenance;
 #   - copying again changes nothing;
 #   - a copy whose oras cp pushes and then fails (as on ghcr.io for a package that push created) is retried;
+#   - a referrer the destination holds but its subject's referrers tag index lacks (left so on ghcr.io by a
+#     broken-off copy) fails check-copy, and copying again lists it, keeping the destination's own signature;
 #   - the copy verifies; a wrong key, an unsigned index and a platform without provenance do not;
 #   - a copy without its referrers fails check-copy;
 #   - a tag on the same digest is fine, a tag on another digest fails, the moving tag moves.
@@ -94,6 +96,29 @@ flaky_copy() {
     grep -q '2 platform manifest(s), 5 referrer(s)' flaky.out
 }
 case_ "a copy that fails once is retried" expect-ok flaky_copy
+# a referrer the destination holds but its subject's referrers tag index lacks, as a broken-off copy left one
+# on ghcr.io; the destination also has a signature of its own, which must stay
+R="$H/reindex/controller"; PM="$(crane manifest "$S@$A" | jq -r '.manifests[0].digest')"
+"$REG" copy "$S" "$R" "$A" >> "$LOG" 2>&1
+cosign sign --key other.key --signing-config sc.json --allow-http-registry -y "$R@$PM" >/dev/null 2>&1
+OWN="$(oras discover --plain-http --format json "$R@$PM" |
+  jq -r --argjson s "$(oras discover --plain-http --format json "$S@$PM" | jq '[.referrers[].digest]')" \
+  '.referrers[].digest | select(. as $d | $s | index($d) | not)')"
+SBOM="$(oras discover --plain-http --format json "$S@$PM" |
+  jq -r '.referrers[] | select(.annotations["dev.sigstore.bundle.predicateType"] == "https://cyclonedx.org/bom") | .digest')"
+crane manifest "$R:sha256-${PM#sha256:}" | jq --arg r "$SBOM" '.manifests |= map(select(.digest != $r))' > lost.json
+oras manifest push --plain-http --media-type application/vnd.oci.image.index.v1+json "$R:sha256-${PM#sha256:}" lost.json >/dev/null
+case_ "a referrer missing from its subject's referrers index fails check-copy" expect-fail \
+  "$REG" check-copy "$S" "$R" "$A"
+# shellcheck disable=SC2317  # called by case_
+reindexed() {
+  local listed
+  "$REG" copy "$S" "$R" "$A" || return 1
+  listed="$(oras discover --plain-http --format json "$R@$PM" | jq -r '.referrers[].digest')"
+  echo "listed for $PM: $listed"
+  [ -n "$OWN" ] && grep -qx "$SBOM" <<<"$listed" && grep -qx "$OWN" <<<"$listed"
+}
+case_ "copying again lists it again and keeps the destination's own signature" expect-ok reindexed
 case_ "the copy verifies (signature, SBOM and provenance per platform)" expect-ok env VERIFY_KEY=cosign.pub "$REG" verify "$P" "$A"
 case_ "a wrong key does not verify" expect-fail env VERIFY_KEY=other.pub "$REG" verify "$P" "$A"
 "$REG" copy "$S" "$P" "$U" >> "$LOG" 2>&1; "$REG" copy "$S" "$P" "$N" >> "$LOG" 2>&1
