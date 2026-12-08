@@ -22,8 +22,8 @@ passed and how to verify it.
 
 | What | Where |
 |---|---|
-| Controller (linux/amd64, linux/arm64) | `ghcr.io/xbp-europe/ingress-nginx/controller:v<version>-xbp.<N>`, also tagged with its nginx, ModSecurity and Go versions |
-| Its nginx base image | `ghcr.io/xbp-europe/ingress-nginx/nginx:<base version>-xbp.<N>` |
+| Controller (linux/amd64, linux/arm64) | `ghcr.io/xbp-europe/ingress-nginx/controller:v<version>-xbp.<N>`, also tagged with its nginx, ModSecurity and Go versions; `controller:v<version>` moves to the latest release of that version |
+| Its nginx base image | `ghcr.io/xbp-europe/ingress-nginx/nginx:v<base version>-xbp.<N>` |
 | Certgen of the admission webhook jobs | `ghcr.io/xbp-europe/ingress-nginx/kube-webhook-certgen`, rebuilt only when its inputs change |
 | Helm chart | `oci://ghcr.io/xbp-europe/charts/ingress-nginx`, every image pinned by digest |
 
