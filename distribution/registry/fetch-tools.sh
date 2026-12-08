@@ -19,6 +19,14 @@ fetch() { # name url sha256 [tar member]
   if [ -n "${4:-}" ]; then tar -xzf "$T/dl" -C "$T" "$4" && mv "$T/$4" "$DIR/$1"; else mv "$T/dl" "$DIR/$1"; fi
   chmod +x "$DIR/$1"; echo "$3" > "$DIR/.$1.sha256"; echo "$1 ok"
 }
+# Versions: Renovate's (.github/renovate.json); a bump needs the six sha256 below from the projects' own
+# checksum files in the same change, or the download is refused.
+# renovate: datasource=github-releases depName=google/go-containerregistry
+CRANE_VERSION=v0.22.1
+# renovate: datasource=github-releases depName=oras-project/oras
+ORAS_VERSION=v1.4.0
+# renovate: datasource=github-releases depName=sigstore/cosign
+COSIGN_VERSION=v3.1.6
 case "$(uname -m)" in
   x86_64)
     A=amd64; CRANE_A=x86_64
@@ -32,9 +40,10 @@ case "$(uname -m)" in
     COSIGN_SHA=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334 ;;
   *) echo "no pinned tools for $(uname -m)" >&2; exit 1 ;;
 esac
-fetch crane  "https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_$CRANE_A.tar.gz" \
+fetch crane  "https://github.com/google/go-containerregistry/releases/download/$CRANE_VERSION/go-containerregistry_Linux_$CRANE_A.tar.gz" \
   "$CRANE_SHA" crane
-fetch oras   "https://github.com/oras-project/oras/releases/download/v1.4.0/oras_1.4.0_linux_$A.tar.gz" "$ORAS_SHA" oras
-fetch cosign "https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-$A" "$COSIGN_SHA"
+fetch oras   "https://github.com/oras-project/oras/releases/download/$ORAS_VERSION/oras_${ORAS_VERSION#v}_linux_$A.tar.gz" \
+  "$ORAS_SHA" oras
+fetch cosign "https://github.com/sigstore/cosign/releases/download/$COSIGN_VERSION/cosign-linux-$A" "$COSIGN_SHA"
 exit
 }

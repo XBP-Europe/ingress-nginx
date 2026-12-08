@@ -1,0 +1,74 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "Dependency updates for what this repository pins itself: the GitHub Actions, the images and tools of distribution/, and the base images of our nginx and certgen builds.",
+    "Not here: the controller's Go modules and upstream's files (they come with each new upstream base, see distribution/README.md), and the nginx build's sources in images/nginx/rootfs/build.sh (distribution/check-updates.sh in cve-check.yml).",
+    "Every PR runs build-verify.yml and is merged by a person."
+  ],
+  "extends": ["config:recommended", ":gitSignOff", "helpers:pinGitHubActionDigests"],
+  "timezone": "Europe/Berlin",
+  "schedule": ["before 6am on monday"],
+  "minimumReleaseAge": "7 days",
+  "semanticCommits": "enabled",
+  "semanticCommitType": "build",
+  "semanticCommitScope": "deps",
+  "labels": ["dependencies"],
+  "enabledManagers": ["github-actions", "dockerfile", "custom.regex"],
+  "includePaths": [
+    ".github/workflows/**",
+    "distribution/**",
+    "images/nginx/rootfs/Dockerfile",
+    "images/kube-webhook-certgen/rootfs/Dockerfile"
+  ],
+  "major": { "dependencyDashboardApproval": true },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Images pinned as name:tag@sha256:digest in distribution/'s scripts and distribution/go-image",
+      "managerFilePatterns": ["/^distribution/.+\\.sh$/", "/^distribution/go-image$/"],
+      "matchStrings": ["(?<depName>[a-z0-9][a-z0-9./_-]*):(?<currentValue>[A-Za-z0-9._-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Versions marked '# renovate: datasource=… depName=…' on the line above (the downloaded tools need their sha256 updated by hand in the same PR)",
+      "managerFilePatterns": ["/^distribution/.+\\.sh$/"],
+      "matchStrings": ["# renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>\\S+)\\n[A-Z_]+_VERSION=(?<currentValue>\\S+)"]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "All GitHub Actions in one PR (GitHub-owned actions only, pinned by SHA with the version as a comment)",
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions"
+    },
+    {
+      "description": "Alpine patch releases and digests in one PR, everywhere at once (the nginx base, the helper containers)",
+      "matchPackageNames": ["alpine"],
+      "matchUpdateTypes": ["patch", "digest"],
+      "groupName": "Alpine"
+    },
+    {
+      "description": "A new Alpine or Go minor changes the base of every build: only on request from the dependency dashboard",
+      "matchPackageNames": ["alpine", "golang"],
+      "matchUpdateTypes": ["minor"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "The refresh guard suite needs an Alpine older than Alpine's mirror, so that a real refresh has packages to upgrade",
+      "matchFileNames": ["distribution/refresh/test-guard.sh"],
+      "matchPackageNames": ["alpine"],
+      "enabled": false
+    },
+    {
+      "description": "The kind node image comes from kind's release notes (a digest per kind release): only on request, together with kind",
+      "matchPackageNames": ["kindest/node"],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "The CRS test harness (albedo, like go-ftw) follows the version the CRS release's own tests use",
+      "matchPackageNames": ["ghcr.io/coreruleset/albedo"],
+      "enabled": false
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Static checks of the distribution tooling (run in CI; run locally before committing): ShellCheck on every
-# script under distribution/, YAML syntax of distribution/ and .github/, JSON syntax of distribution/.
+# script under distribution/, YAML syntax of distribution/ and .github/, JSON syntax of distribution/ and .github/.
 # Tools run as digest-pinned containers. The upstream code has its own checks (make static-check).
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
    # script made it execute shifted code
@@ -21,7 +21,7 @@ for f in "${yamls[@]}"; do
 done; rm -f "$tmp"
 echo "${#yamls[@]} files"
 echo "==> JSON"
-mapfile -t jsons < <(git ls-files 'distribution/*.json')
+mapfile -t jsons < <(git ls-files 'distribution/*.json' '.github/*.json')
 for f in "${jsons[@]}"; do python3 -c 'import json,sys;json.load(open(sys.argv[1]))' "$f" 2>/dev/null || { echo "JSON error in $f"; rc=1; }; done
 echo "${#jsons[@]} files"
 [ "$rc" = 0 ] && echo "lint ok" || echo "ERROR: lint failed"
