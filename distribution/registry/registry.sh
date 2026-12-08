@@ -6,7 +6,9 @@
 #
 #   registry.sh copy SRC_REPO DST_REPO DIGEST        the index (or manifest) DIGEST, its platform manifests and
 #                                                    every referrer of each (signatures, SBOMs, provenance, the
-#                                                    gate and chart attestations), then check-copy; both again
+#                                                    gate and chart attestations); a referrer DST holds but its
+#                                                    subject's referrers tag index lacks is listed there again
+#                                                    (reindex below); then check-copy; all again
 #                                                    after a failure, up to 5 times (a copy is idempotent, and
 #                                                    ghcr.io answered 404 for a manifest oras cp had just pushed
 #                                                    into a package that push created; COPY_RETRY_SECONDS, 15:
@@ -68,11 +70,48 @@ check_copy() { # SRC DST DIGEST
   echo "copy ok: $dst@$d, $(children "$dst" "$d" | wc -l) platform manifest(s), $(referrers "$dst" "$d" | wc -l) referrer(s)"
 }
 
+reindex() { # SRC DST DIGEST
+  # Without the referrers API (ghcr.io) a client lists each referrer in its subject's referrers tag index
+  # sha256-<hex>. A copy that broke off there left a referrer in DST that this index lacked, and oras cp skips
+  # what exists, so it never listed it again. Here each such index is extended by the referrers of SRC that
+  # DST holds but does not list; an entry is never removed (a signature made on DST stays).
+  local s r tag cur add new tmp subjects
+  subjects="$(comm -23 <(referrers "$1" "$3" | cut -d' ' -f1,2) <(referrers "$2" "$3" | cut -d' ' -f1,2) |
+    while read -r s r; do if crane digest "$2@$r" >/dev/null 2>&1; then echo "$s"; fi; done | sort -u)"
+  for s in $subjects; do
+    tag="sha256-${s#sha256:}"; cur='[]'
+    # a registry may resolve the missing tag sha256-<hex> to the subject sha256:<hex> itself
+    if [ "$(crane digest "$2:$tag" 2>/dev/null)" != "$s" ]; then
+      cur="$(crane manifest "$2:$tag" 2>/dev/null |
+        jq -c 'if .mediaType == "application/vnd.oci.image.index.v1+json" then .manifests // [] else [] end')" || cur='[]'
+      [ -n "$cur" ] || cur='[]'
+    fi
+    add='[]'
+    for r in $(oras discover "${ORAS_ONE[@]}" --format json "$1@$s" | jq -r '.referrers[]?.digest'); do
+      crane digest "$2@$r" >/dev/null 2>&1 || continue
+      add="$(oras discover "${ORAS_ONE[@]}" --format json "$1@$s" | jq -c --arg r "$r" --argjson a "$add" \
+        '$a + [.referrers[] | select(.digest == $r) |
+               {mediaType, digest, size, artifactType, annotations} | with_entries(select(.value != null))]')"
+    done
+    new="$(jq -c --argjson a "$add" '. as $c | $c + [$a[] | select(.digest as $d | $c | all(.digest != $d))]' <<<"$cur")"
+    [ "$(jq length <<<"$new")" != "$(jq length <<<"$cur")" ] || continue
+    tmp="$(mktemp)"
+    jq -n --argjson m "$new" '{schemaVersion: 2, mediaType: "application/vnd.oci.image.index.v1+json", manifests: $m}' > "$tmp"
+    if ! oras manifest push "${ORAS_ONE[@]}" --media-type application/vnd.oci.image.index.v1+json "$2:$tag" "$tmp" >/dev/null; then
+      rm -f "$tmp"; echo "cannot write the referrers index $2:$tag" >&2; return 1
+    fi
+    rm -f "$tmp"
+    echo "referrers index $2:$tag: $(jq length <<<"$cur") -> $(jq length <<<"$new") referrer(s)"
+  done
+}
+
 copy() { # SRC DST DIGEST
   local i
   for i in 1 2 3 4 5; do
     # check_copy in a subshell: its die ends this attempt, not the script
-    if oras cp -r "${ORAS_FROM[@]}" "${ORAS_TO[@]}" "$1@$3" "$2@$3" >/dev/null && (check_copy "$@"); then return; fi
+    if oras cp -r "${ORAS_FROM[@]}" "${ORAS_TO[@]}" "$1@$3" "$2@$3" >/dev/null && reindex "$@" && (check_copy "$@"); then
+      return
+    fi
     [ "$i" = 5 ] && break
     echo "copy $1@$3 -> $2: attempt $i failed, again in $((i * ${COPY_RETRY_SECONDS:-15}))s" >&2
     sleep "$((i * ${COPY_RETRY_SECONDS:-15}))"
