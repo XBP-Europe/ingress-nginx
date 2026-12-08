@@ -109,6 +109,14 @@ Each script's header has its options; results go to the script's `work/` directo
 | `nightly.yml` | daily 01:30 UTC, by hand, and pull requests that change it or `build-verify.yml` | `build-verify` with the smoke test on arm64 too, then on amd64 the full e2e suite (no known failures), CRS's regression suite and nginx's tests under AddressSanitizer. A scheduled or manual run that fails opens or updates the issue "CI: nightly failed" |
 | `cve-check.yml` | daily 05:00 UTC, by hand, and pull requests that change the check (issue step dry-run) | `check-updates.sh` on `main` and every `release-v*` branch; its findings go into the issue "Updates or vulnerabilities to assess", kept current and closed when none are left. A failed run opens "CI: cve-check failed" |
 
+**Dependency updates:** Renovate (the Mend Renovate app, configured in
+[`.github/renovate.json`](../.github/renovate.json)) opens pull requests on Mondays for what this repository
+pins itself: the GitHub Actions, the images and tools of `distribution/`, and the Alpine and distroless bases
+of the nginx and certgen builds. New majors, and Alpine or Go minors, wait for approval on its dependency
+dashboard. A tool that a `fetch-tools.sh` downloads needs its sha256 lines updated from the project's own
+checksum file in the same pull request; until then the download is refused. The controller's Go modules come
+with each new Chainguard release (below), the nginx build's sources are reported by `check-updates.sh`.
+
 ## Notes for Ingress authors
 
 - **Snippets** are allowed, but one invalid snippet makes nginx refuse the whole new configuration: no
