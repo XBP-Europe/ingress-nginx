@@ -149,6 +149,7 @@ step "1/8 preflight"
 for t in git docker make curl gpg sha256sum python3 tar; do
   command -v "$t" >/dev/null || die "missing tool: $t"
 done
+[ "$PUSH" = 0 ] || command -v crane >/dev/null || die "missing tool for --push: crane (distribution/registry/fetch-tools.sh)"
 docker buildx version >/dev/null 2>&1 || die "docker buildx is required"
 docker info >/dev/null 2>&1 || die "cannot talk to the Docker daemon"
 # Another architecture than the host's runs through QEMU (binfmt_misc): the base build, the controller
@@ -323,13 +324,25 @@ local_digest_ref() {
   docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$1" 2>/dev/null |
     grep -m1 "^${repo}@sha256:" || true
 }
+# push_image LOCAL_REF: pushes a local image and prints repo@sha256:…. crane uploads every layer itself from
+# the saved image. Not docker push: it mounts layers that another repository of the same registry has (the
+# base's layers from the base repository), and ghcr.io refuses such a mount into a package that does not
+# exist yet ("unknown blob": the first release, 2026-12-08).
+push_image() {
+  local t="$WORK/push-image.tar" d
+  docker save "$1" -o "$t" || die "cannot save $1"
+  d="$(crane push "$t" "$1")" || { rm -f "$t"; die "cannot push $1"; }
+  rm -f "$t"
+  [[ "$d" == "$(repo_of "$1")"@sha256:* ]] || die "crane pushed $1 but printed '$d'"
+  printf '%s' "$d"
+}
 # repo@sha256:… for a reference: pushes a local image first when --push is set,
 # otherwise resolves the digest from the registry.
 resolve_to_digest() {
   local ref="$1" d
   case "$ref" in *@sha256:*) printf '%s' "$ref"; return ;; esac
   if docker image inspect "$ref" >/dev/null 2>&1; then
-    [ "$PUSH" = 1 ] && docker push --quiet "$ref" >/dev/null
+    if [ "$PUSH" = 1 ]; then push_image "$ref"; return; fi
     d="$(local_digest_ref "$ref")"
     [ -n "$d" ] && { printf '%s' "$d"; return; }
   fi
@@ -667,9 +680,7 @@ fi
 # ---------------------------------------------------------------- 8. push
 if [ "$PUSH" = 1 ]; then
   step "8/8 push controller"
-  docker push --quiet "$CONTROLLER_REF" >/dev/null
-  DIGEST="$(local_digest_ref "$CONTROLLER_REF")"
-  [ -n "$DIGEST" ] || die "pushed $CONTROLLER_REF but found no digest for $(repo_of "$CONTROLLER_REF")"
+  DIGEST="$(push_image "$CONTROLLER_REF")"
   echo "pushed controller: $DIGEST"
   # The build record the release stages and attests (distribution/release/provenance.py): what was built
   # from what, by digest.
