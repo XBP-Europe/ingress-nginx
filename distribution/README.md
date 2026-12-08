@@ -147,3 +147,17 @@ with each new Chainguard release (below), the nginx build's sources are reported
 Rebase this branch onto the new `controller-v*` tag, resolve conflicts in the files our commits change, update
 `TAG`, then run `build-ingress-nginx.sh --verify-only` and the full build and test suites. A checksum
 mismatch **without** a version bump means an archive changed under its URL: investigate before building.
+
+The rebase replaces both maintained branches, so it lands without a pull request (whose checks would run on a
+merge with the branch it replaces, not on the commit that lands):
+
+1. An org owner pushes the new base tag and the rebased series as the candidate branch `update/<base>`:
+   `git push origin refs/tags/controller-v<base> <rebased>:refs/heads/update/v<base>`. The push runs
+   `build-verify.yml` on exactly that commit.
+2. Review `git range-diff <old base>..<old main> controller-v<base>..update/v<base>`.
+3. `distribution/base-update.sh check <candidate> <old main>` (read-only), then `… land <candidate> <old main>`:
+   it refuses unless both branches are still at the old commit, every required check is green on the
+   candidate and every commit since the base tag has the public committer and its author's sign-off; then it
+   moves `release-v1.15` and `main` in one atomic `--force-with-lease` push under a temporary org-admin
+   bypass of the branch rulesets, removed whatever the push does.
+4. Delete `update/v<base>`; rebase open pull requests onto the new `main`.
