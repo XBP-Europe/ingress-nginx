@@ -16,7 +16,9 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REGISTRY_IMAGE=registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
-ALPINE="$(sed -n 's/^PLATFORM_PROBE_IMAGE=//p' "$HERE/../build-ingress-nginx.sh")"
+# its own pin, not the build's: it must stay older than Alpine's mirror when the other pins move (Renovate
+# leaves it alone), or a real refresh would find nothing to upgrade
+ALPINE=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 WORK="$HERE/work"; mkdir -p "$WORK"
 LOG="$WORK/test-guard-$(date -u +%Y%m%dT%H%M%S).log"
 "$HERE/../registry/fetch-tools.sh" "$WORK/bin" >/dev/null
