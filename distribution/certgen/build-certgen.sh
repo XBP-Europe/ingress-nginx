@@ -129,9 +129,13 @@ fi
 
 if [ "$PUSH" = 1 ]; then
   step "push"
-  docker push -q "$REF" >/dev/null
-  DIGEST="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$REF" | grep -m1 "^${REF%:*}@" | cut -d@ -f2)"
-  [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || die "pushed $REF but found no digest"
+  # crane uploads every layer itself (build-ingress-nginx.sh push_image: docker push would mount layers from
+  # other repositories of the registry, which ghcr.io refuses into a package that does not exist yet)
+  command -v crane >/dev/null || die "--push needs crane (distribution/registry/fetch-tools.sh)"
+  docker save "$REF" -o "$W/push.tar" || die "cannot save $REF"
+  pushed="$(crane push "$W/push.tar" "$REF")" || die "cannot push $REF"
+  rm -f "$W/push.tar"; DIGEST="${pushed#*@}"
+  [[ "$pushed" == "${REF%:*}@sha256:"* ]] && [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || die "pushed $REF but crane printed '$pushed'"
   echo "pushed $REF@$DIGEST"
   if [ -n "$REPORT_DIR" ]; then
     trivy convert --quiet --format cyclonedx --output /out/sbom.cdx.json /out/trivy-report.json ||
