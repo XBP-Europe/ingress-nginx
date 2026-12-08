@@ -89,6 +89,7 @@ SNAPSHOT_CHECK=1
 # Vulnerability scanner and SBOM generator, pinned by digest. TRIVY_CACHE (env) keeps its database.
 TRIVY_IMAGE=aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
 # Call-graph check of the controller's Go code (golang.org/x/vuln, pinned module version).
+# renovate: datasource=go depName=golang.org/x/vuln
 GOVULNCHECK_VERSION=v1.8.0
 
 while [ $# -gt 0 ]; do
