@@ -24,7 +24,8 @@ import (
 )
 
 // xbp patch 0016. nginx's verdict on each path as `location ~* "^<path>"` in our image
-// (nginx 1.31.10, PCRE; `nginx -t`, 2026-11-26): the check must never refuse what nginx accepts.
+// (nginx 1.31.10, PCRE; `nginx -t`, 2026-11-26 and 2026-12-09): the check must never refuse what nginx accepts,
+// except a named capture group, which nginx accepts but makes a variable of every server.
 var regexPathCases = []struct {
 	path        string
 	nginxAccept bool
@@ -55,8 +56,19 @@ var regexPathCases = []struct {
 	{`/(static/.*)`, true, false}, // a production path
 	{`/[]a]`, true, false},
 	{`/\Qa(b\E`, true, false},
-	{`/(?<name>x)`, true, false},
-	{`/(?P<name>x)`, true, false},
+	{`/(?<name>x)`, true, true},                     // named groups: a variable of every server
+	{`/(?P<name>x)`, true, true},                    // the same
+	{`/(?'name'x)`, true, true},                     // the same
+	{`/a/(?<http_authorization>[^/]*)`, true, true}, // $http_authorization empty for every other host
+	{`/a/(?<host>[^/]*)`, false, true},              // nginx: the duplicate "host" variable
+	{`/a/(?<request_uri>x)`, false, true},           // nginx: the duplicate "request_uri" variable
+	{`/a/(?<x>a)/(?<x>b)`, false, true},             // two named subpatterns have the same name
+	{`/(?<!a)b`, true, false},                       // a look-behind is no named group
+	{`/\(?<x>`, true, false},                        // an escaped parenthesis: no group
+	{`/[(?<x>]`, true, false},                       // in a character class: no group
+	{`/[]a(?<x>]`, true, false},                     // ] first in the class is a literal
+	{`/\Q(?<x>\E`, true, false},                     // quoted: no group
+	{`/(?|(a)|(b))`, true, false},                   // a branch reset is fine
 	{`/plain/path_1.2-x`, true, false},
 }
 
@@ -75,7 +87,7 @@ func TestValidateRegexPaths(t *testing.T) {
 		if (err != nil) != c.refused {
 			t.Errorf("%q: refused %v (%v), want %v", c.path, err != nil, err, c.refused)
 		}
-		if c.nginxAccept && err != nil {
+		if c.nginxAccept && err != nil && namedGroup(c.path) == "" {
 			t.Errorf("%q: nginx accepts it, the check must not refuse it", c.path)
 		}
 		if err != nil && !strings.Contains(err.Error(), "a.example.com") {
@@ -89,5 +101,10 @@ func TestValidateRegexPaths(t *testing.T) {
 	}
 	if ValidateRegexPaths(nil) != nil || ValidateRegexPaths(&networking.Ingress{}) != nil {
 		t.Error("nil or empty Ingress")
+	}
+	// a named group: the error names the group and the variable nginx would make of it
+	err = ValidateRegexPaths(regexPathIngress("/a/(?P<http_upgrade>x)"))
+	if err == nil || !strings.Contains(err.Error(), `named capture group "http_upgrade"`) || !strings.Contains(err.Error(), "$http_upgrade") {
+		t.Errorf("named group: %v", err)
 	}
 }
