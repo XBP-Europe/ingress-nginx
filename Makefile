@@ -154,6 +154,7 @@ test:  ## Run go unit tests.
 		REPO_INFO=$(REPO_INFO) \
 		TAG=$(TAG) \
 		GOFLAGS="-buildvcs=false" \
+		GO_TEST_FLAGS="$(GO_TEST_FLAGS)" \
 		test/test.sh
 
 .PHONY: helm-test
