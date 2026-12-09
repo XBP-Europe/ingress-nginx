@@ -84,6 +84,9 @@ and how the change was tested.
   external name, which kept sending its requests to the old target.
 - ModSecurity rules are loaded once per server instead of once per location, when its locations share them.
 - The TLS passthrough proxy recovers from a malformed ClientHello.
+- The dynamic configuration (backends, servers, certificates, TCP/UDP) goes over mutually authenticated
+  TLS 1.3 on Unix sockets in a 0700 directory, not over the loopback ports, which anything in the pod's network
+  namespace could reach (ported from forkline/ingress-nginx, GHSA-6jvq-g3rh-vrh3).
 
 **Build:** Go 1.26.12 for the controller binaries; the `kube-webhook-certgen` base image is pinned by digest.
 

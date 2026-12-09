@@ -63,6 +63,11 @@ function _M.call()
     ngx.status = ngx.HTTP_BAD_REQUEST
     return
   end
+
+  local sent, send_err = sock:send("OK\n")
+  if not sent then
+    ngx.log(ngx.ERR, "failed to acknowledge stream configuration: ", send_err)
+  end
 end
 
 return _M
