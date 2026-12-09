@@ -17,6 +17,7 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 BASE="$1"; NEW="$2"; SRC="$3"; RD="$4"
 mkdir -p "$RD"; RD="$(cd "$RD" && pwd)"
 TRIVY_IMAGE="$(sed -n 's/^TRIVY_IMAGE=//p' "$HERE/../build-ingress-nginx.sh")"
+"$HERE/../registry/verify-trivy.sh" "$TRIVY_IMAGE" >&2 || exit 1   # signed by Aqua's release workflow
 docker pull -q "$BASE" >/dev/null; docker pull -q "$NEW" >/dev/null
 
 reports() { # IMAGE -> what the build reports
