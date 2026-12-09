@@ -247,7 +247,7 @@ def add(repo, var):
 url = r"https://github\.com/([\w.-]+/[\w.-]+)/archive/\$\{?(\w+)\}?\.tar\.gz"
 for repo, var in dict.fromkeys(re.findall(url, build)): add(repo, var)
 # git clones pinned by a variable (libmodsecurity, CRS, otel-cpp-contrib): the repository of its compare URL,
-# if build.sh uses the variable at all (NJS_VERSION is still exported, but njs is no longer built)
+# if build.sh uses the variable at all (an exported variable no download uses is not a source)
 archive_vars = {v for _, v in re.findall(url, build)}
 for m in re.finditer(r"^# Check for recent changes: https://github\.com/([\w.-]+/[\w.-]+)/compare/\S+\n(?:#[^\n]*\n)*export (\w+)=", build, re.M):
     used = re.search(r"\$\{?" + m.group(2) + r"\b", build)
