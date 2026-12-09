@@ -169,6 +169,7 @@ data:
         add_header X-Backend-Real-IP "$http_x_real_ip" always;
         add_header X-Backend-Connection "[$http_connection]" always;
         add_header X-Backend-Upgrade "[$http_upgrade]" always;
+        add_header X-Backend-Request-URI $request_uri always;
         return 200 "portal\n";
       }
       location /admin/ {
@@ -179,7 +180,7 @@ data:
       location /console/ { return 200 "console\n"; }
       # external-auth test (auth-url): 200 with the right header, else 401
       location = /auth-check { if ($http_x_smoke_auth = "ok") { return 200; } return 401; }
-      location /auth-test/ { return 200 "authed\n"; }
+      location /auth-test/ { add_header X-Backend-Request-URI $request_uri always; return 200 "authed\n"; }
     }
 ---
 apiVersion: apps/v1
@@ -442,6 +443,38 @@ AUTH
   ay="$(for _ in 1 2 3 4 5; do curl -sk -o /dev/null --max-time 8 $S -H 'X-Smoke-Auth: ok' -w '%{http_code} ' https://$HOST:$PF_HTTPS/auth-test/; done)"
   sg="$(k -n ingress-nginx logs "$CPOD" --since-time="$since" 2>/dev/null | grep -c 'exited on signal')"
   check "external auth (auth-url)"          "$([ -n "$au" ] && [ "$an" = 401 ] && [ "$ay" = '200 200 200 200 200 ' ] && [ "$sg" = 0 ] && echo ok)" "without header $an, with header $ay, worker crashes $sg"
+  # Path forms against auth-url (Kong CVE-2026-125092, APISIX CVE-2026-124680: routing on one reading of the
+  # path while the upstream reads another bypassed route-level authentication). nginx matches locations on the
+  # normalized path and passes the request target to the upstream as the client sent it. Each target aims at
+  # /auth-test/ (auth-url) from app's unprotected /portal. FAIL: the protected answer without credentials. INFO:
+  # targets that reach an unprotected location while a Java servlet container's reading of the forwarded target
+  # (";" path parameters dropped, %2e and %2f decoded, dot segments resolved) is /auth-test/, the "..;" exposure
+  # of Tomcat-like backends, which this nginx backend cannot show itself.
+  pbad=""; pjava=""; prow=""
+  for t in '/portal/../auth-test/' '/portal/%2e%2e/auth-test/' '/portal/..%2fauth-test/' '/portal/..;/auth-test/' \
+           '/portal;x=1/../auth-test/' '/portal/.;/../auth-test/' '/portal#/../auth-test/' '//auth-test/' '/./auth-test/' \
+           '/auth-test%2f'; do
+    rm -f "$WORK/pn.h" "$WORK/pn.b"
+    c="$(curl -sk --max-time 8 $S --path-as-is --request-target "$t" -D "$WORK/pn.h" -o "$WORK/pn.b" -w '%{http_code}' \
+      "https://$HOST:$PF_HTTPS/" 2>/dev/null || true)"
+    seen="$(grep -i '^x-backend-request-uri:' "$WORK/pn.h" 2>/dev/null | head -1 | cut -d' ' -f2- | tr -d '\r')"
+    grep -q authed "$WORK/pn.b" 2>/dev/null && pbad+=" $t"
+    java="$(python3 -I -c '
+import sys, urllib.parse
+t = sys.argv[1].split("#", 1)[0].split("?", 1)[0]
+p = urllib.parse.unquote("/".join(s.split(";", 1)[0] for s in t.split("/")))
+out = []
+for s in p.split("/"):
+    if s == "..":
+        out = out[:-1]
+    elif s not in ("", "."):
+        out.append(s)
+print(("/" + "/".join(out) + ("/" if p.endswith("/") and out else "")) if t else "")' "$seen")"
+    [ "$c" != 401 ] && [ "$java" = /auth-test/ ] && pjava+=" $t"
+    prow+=" ${c:-000}"
+  done
+  check "auth-url: no path form gets past it"   "$([ -z "$pbad" ] && echo ok)" "10 targets at /auth-test/ from /portal, without credentials: statuses$prow${pbad:+; protected answer for:$pbad}"
+  [ -z "$pjava" ] || printf '  INFO  %-44s %s\n' "auth-url: Java reading of forwarded targets" "would map to /auth-test/ while nginx routed them to an unprotected location:$pjava"
   k -n demo delete ingress smoke-auth --ignore-not-found >/dev/null 2>&1
   # reload: add a header via the snippet, wait for the controller to reload, see it live
   since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
