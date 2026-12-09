@@ -1,0 +1,92 @@
+---
+# This repository's own cases for CRS 941100 (@detectXSS, libinjection), run with CRS's suite by
+# run-crs-tests.sh. GHSA-r97g-xfh2-h3jj: libinjection up to v4.0.1 matched a URL's first letters against JAVA
+# (DATA, VBSCRIPT, ...) skipping only NUL and LF, but browsers strip TAB, LF and CR anywhere in a URL, so a TAB
+# or CR inside those letters hid javascript: from @detectXSS. Each case puts one there, as a numeric entity, a
+# named entity or a raw byte; all five pass with v4.0.3 and fail with libmodsecurity 3.0.17's bundled v4.0.0
+# (negative control 2026-12-09 against release 16's image). LF is no case: v4.0.0 already skipped it.
+meta:
+  author: "XBP Europe"
+  description: "libinjection: TAB or CR inside a javascript: URL scheme (GHSA-r97g-xfh2-h3jj)"
+rule_id: 941100
+tests:
+  - test_id: 9001
+    desc: "TAB as &#9; inside JAVA (t:htmlEntityDecode makes it a raw TAB)"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          method: GET
+          port: 80
+          uri: "/get?x=%3Ca%20href%3D%22ja%26%239%3Bvascript%3Aalert%281%29%22%3Ex%3C%2Fa%3E"
+          headers:
+            User-Agent: "OWASP CRS test agent"
+            Host: localhost
+            Accept: text/xml,application/xml,application/xhtml+xml,text/html;q=0.9,text/plain;q=0.8,image/png,*/*;q=0.5
+          version: "HTTP/1.1"
+        output:
+          log:
+            expect_ids: [941100]
+  - test_id: 9002
+    desc: "CR as &#13; inside JAVA"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          method: GET
+          port: 80
+          uri: "/get?x=%3Ca%20href%3D%22ja%26%2313%3Bvascript%3Aalert%281%29%22%3Ex%3C%2Fa%3E"
+          headers:
+            User-Agent: "OWASP CRS test agent"
+            Host: localhost
+            Accept: text/xml,application/xml,application/xhtml+xml,text/html;q=0.9,text/plain;q=0.8,image/png,*/*;q=0.5
+          version: "HTTP/1.1"
+        output:
+          log:
+            expect_ids: [941100]
+  - test_id: 9003
+    desc: "TAB as &Tab; inside JAVA (ModSecurity's t:htmlEntityDecode decodes &Tab; too)"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          method: GET
+          port: 80
+          uri: "/get?x=%3Ca%20href%3D%22ja%26Tab%3Bvascript%3Aalert%281%29%22%3Ex%3C%2Fa%3E"
+          headers:
+            User-Agent: "OWASP CRS test agent"
+            Host: localhost
+            Accept: text/xml,application/xml,application/xhtml+xml,text/html;q=0.9,text/plain;q=0.8,image/png,*/*;q=0.5
+          version: "HTTP/1.1"
+        output:
+          log:
+            expect_ids: [941100]
+  - test_id: 9004
+    desc: "a raw TAB inside JAVA"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          method: GET
+          port: 80
+          uri: "/get?x=%3Ca%20href%3D%22ja%09vascript%3Aalert%281%29%22%3Ex%3C%2Fa%3E"
+          headers:
+            User-Agent: "OWASP CRS test agent"
+            Host: localhost
+            Accept: text/xml,application/xml,application/xhtml+xml,text/html;q=0.9,text/plain;q=0.8,image/png,*/*;q=0.5
+          version: "HTTP/1.1"
+        output:
+          log:
+            expect_ids: [941100]
+  - test_id: 9005
+    desc: "a raw CR inside JAVA"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          method: GET
+          port: 80
+          uri: "/get?x=%3Ca%20href%3D%22ja%0Dvascript%3Aalert%281%29%22%3Ex%3C%2Fa%3E"
+          headers:
+            User-Agent: "OWASP CRS test agent"
+            Host: localhost
+            Accept: text/xml,application/xml,application/xhtml+xml,text/html;q=0.9,text/plain;q=0.8,image/png,*/*;q=0.5
+          version: "HTTP/1.1"
+        output:
+          log:
+            expect_ids: [941100]
