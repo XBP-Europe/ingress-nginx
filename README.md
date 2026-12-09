@@ -82,7 +82,7 @@ and how the change was tested.
 - ModSecurity rules are loaded once per server instead of once per location, when its locations share them.
 - The TLS passthrough proxy recovers from a malformed ClientHello.
 
-**Build:** Go 1.26.11 for the controller binaries; the `kube-webhook-certgen` base image is pinned by digest.
+**Build:** Go 1.26.12 for the controller binaries; the `kube-webhook-certgen` base image is pinned by digest.
 
 ## Building and testing
 
