@@ -26,11 +26,12 @@ done; rm -f "$tmp"
 echo "${#yamls[@]} files"
 echo "==> luacheck (rootfs/etc/nginx/lua)"
 # the globals and options of upstream's hack/verify-lualint.sh; .luacheckrc excludes the tests
-docker run --rm -v "$PWD:/mnt" -w /mnt "$LUACHECK" --codes --no-max-comment-line-length -q \
-  --globals lua_ingress --globals configuration --globals balancer --globals monitor --globals certificate \
-  --globals tcp_udp_configuration --globals tcp_udp_balancer rootfs/etc/nginx/lua/ || rc=1
+# (--globals takes a list: the next option ends it, or it swallows the directory)
+docker run --rm -v "$PWD:/mnt" -w /mnt "$LUACHECK" --codes \
+  --globals lua_ingress configuration balancer monitor certificate tcp_udp_configuration tcp_udp_balancer \
+  --no-max-comment-line-length -q rootfs/etc/nginx/lua/ || rc=1
 echo "==> actionlint (.github/workflows)"
-docker run --rm -v "$PWD:/repo" -w /repo "$ACTIONLINT" -color=never || rc=1
+docker run --rm -v "$PWD:/repo" -w /repo "$ACTIONLINT" -no-color || rc=1
 echo "==> JSON"
 mapfile -t jsons < <(git ls-files 'distribution/*.json' '.github/*.json')
 for f in "${jsons[@]}"; do python3 -c 'import json,sys;json.load(open(sys.argv[1]))' "$f" 2>/dev/null || { echo "JSON error in $f"; rc=1; }; done
