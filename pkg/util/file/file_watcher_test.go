@@ -98,16 +98,19 @@ func TestFileWatcherWithNestedSymlink(t *testing.T) {
 	}
 
 	count := 0
-	events := make(chan bool, 10)
+	// the callback runs on the watcher's goroutine: it reports the new target over the channel and touches no
+	// variable of the test's goroutine (it set err and targetName, a data race under -race)
+	events := make(chan string, 10)
 	fw, err := NewFileWatcher(mainLink, func() {
 		count++
 		if count != 1 {
-			t.Fatalf("expected 1 but returned %v", count)
+			t.Errorf("expected 1 but returned %v", count)
 		}
-		if targetName, err = filepath.EvalSymlinks(mainLink); err != nil {
-			t.Fatalf("unexpected error: %v", err)
+		name, evalErr := filepath.EvalSymlinks(mainLink)
+		if evalErr != nil {
+			t.Errorf("unexpected error: %v", evalErr)
 		}
-		events <- true
+		events <- name
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -130,7 +133,7 @@ func TestFileWatcherWithNestedSymlink(t *testing.T) {
 
 	timeoutChan := prepareTimeout()
 	select {
-	case <-events:
+	case targetName = <-events:
 	case <-timeoutChan:
 		t.Fatalf("expected an event shortly after creating a file and relinking")
 	}
