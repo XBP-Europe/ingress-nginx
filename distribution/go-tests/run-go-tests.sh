@@ -9,6 +9,7 @@
 #   distribution/go-tests/run-go-tests.sh [--commit REV]
 #   --commit REV     the commit to test, any git revision                                   [HEAD]
 #                    (--commit controller-v1.15.19: the base release's own cases, without our changes)
+#   GO_TEST_FLAGS='…'  go test flags                    [-race -shuffle=on on amd64, -shuffle=on elsewhere]
 #
 # Exit: make's exit code. Log and summary: distribution/go-tests/work/g<commit>-<time>/.
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
@@ -46,12 +47,17 @@ case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) arch="$(un
 set +e
 docker_config="${DOCKER_CONFIG:-$HOME/.docker}"
 # COMMIT_SHA and REPO_INFO given here: the Makefile would ask git, which finds the repository around the copy
+# -shuffle=on runs the tests of each package in a random order (the seed is in the log: -shuffle=<seed> repeats
+# it), so a test that depends on another's leftovers fails; -race (amd64: the race detector's platform in the
+# test image) finds data races, as NGINX Gateway Fabric runs its tests. GO_TEST_FLAGS overrides both.
+flags="${GO_TEST_FLAGS-$([ "$arch" = amd64 ] && echo "-race -shuffle=on" || echo "-shuffle=on")}"
+echo "go test flags: ${flags:-none}"
 DOCKER_CONFIG="$docker_config" HOME="$OUT/empty-home" make -C "$CP" test ARCH="$arch" COMMIT_SHA="git-$SHORT" \
-  REPO_INFO=https://github.com/XBP-Europe/ingress-nginx > "$OUT/test.log" 2>&1
+  REPO_INFO=https://github.com/XBP-Europe/ingress-nginx GO_TEST_FLAGS="$flags" > "$OUT/test.log" 2>&1
 rc=$?
 set -e
 {
-  echo "commit=$COMMIT ref=$COMMIT_REV exit=$rc"
+  echo "commit=$COMMIT ref=$COMMIT_REV exit=$rc go-test-flags=${flags:-none}"
   sed 's/\x1b\[[0-9;]*m//g; s/\r$//' "$OUT/test.log" > "$OUT/test.txt"
   echo "packages: $(grep -cE '^ok\s' "$OUT/test.txt") ok, $(grep -cE '^FAIL\s' "$OUT/test.txt") failed"
   grep -aE '^(FAIL\s|--- FAIL)' "$OUT/test.txt" | head -40 || true
