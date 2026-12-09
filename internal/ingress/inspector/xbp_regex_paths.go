@@ -22,11 +22,19 @@ package inspector
 // webhook before (kind 2026-11-26: `/zzbad(` → "pcre_compile() failed: missing )", no change went live for any
 // host). NGINX Gateway Fabric compiles every regex path before rendering; this does the same for the paths
 // that can become regexes, in the admission webhook and in the store.
+//
+// Named capture groups are refused too, though nginx accepts most of them: nginx makes each name a variable
+// of the whole http block (NGF CVE-2026-136269). A group named like a built-in variable, (?<host>…) or
+// (?<request_uri>…), or a name used twice makes nginx refuse every configuration; any other name defines a
+// variable that replaces nginx's prefix variables of that name for every server: with (?<http_authorization>…)
+// on one host, $http_authorization was empty for the requests of every other host (our image, 2026-12-09), and
+// $http_upgrade, $cookie_<name> or $arg_<name> go the same way. Unnamed groups and $1, $2, … do the same work.
 
 import (
 	"errors"
 	"fmt"
 	"regexp/syntax"
+	"strings"
 
 	networking "k8s.io/api/networking/v1"
 )
@@ -62,6 +70,8 @@ func ValidateRegexPaths(ing *networking.Ingress) error {
 			}
 			if e := nginxRegexError(p.Path); e != nil {
 				err = errors.Join(err, fmt.Errorf("path %s of host %q is no valid regular expression (%v): as a regex location (use-regex or rewrite-target on any Ingress of the host) nginx would refuse every configuration", p.Path, rule.Host, e))
+			} else if name := namedGroup(p.Path); name != "" {
+				err = errors.Join(err, fmt.Errorf("path %s of host %q has the named capture group %q: as a regex location (use-regex or rewrite-target on any Ingress of the host) nginx would make $%s a variable of every server, overriding nginx's own variable of that name for every host or refusing every configuration; use an unnamed group and $1, $2, …", p.Path, rule.Host, name, name))
 			}
 		}
 	}
@@ -77,4 +87,55 @@ func nginxRegexError(path string) error {
 		return se
 	}
 	return nil
+}
+
+// namedGroup returns the name of the first named capture group of path, as PCRE reads it: (?<name>…),
+// (?P<name>…) or (?'name'…). Look-behinds (?<=…) and (?<!…), escaped parentheses, \Q…\E and parentheses inside
+// a character class are none.
+func namedGroup(path string) string {
+	inClass, quoted := false, false
+	for i := 0; i < len(path); i++ {
+		switch c := path[i]; {
+		case quoted:
+			if c == '\\' && i+1 < len(path) && path[i+1] == 'E' {
+				quoted = false
+				i++
+			}
+		case c == '\\':
+			if i+1 < len(path) && path[i+1] == 'Q' {
+				quoted = true
+			}
+			i++ // the escaped character
+		case inClass:
+			if c == ']' {
+				inClass = false
+			}
+		case c == '[':
+			inClass = true
+			// a ] right after [ or [^ is a literal ]
+			if i+1 < len(path) && path[i+1] == '^' {
+				i++
+			}
+			if i+1 < len(path) && path[i+1] == ']' {
+				i++
+			}
+		case c == '(' && strings.HasPrefix(path[i+1:], "?"):
+			rest := path[i+2:]
+			var end byte
+			switch {
+			case strings.HasPrefix(rest, "P<"):
+				rest, end = rest[2:], '>'
+			case strings.HasPrefix(rest, "<") && !strings.HasPrefix(rest, "<=") && !strings.HasPrefix(rest, "<!"):
+				rest, end = rest[1:], '>'
+			case strings.HasPrefix(rest, "'"):
+				rest, end = rest[1:], '\''
+			default:
+				continue
+			}
+			if n := strings.IndexByte(rest, end); n > 0 {
+				return rest[:n]
+			}
+		}
+	}
+	return ""
 }
