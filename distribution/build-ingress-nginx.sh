@@ -81,8 +81,13 @@ ARCH=amd64
 ARCH_SUFFIX_ALWAYS=0
 REVISION=dev
 REVISION_GIVEN=0
-# Key that signs the nginx release tarballs (nginx.org/keys/pluknet.key).
-NGINX_PGP_FPR=D6786CE303D9A9022998DC6CC8464D549AF75C0A
+# The keys that sign the nginx release tarballs, pinned by fingerprint (nginx.org/en/pgp_keys.html links each
+# key file): Sergey Kandaurov's signed 1.31.x up to 1.31.10, Roman Arutyunyan's 1.31.11. A signature counts when
+# it is valid and made by one of these keys; a key nginx.org adds is not trusted until it is pinned here.
+NGINX_PGP_KEYS=(
+  "D6786CE303D9A9022998DC6CC8464D549AF75C0A pluknet"
+  "43387825DDB1BB97EC36BA5D007C8D7C15D87369 arut"
+)
 WORK="$HERE/work"
 REPORT_DIR=""
 ALLOW_FINDINGS=0
@@ -284,11 +289,19 @@ echo "$count archives match their pinned sha256"
 NGINX_TGZ="$(awk '/nginx.org\/download\/nginx-/ {print $2}' "$SRCDL/list.txt")"
 [ -n "$NGINX_TGZ" ] || die "could not find the nginx tarball URL"
 GNUPGHOME="$(mktemp -d)"; export GNUPGHOME; trap 'rm -rf "$GNUPGHOME"' EXIT
-curl -fsSL https://nginx.org/keys/pluknet.key | gpg --quiet --import 2>/dev/null
+for k in "${NGINX_PGP_KEYS[@]}"; do
+  curl -fsSL "https://nginx.org/keys/${k#* }.key" | gpg --quiet --import 2>/dev/null || die "cannot import nginx.org/keys/${k#* }.key"
+done
 curl -fsSL "$NGINX_TGZ.asc" -o "$SRCDL/nginx.tar.gz.asc"
-gpg --status-fd 1 --verify "$SRCDL/nginx.tar.gz.asc" "$SRCDL/$(basename "$NGINX_TGZ")" 2>/dev/null |
-  grep -q "VALIDSIG $NGINX_PGP_FPR" || die "PGP signature of $(basename "$NGINX_TGZ") is not valid for $NGINX_PGP_FPR"
-echo "$(basename "$NGINX_TGZ"): good PGP signature from $NGINX_PGP_FPR"
+# VALIDSIG <signing key> ... <primary key>: either may be the pinned fingerprint (a subkey signs for its primary)
+signer="$(gpg --status-fd 1 --verify "$SRCDL/nginx.tar.gz.asc" "$SRCDL/$(basename "$NGINX_TGZ")" 2>/dev/null |
+  awk '$2 == "VALIDSIG" {print $3, $NF}' || true)"
+pinned=""
+for k in "${NGINX_PGP_KEYS[@]}"; do
+  for f in $signer; do [ "$f" != "${k%% *}" ] || pinned="${k%% *} (${k#* })"; done
+done
+[ -n "$pinned" ] || die "PGP signature of $(basename "$NGINX_TGZ") is not a valid one by a pinned nginx key (signer: ${signer:-none})"
+echo "$(basename "$NGINX_TGZ"): good PGP signature from $pinned"
 upstream_digest="$(manifest_digest "$GO_IMAGE")"
 [ "$upstream_digest" = "$GO_DIGEST" ] ||
   echo "WARNING: $GO_IMAGE now points to ${upstream_digest:-?} (pinned: $GO_DIGEST): the image was rebuilt upstream (e.g. Alpine fixes); update distribution/go-image after checking"
