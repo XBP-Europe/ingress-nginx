@@ -2,8 +2,8 @@
 # Failure alerting (every scheduled and release workflow ends with a job that runs this on a failure or a
 # cancellation): opens the tracking issue "CI: <workflow> failed", or comments on it when one is open, with
 # the run's link. One open issue per workflow, so repeated failures do not pile up. Close the issue once the
-# cause is fixed; the daily watchdog (pipeline 607) alerts on every open tracking issue that does not carry
-# the label `acknowledged`.
+# cause is fixed; the daily watchdog (the private ghcr.io pipeline) alerts on every open tracking issue that
+# does not carry the label `acknowledged`.
 #
 #   GH_TOKEN=… distribution/ci/track-failure.sh          in a workflow job with `issues: write`
 #   DRY_RUN=1 distribution/ci/track-failure.sh            print what it would do (reads the issues only)
