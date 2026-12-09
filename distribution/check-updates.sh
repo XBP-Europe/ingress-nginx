@@ -281,6 +281,12 @@ def submodules(repo, sha, depth=0):
     return out
 for repo, what, ref, c, chk in list(srcs):
     if repo in with_subs and c: srcs += submodules(repo, c)
+# a submodule build.sh moves to another commit after "git submodule update": that commit is what we build
+moved = {"owasp-modsecurity/ModSecurity:others/libinjection": "MODSECURITY_LIBINJECTION_COMMIT"}
+for i, (repo, what, ref, c, chk) in enumerate(srcs):
+    var = moved.get(what.removeprefix("submodule "))
+    if var and build_var.get(var):
+        srcs[i] = (repo, f"{what} (moved by build.sh: {var})", build_var[var], build_var[var], chk)
 for s in srcs: print("\t".join([s[0], s[1], s[2] or "-", s[3] or "-", "1" if s[4] else "0"]))   # "-": tab is whitespace to read
 ' "$T/build.sh" "$OR_BUNDLE")"
 while IFS=$'\t' read -r repo what ref c chk; do

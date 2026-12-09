@@ -1,0 +1,74 @@
+---
+# This repository's own cases for CRS 941100 (@detectXSS, libinjection), run with CRS's suite by
+# run-crs-tests.sh: GHSA-r97g-xfh2-h3jj, browsers strip TAB, LF and CR from URLs, so libinjection must ignore
+# them, and decode &Tab; and &NewLine;, in a URL scheme. libinjection up to v4.0.1 (libmodsecurity 3.0.17
+# bundles v4.0.0) misses all four; v4.0.2+ detects them.
+meta:
+  author: "XBP Europe"
+  description: "libinjection URL schemes with TAB, CR, &Tab; and &NewLine; (GHSA-r97g-xfh2-h3jj)"
+rule_id: 941100
+tests:
+  - test_id: 9001
+    desc: "TAB as &#9; in a javascript: URL (t:htmlEntityDecode makes it a raw TAB)"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          method: GET
+          port: 80
+          uri: "/get?x=%3Ca%20href%3D%22java%26%239%3Bscript%3Aalert%281%29%22%3Ex%3C%2Fa%3E"
+          headers:
+            User-Agent: "OWASP CRS test agent"
+            Host: localhost
+            Accept: text/xml,application/xml,application/xhtml+xml,text/html;q=0.9,text/plain;q=0.8,image/png,*/*;q=0.5
+          version: "HTTP/1.1"
+        output:
+          log:
+            expect_ids: [941100]
+  - test_id: 9002
+    desc: "CR as &#13; in a javascript: URL (a raw CR after t:htmlEntityDecode)"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          method: GET
+          port: 80
+          uri: "/get?x=%3Ca%20href%3D%22java%26%2313%3Bscript%3Aalert%281%29%22%3Ex%3C%2Fa%3E"
+          headers:
+            User-Agent: "OWASP CRS test agent"
+            Host: localhost
+            Accept: text/xml,application/xml,application/xhtml+xml,text/html;q=0.9,text/plain;q=0.8,image/png,*/*;q=0.5
+          version: "HTTP/1.1"
+        output:
+          log:
+            expect_ids: [941100]
+  - test_id: 9003
+    desc: "&Tab; in a javascript: URL (ModSecurity leaves this named entity; libinjection decodes it)"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          method: GET
+          port: 80
+          uri: "/get?x=%3Ca%20href%3D%22ja%26Tab%3Bvascript%3Aalert%281%29%22%3Ex%3C%2Fa%3E"
+          headers:
+            User-Agent: "OWASP CRS test agent"
+            Host: localhost
+            Accept: text/xml,application/xml,application/xhtml+xml,text/html;q=0.9,text/plain;q=0.8,image/png,*/*;q=0.5
+          version: "HTTP/1.1"
+        output:
+          log:
+            expect_ids: [941100]
+  - test_id: 9004
+    desc: "&NewLine; in a javascript: URL (likewise)"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          method: GET
+          port: 80
+          uri: "/get?x=%3Ca%20href%3D%22ja%26NewLine%3Bvascript%3Aalert%281%29%22%3Ex%3C%2Fa%3E"
+          headers:
+            User-Agent: "OWASP CRS test agent"
+            Host: localhost
+            Accept: text/xml,application/xml,application/xhtml+xml,text/html;q=0.9,text/plain;q=0.8,image/png,*/*;q=0.5
+          version: "HTTP/1.1"
+        output:
+          log:
+            expect_ids: [941100]

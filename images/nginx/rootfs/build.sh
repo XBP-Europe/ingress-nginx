@@ -42,6 +42,12 @@ export MODSECURITY_VERSION=v1.0.4
 # CVE-2026-52747, v3.0.15 several buffer overflows. The tag must resolve to this commit.
 export MODSECURITY_LIB_VERSION=v3.0.17
 export MODSECURITY_LIB_COMMIT=1925753989ccce977cdaae417b55c9726c7cf02c
+# libinjection in libmodsecurity: v4.0.3 instead of the v4.0.0 that v3.0.17 bundles (others/libinjection), for
+# GHSA-r97g-xfh2-h3jj (@detectXSS missed TAB, CR, &Tab; and &NewLine; in javascript: URLs; CRS 941100) and the
+# detection fixes of v4.0.1/v4.0.2. ModSecurity v3/master moved the same way (PR #3789, 2026-11-30); drop this
+# when a libmodsecurity release bundles v4.0.3 or later. v4.0.3 is a lightweight tag: the commit decides.
+export MODSECURITY_LIBINJECTION_TAG=v4.0.3
+export MODSECURITY_LIBINJECTION_COMMIT=40946c5c6a0800a6d6c77d829635e66a6353a934
 
 # Check for recent changes: https://github.com/coreruleset/coreruleset/compare/v4.31.0...main
 export OWASP_MODSECURITY_CRS_VERSION=v4.31.0
@@ -352,6 +358,19 @@ git checkout $MODSECURITY_LIB_VERSION
 # Recursive: since v3.0.15 ModSecurity bundles Mbed TLS 4.x, which has its own submodules
 # (framework, tf-psa-crypto); without them configure fails with "Mbed TLS was not found".
 git submodule update --init --recursive
+# libinjection at the pinned commit (see MODSECURITY_LIBINJECTION_COMMIT). v3.0.17's others/Makefile.am also
+# overrides libinjection's own version string with `git describe`, which names a lightweight tag's commit
+# v4.0.0-21-g40946c5; as on v3/master, that line goes and libinjection reports its own version.
+git -C others/libinjection checkout -q "$MODSECURITY_LIBINJECTION_COMMIT" 2>/dev/null ||
+  { git -C others/libinjection fetch -q origin "$MODSECURITY_LIBINJECTION_COMMIT" &&
+    git -C others/libinjection checkout -q "$MODSECURITY_LIBINJECTION_COMMIT"; }
+[ "$(git -C others/libinjection rev-parse HEAD)" = "$MODSECURITY_LIBINJECTION_COMMIT" ] ||
+  { echo "others/libinjection is not $MODSECURITY_LIBINJECTION_COMMIT" >&2; exit 12; }
+grep -q '^libinjection_la_CFLAGS = -D LIBINJECTION_VERSION=' others/Makefile.am ||
+  { echo "others/Makefile.am no longer sets libinjection's version: check MODSECURITY_LIBINJECTION_COMMIT" >&2; exit 12; }
+sed -i '/^libinjection_la_CFLAGS = -D LIBINJECTION_VERSION=/d' others/Makefile.am
+grep -q "\"${MODSECURITY_LIBINJECTION_TAG#v}\"" others/libinjection/src/libinjection_sqli.c ||
+  { echo "libinjection at $MODSECURITY_LIBINJECTION_COMMIT does not say ${MODSECURITY_LIBINJECTION_TAG#v}" >&2; exit 12; }
 
 sh build.sh
 
