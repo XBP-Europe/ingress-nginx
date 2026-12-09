@@ -1,0 +1,81 @@
+---
+# This repository's rule 449001 (images/nginx/rootfs/xbp/modsecurity/REQUEST-922-MULTIPART-ATTACK-XBP-
+# FILENAME-STAR.conf), run with CRS's suite by run-crs-tests.sh: a multipart part with an RFC 2231 filename*
+# parameter is blocked (ModSecurity GHSA-5pww-8rfg-9crf); a plain filename= upload passes.
+meta:
+  author: "XBP Europe"
+  description: "Multipart filename* (RFC 2231) parameter (GHSA-5pww-8rfg-9crf)"
+rule_id: 449001
+tests:
+  - test_id: 9001
+    desc: "filename= says safe.jpg, filename* says shell.php: blocked"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: "localhost"
+            User-Agent: "OWASP CRS test agent"
+            Content-Type: multipart/form-data; boundary=boundary
+            Accept: "*/*"
+          method: POST
+          port: 80
+          uri: "/post"
+          version: "HTTP/1.1"
+          data: |
+            --boundary
+            Content-Disposition: form-data; name="file"; filename="safe.jpg"; filename*=UTF-8''shell.php
+            Content-Type: image/jpeg
+
+            GIF89a
+            --boundary--
+        output:
+          log:
+            expect_ids: [449001]
+  - test_id: 9002
+    desc: "filename* alone, other case: blocked"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: "localhost"
+            User-Agent: "OWASP CRS test agent"
+            Content-Type: multipart/form-data; boundary=boundary
+            Accept: "*/*"
+          method: POST
+          port: 80
+          uri: "/post"
+          version: "HTTP/1.1"
+          data: |
+            --boundary
+            Content-Disposition: form-data; name="file"; FILENAME*=utf-8''report.pdf
+            Content-Type: application/pdf
+
+            %PDF-1.7
+            --boundary--
+        output:
+          log:
+            expect_ids: [449001]
+  - test_id: 9003
+    desc: "a plain filename= upload passes (browsers send UTF-8 names there)"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: "localhost"
+            User-Agent: "OWASP CRS test agent"
+            Content-Type: multipart/form-data; boundary=boundary
+            Accept: "*/*"
+          method: POST
+          port: 80
+          uri: "/post"
+          version: "HTTP/1.1"
+          data: |
+            --boundary
+            Content-Disposition: form-data; name="file"; filename="Größe.jpg"
+            Content-Type: image/jpeg
+
+            GIF89a
+            --boundary--
+        output:
+          log:
+            no_expect_ids: [449001]
