@@ -3,6 +3,7 @@
 # by digest, on 127.0.0.1 only; like ghcr.io it has no OCI referrers API, so signatures and attestations take
 # the referrers tag schema). Throwaway two-platform images are built with crane, signed and attested with a
 # throwaway cosign key (no transparency log), and then:
+#   - the registry has no referrers API (a newer one with it would test another path than ghcr.io's);
 #   - a copy keeps every digest and brings the index signature and each platform's SBOM and provenance;
 #   - copying again changes nothing;
 #   - a copy whose oras cp pushes and then fails (as on ghcr.io for a package that push created) is retried;
@@ -72,6 +73,8 @@ case_() { # NAME expect-ok|expect-fail COMMAND...
 
 S="$H/staging/controller"; P="$H/ingress-nginx/controller"
 A="$(image "$S" a)"; B="$(image "$S" b)"; U="$(image "$S" u unsigned)"; N="$(image "$S" n no-provenance)"
+case_ "the registry has no OCI referrers API, like ghcr.io (the tag schema is what these cases test)" expect-ok \
+  sh -c "[ \"\$(curl -s -o /dev/null -w '%{http_code}' 'http://$H/v2/staging/controller/referrers/$A')\" = 404 ]"
 case_ "copy keeps the digests and brings 5 referrers" expect-ok \
   sh -c "'$REG' copy '$S' '$P' '$A' | tee -a /dev/stderr | grep -q '2 platform manifest(s), 5 referrer(s)'"
 case_ "copying again changes nothing" expect-ok "$REG" copy "$S" "$P" "$A"
