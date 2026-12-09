@@ -111,8 +111,6 @@ export OPENTELEMETRY_CPP_VERSION=v1.19.0
 # Check for recent changes: https://github.com/open-telemetry/opentelemetry-proto/compare/v1.5.0...main
 export OPENTELEMETRY_PROTO_VERSION=v1.5.0
 
-# Check for recent changes: https://github.com/nginx/njs/compare/0.9.0...master
-export NJS_VERSION=0.9.0
 
 # Check for recent changes: https://github.com/ssdeep-project/ssdeep/compare/5ae3e5363281eacfac6292aebe77ebb0bde18c6e...master
 export SSDEEP_VERSION=5ae3e5363281eacfac6292aebe77ebb0bde18c6e
@@ -357,7 +355,9 @@ sh build.sh
 
 # The LuaJIT 2.1 workaround for issue #1909 (sed into build/lua.m4 by line number) is gone:
 # v3.0.16 rewrote lua.m4 (98 lines) and sets -DWITH_LUA_JIT_2_1 itself; the old line numbers
-# would silently match nothing. ModSecurity is configured without Lua here in any case.
+# would silently match nothing. configure finds the LuaJIT built above (/usr/local/include/luajit-2.1)
+# and builds ModSecurity with Lua (-DWITH_LUA -DWITH_LUA_JIT_2_1, CI build log 2026-12-09), which
+# upstream's workaround existed for: SecRuleScript and @inspectFile with Lua scripts.
 
 #
 # As of Alpine v3.23.0, building ModSecurity fails with:
@@ -372,6 +372,9 @@ grep -q '#include <cstdint>' headers/modsecurity/collection/collection.h ||
 
 # v3.0.16 made PCRE2 the default (3.0.14 defaulted to legacy PCRE); keep legacy PCRE so
 # ModSecurity uses the same regex library as nginx (libpcre.so.1) and CRS matching is unchanged.
+# Alpine's libpcre has JIT: configure reports "checking for PCRE JIT... yes" and builds with
+# -DPCRE_HAVE_JIT, so rules are studied with PCRE_STUDY_JIT_COMPILE (CI build log 2026-12-09). A
+# quadratic CRS regex still backtracks under JIT, only faster; SecPcreMatchLimit bounds it either way.
 ./configure \
   --with-pcre \
   --disable-doxygen-doc \
@@ -426,6 +429,9 @@ for PATCH in `ls /patches`;do
   fi
 done
 
+# --with-debug as upstream builds: debug logging is compiled in but runs only at error_log level debug,
+# which the controller never sets unless the ConfigMap asks for it (error-log-level); kept (decided
+# 2026-12-09), so a debug log stays possible when troubleshooting.
 WITH_FLAGS="--with-debug \
   --with-compat \
   --with-pcre-jit \
