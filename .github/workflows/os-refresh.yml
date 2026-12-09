@@ -3,7 +3,9 @@
 # plan.sh) and on the original build a refresh starts from (detect.sh; a failed simulation fails the run, never
 # reads as nothing pending), and it compares DB-IP's current database with that release's. When something is
 # new and every architecture can be refreshed (decide.sh), it calls release.yml in mode refresh (workflow_call:
-# the same workflow signs, plan §7 step 1); when only some architecture has an update, it waits and says so.
+# the same workflow signs, plan §7 step 1); when only some architecture has an update, it waits and says so, in
+# the issue "os-refresh: a refresh waits for <architectures>", which a wait still there at the next weekly run
+# renames for the watchdog ("CI: os-refresh: a refresh has waited more than a week"; distribution/ci/track-wait.sh).
 # Before the first public release there is nothing to refresh. A failed or cancelled run opens or updates the
 # issue "CI: os-refresh failed".
 name: os-refresh
@@ -69,6 +71,7 @@ jobs:
       contents: read
     outputs:
       refresh: ${{ steps.decide.outputs.refresh }}
+      decision: ${{ steps.decide.outputs.decision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,7 +97,7 @@ jobs:
           distribution/refresh/decide.sh "$plan" "$DBIP_SHA256" "$d"/detect-*/detect-*.json > "$RUNNER_TEMP/decision.json"
           jq . "$RUNNER_TEMP/decision.json"
           refresh="$(jq -r .refresh "$RUNNER_TEMP/decision.json")"
-          echo "refresh=$refresh" >> "$GITHUB_OUTPUT"
+          { echo "refresh=$refresh"; echo "decision=$(jq -c . "$RUNNER_TEMP/decision.json")"; } >> "$GITHUB_OUTPUT"
           if [ "$(jq '.waiting | length' "$RUNNER_TEMP/decision.json")" -gt 0 ]; then
             echo "::warning::$(jq -r .reason "$RUNNER_TEMP/decision.json"): the refresh waits for the next run"
           fi
@@ -119,8 +122,29 @@ jobs:
       id-token: write
       issues: write
 
+  track-wait:
+    needs: decide
+    if: needs.decide.outputs.decision != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: open, update or close the wait issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DECISION: ${{ needs.decide.outputs.decision }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$DECISION" > "$RUNNER_TEMP/decision.json"
+          distribution/ci/track-wait.sh "$RUNNER_TEMP/decision.json"
+
   track-failure:
-    needs: [detect, decide, refresh]
+    needs: [detect, decide, refresh, track-wait]
     if: failure() || cancelled()
     runs-on: ubuntu-24.04
     timeout-minutes: 10

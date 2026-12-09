@@ -60,6 +60,10 @@ jobs:
         # the daily watchdog of the private ghcr.io pipeline, against a stub GitHub API (curl)
         if: ${{ !cancelled() }}
         run: distribution/ci/test-watchdog.sh
+      - name: refresh wait tracking tests
+        # the issue a one-architecture wait opens, renames for the watchdog after a week and closes, against a stub gh
+        if: ${{ !cancelled() }}
+        run: distribution/ci/test-track-wait.sh
       - name: refresh detection tests
         # the weekly refresh's detection and decision (os-refresh.yml), against a stub docker and crane
         if: ${{ !cancelled() }}

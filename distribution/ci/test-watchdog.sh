@@ -7,8 +7,8 @@
 #   - each of these fails: a nightly success 30 h old, a disabled cve-check, a cve-check that is not found,
 #     os-refresh added 10 days ago without a successful run, a refused token (HTTP 401) for os-refresh or for
 #     the issues, a reservation 10 h old that is neither published nor abandoned, a published release whose
-#     public tag is another digest, an unacknowledged tracking issue; a pull request named "CI: …" is no
-#     tracking issue.
+#     public tag is another digest, an unacknowledged tracking issue (also a refresh wait renamed after a
+#     week by track-wait.sh, not one in its first week); a pull request named "CI: …" is no tracking issue.
 #
 #   distribution/ci/test-watchdog.sh
 set -euo pipefail
@@ -110,6 +110,10 @@ case_ "a published release whose public tag is another digest" expect-fail "rele
 echo "$PUBLIC/controller:v1.15.19-xbp.16 $D16" > "$FIX/crane.txt"
 good; fx "repos/o/r/issues?state=open&per_page=100" '[{"number": 7, "title": "Updates or vulnerabilities to assess", "labels": []}]'
 case_ "an unacknowledged tracking issue" expect-fail "#7 Updates or vulnerabilities to assess: open, not acknowledged"
+good; fx "repos/o/r/issues?state=open&per_page=100" '[{"number": 8, "title": "os-refresh: a refresh waits for arm64", "labels": []}]'
+case_ "a refresh wait in its first week is no alert" expect-ok
+good; fx "repos/o/r/issues?state=open&per_page=100" '[{"number": 8, "title": "CI: os-refresh: a refresh has waited more than a week", "labels": []}]'
+case_ "a refresh wait renamed after a week (track-wait.sh) is one" expect-fail "#8 CI: os-refresh: a refresh has waited more than a week: open, not acknowledged"
 good; case_ "in order again once 18 is abandoned" expect-ok
 
 echo "$pass of $((pass + fail)) cases pass"
