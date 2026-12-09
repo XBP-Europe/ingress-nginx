@@ -10,7 +10,8 @@
 #    based on (its nearest upstream controller-v* tag, not a controller-v*-xbp.<N> release of this repository;
 #    else controller-<TAG file>).
 # 2. newer upstream releases than the pins of images/nginx/rootfs/build.sh: OWASP CRS, libmodsecurity, the
-#    OpenResty Lua modules and LuaJIT (with OpenResty's newest bundle as the reference for every module),
+#    OpenResty Lua modules and LuaJIT (with OpenResty's newest bundle as the reference for every module; a
+#    module pinned at a commit counts as <VAR>_TAG, the newest tag that commit contains),
 #    nginx (stable or mainline, whichever line build.sh is on), and nginx.org's security advisories against
 #    the pinned nginx.
 # 3. Go: a newer patch release of the GOLANG_VERSION line.
@@ -38,6 +39,10 @@ git -C "$REPO" show "$COMMIT:images/nginx/rootfs/build.sh" > "$T/build.sh" 2>/de
 warn() { echo "WARNING: $*"; }
 pin() { # build.sh variable -> its value (the last export wins)
   sed -n "s/^export $1=//p" "$T/build.sh" | tail -1
+}
+tagpin() { # a module pin as a tag: a commit pin (40 hex) stands for <VAR>_TAG, the newest tag that commit contains
+  local p; p="$(pin "$1")"
+  if [[ "$p" =~ ^[0-9a-f]{40}$ ]]; then pin "${1}_TAG"; else echo "$p"; fi
 }
 latest_tag() { # repo url, tag regex (stable releases only)
   git ls-remote --tags --refs "$1" 2>/dev/null | sed 's#.*refs/tags/##' | grep -E "$2" | sort -V | tail -1
@@ -83,12 +88,19 @@ check "chainguard-forks/ingress-nginx" "$based_on" "$(latest_tag https://github.
 echo "==> upstream releases vs the pins of images/nginx/rootfs/build.sh"
 check "OWASP CRS"        "$(pin OWASP_MODSECURITY_CRS_VERSION)" "$(latest_tag https://github.com/coreruleset/coreruleset '^v4\.[0-9]+\.[0-9]+$')"
 check "libmodsecurity"   "$(pin MODSECURITY_LIB_VERSION)"       "$(latest_tag https://github.com/owasp-modsecurity/ModSecurity '^v3\.[0-9]+\.[0-9]+$')"
-if [[ "$(pin LUA_NGX_VERSION)" == *rc* ]]; then
+# a commit pin needs its tag: without <VAR>_TAG nothing below can tell when a release replaces it
+for v in LUA_NGX_VERSION LUA_STREAM_NGX_VERSION LUA_RESTY_CORE LUA_UPSTREAM_VERSION LUAJIT_VERSION; do
+  if [[ "$(pin "$v")" =~ ^[0-9a-f]{40}$ ]]; then
+    if [ -n "$(pin "${v}_TAG")" ]; then echo "  $v: commit $(pin "$v" | cut -c1-12), after $(pin "${v}_TAG")"
+    else warn "build.sh pins $v at commit $(pin "$v" | cut -c1-12) without ${v}_TAG (the newest tag it contains)"; fi
+  fi
+done
+if [[ "$(tagpin LUA_NGX_VERSION)" == *rc* ]]; then
   # Release candidates (on nginx 1.31.x: the only Lua versions that declare 1.31) follow OpenResty's own
   # set for that nginx line, which OpenResty tags together: every newer tag is reported.
   for m in "lua-nginx-module LUA_NGX_VERSION" "stream-lua-nginx-module LUA_STREAM_NGX_VERSION" \
            "lua-resty-core LUA_RESTY_CORE" "lua-upstream-nginx-module LUA_UPSTREAM_VERSION" "luajit2 LUAJIT_VERSION"; do
-    read -r repo var <<<"$m"; p="$(pin "$var")"
+    read -r repo var <<<"$m"; p="$(tagpin "$var")"
     check_tag "$repo" "$p" "$([ -n "$p" ] && newest_tag "https://github.com/openresty/$repo" "$p")"
   done
 else
@@ -100,9 +112,9 @@ else
   need_http="$(echo "$base" | sed -n 's/.*ngx_lua_version ~= \([0-9]*\).*/\1/p' | head -1)"   # e.g. 10029
   need_stream="$(echo "$base" | sed -n 's/.*ngx_lua_version ~= \([0-9]*\).*/\1/p' | sed -n 2p)" # e.g. 17
   v_http="${need_http:+v0.$(( need_http / 1000 )).$(( need_http % 1000 ))}"
-  check "lua-resty-core"   "$(pin LUA_RESTY_CORE)"         "$rc"
-  check "lua-nginx-module (pair of resty-core $rc)" "$(pin LUA_NGX_VERSION)" "$v_http"
-  check "stream-lua (pair of resty-core $rc)"       "$(pin LUA_STREAM_NGX_VERSION)" "${need_stream:+v0.0.$need_stream}"
+  check "lua-resty-core"   "$(tagpin LUA_RESTY_CORE)"         "$rc"
+  check "lua-nginx-module (pair of resty-core $rc)" "$(tagpin LUA_NGX_VERSION)" "$v_http"
+  check "stream-lua (pair of resty-core $rc)"       "$(tagpin LUA_STREAM_NGX_VERSION)" "${need_stream:+v0.0.$need_stream}"
 fi
 # OpenResty's own bundle (util/mirror-tarballs of its newest release tag) as the reference for every C module
 # and Lua library the base build compiles in: the release tags above miss the libraries that keep older pins
@@ -130,6 +142,9 @@ same = []
 for var, repo in names.items():
     m = re.search(rf"^export {var}=(\S+)", ours, re.M)
     pin = m and m.group(1)
+    if pin and re.fullmatch(r"[0-9a-f]{40}", pin):   # a commit pin: compared as the newest tag it contains
+        t = re.search(rf"^export {var}_TAG=(\S+)", ours, re.M)
+        pin = t and t.group(1)
     want = bundle.get(repo)
     if not pin or not want:
         print(f"  OpenResty {or_tag} bundle: {repo}: we build {pin or chr(45)}, bundle {want or chr(45)}"); continue
