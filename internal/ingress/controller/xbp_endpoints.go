@@ -73,7 +73,7 @@ func (n *NGINXController) syncEndpointsOfRunningConfig(pcfg *ingress.Configurati
 	if changed == 0 {
 		return
 	}
-	if err := configureBackends(backends); err != nil {
+	if err := n.configureBackends(backends); err != nil {
 		klog.Warningf("Endpoints not updated while the configuration is refused: %v", err)
 		return
 	}
