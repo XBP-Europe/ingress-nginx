@@ -58,8 +58,8 @@ and how the change was tested.
 
 **nginx base image** (`images/nginx/rootfs/`):
 
-- nginx 1.31.10 instead of 1.27.1, with the Lua modules and libraries of OpenResty 1.31.9.1, and the
-  OpenResty nginx core patches the base uses regenerated for 1.31.10 (`images/nginx/rootfs/patches/`);
+- nginx 1.31.11 instead of 1.27.1, with the Lua modules and libraries of OpenResty 1.31.9.1, and the
+  OpenResty nginx core patches the base uses regenerated for 1.31.11 (`images/nginx/rootfs/patches/`);
   njs removed.
 - lua-nginx-module, stream-lua and LuaJIT at reviewed master commits after OpenResty 1.31.9.1's, for the
   bugfixes since (`images/nginx/rootfs/build.sh`).

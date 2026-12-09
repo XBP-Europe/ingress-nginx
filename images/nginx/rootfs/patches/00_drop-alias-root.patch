@@ -1,10 +1,11 @@
+(nginx 1.31.11: the 1.31.10 version regenerated, the same changed lines at 1.31.11's line numbers and blob indexes; exact context, no offset/fuzz)
 Remove the "root" and "alias" directives (ingress-nginx hardening, originally
 00_drop-alias-root.patch for nginx 1.27.1), regenerated for nginx 1.31.9: same removal
 (prototype, both command entries, ngx_http_core_root()), function located by brace matching.
 (regenerated for nginx 1.31.9 from the 1.31.8 series, same changed lines, against the ingress-nginx patch selection: exact context, no offset/fuzz)
 
 diff --git a/src/http/ngx_http_core_module.c b/src/http/ngx_http_core_module.c
-index 30ae6e0..671f824 100644
+index 85cf3ae..b1b6dde 100644
 --- a/src/http/ngx_http_core_module.c
 +++ b/src/http/ngx_http_core_module.c
 @@ -55,7 +55,6 @@ static char *ngx_http_core_listen(ngx_conf_t *cf, ngx_command_t *cmd,
@@ -37,7 +38,7 @@ index 30ae6e0..671f824 100644
      { ngx_string("limit_except"),
        NGX_HTTP_LOC_CONF|NGX_CONF_BLOCK|NGX_CONF_1MORE,
        ngx_http_core_limit_except,
-@@ -4650,112 +4634,6 @@ ngx_http_core_server_name(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
+@@ -4652,112 +4636,6 @@ ngx_http_core_server_name(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
  }
  
  
