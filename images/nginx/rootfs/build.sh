@@ -435,6 +435,9 @@ cd owasp-modsecurity-crs
 mv crs-setup.conf.example crs-setup.conf
 mv rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf.example rules/REQUEST-900-EXCLUSION-RULES-BEFORE-CRS.conf
 mv rules/RESPONSE-999-EXCLUSION-RULES-AFTER-CRS.conf.example rules/RESPONSE-999-EXCLUSION-RULES-AFTER-CRS.conf
+# this repository's rules next to CRS's (xbp/modsecurity/: REQUEST-922-...-XBP-*, after CRS's 922 file, before
+# the blocking evaluation in 949), e.g. the RFC 2231 filename* rule for ModSecurity GHSA-5pww-8rfg-9crf
+cp /xbp/modsecurity/*.conf rules/
 cd ..
 
 # OWASP CRS v4 rules
