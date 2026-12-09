@@ -21,6 +21,8 @@
 #                                               0 skips them, all adds a restart of the kind node
 #   REGEX_CHECK=force ./kind-smoke.sh IMAGE     run the invalid-regex-path check on an image without xbp
 #                                               patch 0016 too (a negative control: reloads freeze until removed)
+#   NAMED_GROUP_CHECK=force ./kind-smoke.sh IMAGE  run the named-group check on an image without it (a negative
+#                                               control: the webhook accepts it; removed again at once)
 #   COLLISION_CHECK=force ./kind-smoke.sh IMAGE count the upstream-name-collision checks on an image without
 #                                               xbp patch 0010 too
 #
@@ -799,6 +801,34 @@ RX
     for _ in $(seq 1 $((60 * slow))); do hdr "https://$HOST:$PF_HTTPS/portal/login.do" | grep -qi '^x-smoke-regex:' || break; sleep 2; done
   else
     printf '  INFO  %-44s %s\n' "invalid regex path" "skipped: image without xbp patch 0016 (such a path would freeze every reload)"
+  fi
+  # A named capture group in a regex path (xbp patch 0016, NGF CVE-2026-136269): nginx makes the name a
+  # variable of every server, so (?<http_authorization>…) on one host emptied $http_authorization for every
+  # other host, and a built-in name such as (?<host>…) makes nginx refuse every configuration. Patched, the
+  # webhook refuses the Ingress; skipped (INFO) on an image whose controller lacks the check unless
+  # NAMED_GROUP_CHECK=force (the negative control: the webhook accepts it, and it is removed again at once).
+  if [ "${NAMED_GROUP_CHECK:-auto}" = force ] ||
+      k -n ingress-nginx exec "$CPOD" -c controller -- grep -q 'has the named capture group' /nginx-ingress-controller 2>/dev/null; then
+    denied="$(k apply -f - 2>&1 <<NG || true
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: smoke-named-group
+  namespace: demo
+  annotations:
+    nginx.ingress.kubernetes.io/use-regex: "true"
+spec:
+  ingressClassName: nginx
+  rules:
+  - host: named.$HOST
+    http: {paths: [{path: "/a/(?<http_authorization>[^/]*)", pathType: ImplementationSpecific, backend: {service: {name: app, port: {number: 8080}}}}]}
+NG
+)"
+    check "regex path with a named group: webhook refuses" "$(grep -q 'has the named capture group "http_authorization"' <<<"$denied" && echo ok)" \
+      "$(grep -o 'named capture group "[^"]*"' <<<"$denied" | head -1 || echo "accepted: $denied" | head -c 80)"
+    k -n demo delete ingress smoke-named-group --ignore-not-found >/dev/null 2>&1
+  else
+    printf '  INFO  %-44s %s\n' "regex path with a named group" "skipped: the controller lacks the named-group check (xbp patch 0016)"
   fi
   if [ "${H2C:-0}" = 1 ]; then
     # HTTP/2 from nginx to the backend (h2c). ingress-nginx keeps upstream connections alive in one pool per

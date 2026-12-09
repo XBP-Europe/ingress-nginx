@@ -74,7 +74,8 @@ and how the change was tested.
 - A configuration nginx rejects is saved with the reason, next to the last good one, and puts a Warning
   event on the Ingress that caused it, also for errors inside a location line. While nginx keeps running
   the last good configuration, its endpoints keep following the pods.
-- Validation before nginx sees it: regex paths, and Ingresses whose upstream names collide.
+- Validation before nginx sees it: regex paths (also refused: named capture groups, which nginx makes
+  variables of every server), and Ingresses whose upstream names collide.
 - `upstream-keepalive-connections: "0"` disables upstream keepalive.
 - The initial sync waits for every event handler.
 - A backend that is no longer of type ExternalName (its service deleted or changed) stops resolving its old
