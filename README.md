@@ -61,6 +61,8 @@ and how the change was tested.
 - nginx 1.31.10 instead of 1.27.1, with the Lua modules and libraries of OpenResty 1.31.9.1, and the
   OpenResty nginx core patches the base uses regenerated for 1.31.10 (`images/nginx/rootfs/patches/`);
   njs removed.
+- lua-nginx-module, stream-lua and LuaJIT at reviewed master commits after OpenResty 1.31.9.1's, for the
+  bugfixes since (`images/nginx/rootfs/build.sh`).
 - libmodsecurity 3.0.17 and OWASP CRS 4.31.0.
 - Alpine 3.24.4 for both build stages; GNU `patch` is not in the runtime image.
 
