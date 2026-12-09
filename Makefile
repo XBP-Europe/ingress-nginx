@@ -146,7 +146,7 @@ golint-check:
 
 .PHONY: test
 test:  ## Run go unit tests.
-	@build/run-in-docker.sh \
+	@GO_TEST_FLAGS="$(GO_TEST_FLAGS)" build/run-in-docker.sh \
 		PKG=$(PKG) \
 		MAC_OS=$(MAC_OS) \
 		ARCH=$(ARCH) \
@@ -154,7 +154,6 @@ test:  ## Run go unit tests.
 		REPO_INFO=$(REPO_INFO) \
 		TAG=$(TAG) \
 		GOFLAGS="-buildvcs=false" \
-		GO_TEST_FLAGS="$(GO_TEST_FLAGS)" \
 		test/test.sh
 
 .PHONY: helm-test
