@@ -16,6 +16,11 @@
 #    the pinned nginx.
 # 3. Go: a newer patch release of the GOLANG_VERSION line.
 # 4. every source build.sh compiles in, by the exact commit, against OSV.dev's known vulnerabilities.
+# 4b. what reaches no feed: GitHub repository advisories of the compiled-in projects (ModSecurity, its
+#    connector, libinjection, Mbed TLS, CRS, OpenResty's modules) against the versions we build, fix-like
+#    commits on OpenResty's masters after our pins, the packages of Go's security point releases (go.dev's
+#    release history, before the vulndb), and, as information, nginx's GitHub release, F5's NGINX_OSS_VERSION
+#    and freenginx's newest advisory. GH_TOKEN, if set, for the GitHub API.
 # 5. digest-pinned images (distribution/, .github/, the nginx and certgen Dockerfiles; distribution/go-image
 #    is the Go build image): tag rebuilt under a new digest, or a newer version out.
 # Published images are scanned by the release workflows (Trivy), not here.
@@ -217,7 +222,24 @@ key = lambda s: tuple(map(int, s.split(".")))
 v = [r["version"][2:] + (".0" if r["version"].count(".") == 1 else "") for r in json.load(sys.stdin) if r["stable"]]
 same = [x for x in v if x.startswith(minor + ".")]
 print(max(same, key=key) if same else "-", max(v, key=key) if v else "-")' "${go_ver%.*}")
-  check "Go ${go_ver%.*}" "$go_ver" "${go_patch#-}"
+  # go.dev's release history says "includes security fixes to the A, B packages" for a security point release,
+  # before (or without) an entry in the Go vulnerability database: named here, so a security release stands out
+  if [ -n "${go_patch#-}" ] && newer "$go_ver" "$go_patch"; then
+    go_sec="$(curl -fsSL https://go.dev/doc/devel/release 2>/dev/null | python3 -c '
+import html, re, sys
+have, newest = sys.argv[1], sys.argv[2]
+key = lambda v: tuple(int(x) for x in v.split("."))
+text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", sys.stdin.read())))
+out = []
+for m in re.finditer(r"go(\d+\.\d+\.\d+) \(released [^)]*\) includes security fixes to (.*?) packages?", text):
+    v = m.group(1)
+    if v.rsplit(".", 1)[0] == have.rsplit(".", 1)[0] and key(have) < key(v) <= key(newest):
+        out.append(f"{v}: " + re.sub(r"\s*,", ",", re.sub(r"\s*,?\s*and\s+", ", ", m.group(2).replace("the ", ""))).strip(" ,"))
+print("; ".join(sorted(set(out), key=lambda o: key(o.split(":")[0]))))' "$go_ver" "$go_patch" 2>/dev/null || true)"
+    warn "Go ${go_ver%.*} $go_patch is out (we pin $go_ver)${go_sec:+; security fixes in $go_sec}"
+  else
+    check "Go ${go_ver%.*}" "$go_ver" "${go_patch#-}"
+  fi
   if [ -n "${go_line#-}" ] && [ "${go_line%.*}" != "${go_ver%.*}" ] && newer "$go_ver" "$go_line"; then
     echo "  Go: newer line $go_line (we build $go_ver; no update needed)"
   fi
@@ -352,6 +374,124 @@ for (repo, what, ref, c, _), r in zip(rows, res):
             print(f"WARNING: {repo} {ref[:12]} ({what}, commit {c[:12]}) has {name}: {text} (OSV.dev {oid}; assess it, then update the pin or add it to OSV_ACCEPTED)")
 print(f"  OSV.dev: {len(rows)} commits checked, {hits} open, {accepted} accepted")
 ' "$OSV_ACCEPTED"
+
+# Fixes that reach no vulnerability feed (OSV.dev, the Go vulndb, NVD) in time, or never: GitHub repository
+# advisories (libinjection's GHSA-r97g-xfh2-h3jj has no CVE and is not in OSV), and OpenResty's untagged
+# fixes on its masters. Triage by the fix's code path, not the advisory's title; record the verdict below.
+# A repository advisory whose vulnerable range covers the version we build is a WARNING unless ADV_ACCEPTED
+# lists it (repository, GHSA, why it does not apply, date). An OpenResty master commit after our pin whose
+# subject reads like a fix is a WARNING unless REVIEWED_COMMITS lists it (repository, commit, verdict, date):
+# take it (a commit pin, <VAR>_TAG) or note why not.
+ADV_ACCEPTED="
+owasp-modsecurity/ModSecurity GHSA-qrjc-3jpc-3h2g t:hexDecode overflow on a one-character value: fixed in v3.0.15 (352b7056, \"Fix buffer overflow in hex_decode.cc\"), so in our v3.0.17; the advisory still says all versions — 2026-12-09
+owasp-modsecurity/ModSecurity GHSA-5pww-8rfg-9crf multipart filename* (RFC 2231) not inspected, no fix in ModSecurity or CRS 4.31: the image's rule 449001 (images/nginx/rootfs/xbp/modsecurity/REQUEST-922-MULTIPART-ATTACK-XBP-FILENAME-STAR.conf) blocks a part with filename* wherever the CRS runs; remove both when ModSecurity or CRS inspects it — 2026-12-10
+owasp-modsecurity/ModSecurity GHSA-2vqc-36qp-ccmw libcurl hostname verification in HttpsClient::download: used only by SecRemoteRules and the *FromFile operators with an https URL; neither the image's ModSecurity configuration nor CRS uses them (a modsecurity-snippet could: a Critical-risk annotation) — 2026-12-09
+"
+# packages of a repository's advisories that are other products than the one we build: ModSecurity's v2 is
+# the Apache module mod_security2 (its ranges such as >= 2.9.8 would cover 3.0.17 by number alone)
+ADV_OTHER_PRODUCTS="
+owasp-modsecurity/ModSecurity mod_security2
+"
+REVIEWED_COMMITS="
+"
+echo "==> fixes the vulnerability feeds miss: repository advisories, OpenResty masters"
+# repository -> the version we build: a build.sh tag (a commit pin counts as its <VAR>_TAG), else the tag of the
+# submodule commit (the OSV list above), else none
+adv_repos="owasp-modsecurity/ModSecurity:$(tagpin MODSECURITY_LIB_VERSION)
+owasp-modsecurity/ModSecurity-nginx:$(tagpin MODSECURITY_VERSION)
+coreruleset/coreruleset:$(tagpin OWASP_MODSECURITY_CRS_VERSION)
+libinjection/libinjection:$(pin MODSECURITY_LIBINJECTION_TAG)
+Mbed-TLS/mbedtls:
+openresty/lua-nginx-module:$(tagpin LUA_NGX_VERSION)
+openresty/stream-lua-nginx-module:$(tagpin LUA_STREAM_NGX_VERSION)
+openresty/lua-resty-core:$(tagpin LUA_RESTY_CORE)
+openresty/luajit2:$(tagpin LUAJIT_VERSION)
+openresty/openresty:${or_tag:-}"
+masters="openresty/lua-nginx-module:LUA_NGX_VERSION:master openresty/stream-lua-nginx-module:LUA_STREAM_NGX_VERSION:master
+openresty/lua-resty-core:LUA_RESTY_CORE:master openresty/luajit2:LUAJIT_VERSION:v2.1-agentzh"
+master_pins=""
+for m in $masters; do IFS=: read -r repo var branch <<<"$m"; master_pins+="$repo $(pin "$var") $branch"$'\n'; done
+ADV_ACCEPTED="$ADV_ACCEPTED" ADV_OTHER_PRODUCTS="$ADV_OTHER_PRODUCTS" REVIEWED_COMMITS="$REVIEWED_COMMITS" python3 -c '
+import json, os, re, subprocess, sys, urllib.error, urllib.request
+adv_repos, master_pins, srcs = sys.argv[1], sys.argv[2], sys.argv[3]
+token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+def api(path):
+    req = urllib.request.Request("https://api.github.com/" + path, headers={"Accept": "application/vnd.github+json"})
+    if token: req.add_header("Authorization", "Bearer " + token)
+    return json.load(urllib.request.urlopen(req, timeout=30))
+accepted = {tuple(l.split()[:2]) for l in os.environ["ADV_ACCEPTED"].splitlines() if l.strip()}
+reviewed = {tuple(l.split()[:2]) for l in os.environ["REVIEWED_COMMITS"].splitlines() if l.strip()}
+other = {(l.split()[0], l.split()[1].lower()) for l in os.environ["ADV_OTHER_PRODUCTS"].splitlines() if len(l.split()) >= 2}
+def key(v):   # v1.2.3, 0.10.32rc8, 2.1-20261117 -> comparable; an rc ranks below its release
+    m = re.fullmatch(r"v?(\d+(?:\.\d+)*)(?:-(\d{8}))?(?:-?rc(\d+))?", v.strip())
+    return m and (tuple(map(int, m.group(1).split("."))), int(m.group(2) or 0), int(m.group(3) or 10**9))
+def affected(version, rng):   # ">= 3.0.0, < 3.0.13", "<= 4.0.2", "3.0.5 - 3.0.16", "all versions": None when unreadable
+    v, ok, rng = key(version), True, (rng or "").strip()
+    if re.fullmatch(r"(?i)all versions?", rng): return True
+    rng = re.sub(r"(?i)\s+and\s+", ",", rng)
+    rng = re.sub(r"^\s*(\S+)\s+-\s+(\S+)\s*$", r">= \1, <= \2", rng)
+    for part in [p.strip() for p in rng.split(",") if p.strip()]:
+        m = re.fullmatch(r"(<=|>=|<|>|=)?\s*(\S+)", part); b = m and key(m.group(2))
+        if not v or not b: return None
+        op = m.group(1) or "="
+        ok = ok and {"<": v < b, "<=": v <= b, ">": v > b, ">=": v >= b, "=": v == b}[op]
+    return ok if rng and rng.strip() else None
+sub = {}   # repository -> commit, from the OSV list (submodules: libinjection, Mbed TLS)
+for line in srcs.splitlines():
+    f = line.split("\t")
+    if len(f) >= 4 and f[3] not in ("", "-"): sub.setdefault(f[0], f[3])
+def tag_of(repo, commit):
+    out = subprocess.run(["git", "ls-remote", "--tags", f"https://github.com/{repo}"], capture_output=True, text=True, timeout=60).stdout
+    tags = [l.split("\t")[1].removeprefix("refs/tags/").removesuffix("^{}") for l in out.splitlines() if l.startswith(commit)]
+    return sorted(tags, key=lambda t: key(t) or ((0,), 0, 0))[-1] if tags else ""
+for line in adv_repos.splitlines():
+    repo, _, version = line.partition(":")
+    if not version and repo in sub: version = tag_of(repo, sub[repo])
+    try:
+        advs = api(f"repos/{repo}/security-advisories?state=published&per_page=100")
+    except Exception as e:
+        print(f"WARNING: {repo}: repository advisories not readable ({e})"); continue
+    if not version:
+        print(f"WARNING: {repo}: the version we build is unknown; {len(advs)} published advisories not checked"); continue
+    hits = 0
+    for a in advs:
+        vulns = [x for x in a.get("vulnerabilities") or [] if (repo, ((x.get("package") or {}).get("name") or "").lower()) not in other]
+        if a.get("vulnerabilities") and not vulns: continue   # another product of the repository
+        ranges = [x.get("vulnerable_version_range") for x in vulns]
+        verdicts = [affected(version, r) for r in ranges]
+        if not any(verdicts) and None not in verdicts and verdicts: continue
+        gid, sev, cve, summ = a["ghsa_id"], a.get("severity") or "?", a.get("cve_id") or "no CVE", (a.get("summary") or "")[:150]
+        if (repo, gid) in accepted: print(f"  {repo} {version}: {gid} accepted (ADV_ACCEPTED)"); continue
+        hits += 1
+        why = "affected" if any(verdicts) else "range not readable (" + "; ".join(str(r) for r in ranges) + ")"
+        patched = ", ".join(x.get("patched_versions") or "-" for x in vulns) or "-"
+        print(f"WARNING: {repo} {version}: {gid} ({sev}, {cve}): {why}; patched: {patched}: {summ}")
+    if not hits: print(f"  {repo} {version}: none of {len(advs)} published advisories applies")
+fixy = re.compile(r"bugfix:|security|use[- ]after[- ]free|overflow|out[- ]of[- ]bounds|forged|leak|crash|double free|null pointer|CVE-", re.I)
+for line in master_pins.splitlines():
+    if not line.strip(): continue
+    repo, pin_, branch = line.split()
+    shown = pin_[:12] if re.fullmatch(r"[0-9a-f]{40}", pin_) else pin_
+    try:
+        cmp = api(f"repos/{repo}/compare/{pin_}...{branch}")
+    except Exception as e:
+        print(f"WARNING: {repo}: {shown}...{branch} not comparable ({e})"); continue
+    fixes = [c for c in cmp.get("commits", []) if fixy.search(c["commit"]["message"].split("\n")[0])]
+    new = [c for c in fixes if (repo, c["sha"][:12]) not in reviewed and (repo, c["sha"]) not in reviewed]
+    for c in new:
+        sha, subj = c["sha"][:12], c["commit"]["message"].splitlines()[0][:120]
+        print(f"WARNING: {repo}: {sha} on {branch} after our pin {shown}: {subj} (not in a release: take it or record why not in REVIEWED_COMMITS)")
+    ahead = cmp.get("ahead_by", "?")
+    print(f"  {repo}: {ahead} commits on {branch} after {shown}, {len(fixes)} read like fixes, {len(fixes) - len(new)} reviewed")
+' "$adv_repos" "$master_pins" "$srcs"
+# information only (no WARNING): what nginx's own channels show before nginx.org's advisories page does
+info_nginx="$(curl -fsSL https://api.github.com/repos/nginx/nginx/releases/latest 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("tag_name",""))' 2>/dev/null || true)"
+info_f5="$(curl -fsSL https://raw.githubusercontent.com/nginx/kubernetes-ingress/main/Makefile 2>/dev/null | sed -n 's/^NGINX_OSS_VERSION[^=]*=[[:space:]]*//p' | head -1)"
+info_free="$(curl -fsSL https://freenginx.org/en/security_advisories.html 2>/dev/null | python3 -c '
+import html, re, sys
+items = re.findall(r"<li>\s*<p>(.*?)</p>", sys.stdin.read(), re.S)
+print(re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", items[0]))).strip()[:140] if items else "")' 2>/dev/null || true)"
+echo "  info: nginx/nginx latest GitHub release ${info_nginx:-unknown}; F5 NIC builds nginx ${info_f5:-unknown} (NGINX_OSS_VERSION on main); freenginx's newest advisory: ${info_free:-unknown}"
 
 echo "==> digest-pinned images (tag moved to a new digest, or a newer version is out)"
 # Every NAME:TAG@sha256 in the commit's tooling, workflows and Dockerfiles (distribution/go-image is the
