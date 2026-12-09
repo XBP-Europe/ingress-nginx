@@ -12,7 +12,8 @@ name: os-refresh
 
 on:
   schedule:
-    - cron: "0 6 * * 1"
+    # an odd minute: GitHub delays and drops scheduled runs at load peaks, the top of the hour the worst
+    - cron: "23 6 * * 1"
   workflow_dispatch:
 
 permissions: {}
