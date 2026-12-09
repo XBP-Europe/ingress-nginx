@@ -57,7 +57,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: distribution/release/test-revision.sh
       - name: watchdog tests
-        # the daily watchdog of pipeline 607, against a stub GitHub API
+        # the daily watchdog of the private ghcr.io pipeline, against a stub GitHub API (curl)
         if: ${{ !cancelled() }}
         run: distribution/ci/test-watchdog.sh
       - name: refresh detection tests
