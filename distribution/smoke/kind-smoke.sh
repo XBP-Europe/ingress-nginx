@@ -468,6 +468,18 @@ AUTH
   fs="$(grep -an -m1 'Configuration changes detected' <<<"$L" | cut -d: -f1)"
   check "startup: first sync after the handlers" "$([ -n "$hs" ] && [ -n "$fs" ] && [ "$hs" -lt "$fs" ] && echo ok)" \
     "$([ -n "$hs" ] && echo "handlers done (log line $hs, $(grep -a -m1 'Event handlers processed' <<<"$L" | grep -o 'waited="[^"]*"')) before the first sync (line ${fs:-none})" || echo 'no 0007 log line')"
+  # Idle reloads (NGF #6379: an unstable map order rendered another nginx.conf on every sync, so every sync
+  # reloaded, and every reload sent GOAWAY to HTTP/2 and gRPC clients): with nothing changing the controller
+  # must not reload. Quiet first (20 s without a reload, at most 4 min, so an earlier change has gone live),
+  # then 60 s with no change at all.
+  for _ in $(seq 1 $((12 * slow))); do
+    q0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; sleep 20
+    [ "$(k -n ingress-nginx logs "$CPOD" --since-time="$q0" 2>/dev/null | grep -c 'Backend successfully reloaded')" = 0 ] && break
+  done
+  idle0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; sleep 60
+  IL="$(k -n ingress-nginx logs "$CPOD" --since-time="$idle0" 2>/dev/null)"
+  ir="$(grep -c 'Backend successfully reloaded' <<<"$IL")"; is="$(grep -c 'Configuration changes detected' <<<"$IL")"
+  check "no reload while nothing changes"   "$([ "$ir" = 0 ] && echo ok)" "60 s without a change: $ir reload(s), $is sync(s) that saw changes"
   # Reload race (seen in production): one kubectl call on two Ingresses = two syncs 0.1 s apart; the
   # second rewrote nginx.conf in place while the master still parsed the first ([emerg] on every pod).
   # xbp patch 0004 writes atomically and waits until the new workers run each configuration.
