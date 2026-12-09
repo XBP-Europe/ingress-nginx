@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The mirror of the public releases into a private registry (plan §9.1): pipeline 607 runs it hourly, from a
-# pinned commit of this repository, with Artifact Registry as DEST. For every published, not withdrawn release
-# N without a mirror record in DEST yet:
+# The mirror of the public releases into a private registry (plan §9.1): the private ghcr.io pipeline runs it
+# hourly, from a pinned commit of this repository, with Artifact Registry as DEST. For every published, not
+# withdrawn release N without a mirror record in DEST yet:
 #   1. at the source: the release record (xbp-rev/<N>), the controller's signature, SBOM and provenance, its
 #      gate attestation, and the chart attestation of N, which names the chart by digest;
 #   2. copied by digest, with every referrer (signatures, SBOMs, provenance, the gate and chart attestations,
