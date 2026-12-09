@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Tests of the watchdog (watchdog.sh, plan §8) against a stub gh (fixture JSON per API path), a stub crane
-# (the public tags' digests) and a throwaway git remote with release reservations:
-#   - everything in order: scheduled successes in time, os-refresh not there yet, releases published (on the
-#     record's digest), abandoned, withdrawn or reserved < 6 h ago, tracking issues acknowledged: exit 0;
-#   - each of these fails: a nightly success 30 h old, a disabled cve-check, a reservation 10 h old that is
-#     neither published nor abandoned, a published release whose public tag is another digest, an
-#     unacknowledged tracking issue; a pull request named "CI: …" is no tracking issue.
+# Tests of the watchdog (watchdog.sh, plan §8) against a stub curl (fixture JSON per GitHub API path), a stub
+# crane (the public tags' digests) and a throwaway git remote with release reservations:
+#   - everything in order: scheduled successes in time, os-refresh added 2 days ago and not run yet, releases
+#     published (on the record's digest), abandoned, withdrawn or reserved < 6 h ago, tracking issues
+#     acknowledged: exit 0; the token reaches curl on its standard input, not on its command line;
+#   - each of these fails: a nightly success 30 h old, a disabled cve-check, a cve-check that is not found,
+#     os-refresh added 10 days ago without a successful run, a refused token (HTTP 401) for os-refresh or for
+#     the issues, a reservation 10 h old that is neither published nor abandoned, a published release whose
+#     public tag is another digest, an unacknowledged tracking issue; a pull request named "CI: …" is no
+#     tracking issue.
 #
 #   distribution/ci/test-watchdog.sh
 set -euo pipefail
@@ -14,15 +17,21 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1
 git config --global user.name test; git config --global user.email test@example.invalid
 git config --global init.defaultBranch main
-NOW=1796700000; export NOW REPO=o/r PUBLIC=ghcr.example/o/r FIX="$T/fix"
+NOW=1796700000; export NOW REPO=o/r PUBLIC=ghcr.example/o/r GITHUB_API=https://api.example.invalid FIX="$T/fix"
+export GH_TOKEN=test-token-4f1c
 mkdir -p "$T/bin" "$FIX"
-cat > "$T/bin/gh" <<'STUB'
+cat > "$T/bin/curl" <<'STUB'
 #!/usr/bin/env bash
-# gh api PATH [--jq EXPR]: the fixture of PATH ($FIX/<path with / ? & = as _>), through jq; none: exit 1
-[ "$1" = api ] || exit 2
-f="$FIX/$(printf '%s' "$2" | tr '/?&=' '____')"
-[ -f "$f" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
-if [ "${3:-}" = --jq ]; then jq -r "$4" "$f"; else cat "$f"; fi
+# curl ... -K - -o FILE -w '%{http_code}' ... URL: the fixture of URL's API path ($FIX/<path with / ? & = as _>)
+# into FILE and 200 as the status; <fixture>.status: that status instead; none: 404. Its standard input (the
+# config) is appended to $FIX/stdin, its arguments to $FIX/args.
+cat >> "$FIX/stdin"; printf '%s\n' "$*" >> "$FIX/args"
+out=""; url=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; https://*) url="$1" ;; esac; shift; done
+f="$FIX/$(printf '%s' "${url#"$GITHUB_API"/}" | tr '/?&=' '____')"
+if [ -f "$f.status" ]; then echo '{"message": "Bad credentials"}' > "$out"; cat "$f.status"
+elif [ -f "$f" ]; then cp "$f" "$out"; printf 200
+else echo '{"message": "Not Found"}' > "$out"; printf 404; fi
 STUB
 cat > "$T/bin/crane" <<'STUB'
 #!/usr/bin/env bash
@@ -30,8 +39,9 @@ cat > "$T/bin/crane" <<'STUB'
 [ "$1" = digest ] || exit 2
 awk -v r="$2" '$1 == r {print $2; f=1} END {exit !f}' "$FIX/crane.txt"
 STUB
-chmod +x "$T/bin/gh" "$T/bin/crane"; export PATH="$T/bin:$PATH"
+chmod +x "$T/bin/curl" "$T/bin/crane"; export PATH="$T/bin:$PATH"
 fx() { printf '%s' "$2" > "$FIX/$(printf '%s' "$1" | tr '/?&=' '____')"; }   # API_PATH JSON
+status() { printf '%s' "$2" > "$FIX/$(printf '%s' "$1" | tr '/?&=' '____').status"; }   # API_PATH HTTP_STATUS
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 
 # the remote: 16 published, 17 reserved 2 h ago, 19 abandoned, 20 withdrawn
@@ -49,12 +59,14 @@ git tag -m pub controller-v1.15.19-xbp.20; git tag -m bad xbp-withdrawn/20; git 
 echo "$PUBLIC/controller:v1.15.19-xbp.16 $D16" > "$FIX/crane.txt"
 
 good() {
+  rm -f "$FIX"/*.status "$FIX/stdin" "$FIX/args"
   for wf in cve-check.yml nightly.yml; do
     fx "repos/o/r/actions/workflows/$wf" '{"state": "active"}'
     fx "repos/o/r/actions/workflows/$wf/runs?event=schedule&status=success&per_page=1" \
       "{\"workflow_runs\": [{\"created_at\": \"$(iso $((NOW - 5 * 3600)))\"}]}"
   done
-  rm -f "$FIX/repos_o_r_actions_workflows_os-refresh.yml"
+  fx "repos/o/r/actions/workflows/os-refresh.yml" "{\"state\": \"active\", \"created_at\": \"$(iso $((NOW - 48 * 3600)))\"}"
+  fx "repos/o/r/actions/workflows/os-refresh.yml/runs?event=schedule&status=success&per_page=1" '{"workflow_runs": []}'
   fx "repos/o/r/issues?state=open&per_page=100" '[
     {"number": 3, "title": "CI: nightly failed", "labels": [{"name": "acknowledged"}]},
     {"number": 4, "title": "CI: fix the nightly", "labels": [], "pull_request": {}},
@@ -73,14 +85,23 @@ case_() { # NAME expect-ok|expect-fail [MISS_TEXT]
 }
 
 good; case_ "everything in order" expect-ok
+# what curl was given in "everything in order": the token in its config on stdin, nowhere in its arguments
+token_on_stdin() { grep -qx "header = \"Authorization: Bearer $GH_TOKEN\"" "$FIX/stdin" && ! grep -q "$GH_TOKEN" "$FIX/args"; }
+if token_on_stdin; then pass=$((pass + 1)); echo "ok    the token reaches curl on its standard input only"
+else fail=$((fail + 1)); echo "FAIL  the token reaches curl on its standard input only"; fi
 good; fx "repos/o/r/actions/workflows/nightly.yml/runs?event=schedule&status=success&per_page=1" \
   "{\"workflow_runs\": [{\"created_at\": \"$(iso $((NOW - 30 * 3600)))\"}]}"
 case_ "a nightly success 30 h old" expect-fail "nightly.yml: last scheduled success 30 h ago"
 good; fx "repos/o/r/actions/workflows/cve-check.yml" '{"state": "disabled_inactivity"}'
 case_ "a disabled cve-check" expect-fail "cve-check.yml is disabled_inactivity"
-good; fx "repos/o/r/actions/workflows/os-refresh.yml" '{"state": "active"}'
-fx "repos/o/r/actions/workflows/os-refresh.yml/runs?event=schedule&status=success&per_page=1" '{"workflow_runs": []}'
-case_ "os-refresh, once there, without a successful run" expect-fail "os-refresh.yml: no successful scheduled run"
+good; rm "$FIX/repos_o_r_actions_workflows_cve-check.yml"
+case_ "a cve-check that is not found" expect-fail "cve-check.yml: not found"
+good; fx "repos/o/r/actions/workflows/os-refresh.yml" "{\"state\": \"active\", \"created_at\": \"$(iso $((NOW - 240 * 3600)))\"}"
+case_ "os-refresh added 10 days ago without a successful run" expect-fail "os-refresh.yml: no successful scheduled run"
+good; status "repos/o/r/actions/workflows/os-refresh.yml" 401
+case_ "a refused token for os-refresh (HTTP 401) is no pass" expect-fail "os-refresh.yml: its state cannot be read"
+good; status "repos/o/r/issues?state=open&per_page=100" 401
+case_ "a refused token for the issues (HTTP 401) is no pass" expect-fail "the open issues cannot be read"
 good; reserve 18 10
 case_ "a reservation 10 h old, neither published nor abandoned" expect-fail "release 18: reserved 10 h ago"
 git tag -m gone xbp-abandoned/18; git push -q "$T/remote.git" refs/tags/xbp-abandoned/18
