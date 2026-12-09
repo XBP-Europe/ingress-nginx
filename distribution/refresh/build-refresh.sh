@@ -129,13 +129,16 @@ if [ "${#want[@]}" -gt 0 ]; then
     -c 'apk fetch --no-cache -o /xbp-set "$@" >/dev/null && chmod a+r /xbp-set/*.apk' sh "${names[@]}" ||
     die "cannot fetch the installed packages"
 fi
-got="$(cd "$RD/apk-set" && for f in *.apk; do [ -e "$f" ] && echo "${f%.apk}"; done | sort)"
+got="$(cd "$RD/apk-set" && for f in *.apk; do if [ -e "$f" ]; then echo "${f%.apk}"; fi; done | sort)"
 [ "$got" = "$(printf '%s\n' "${want[@]}" | grep . | sort)" ] ||
   die "the fetched packages are not the installed versions (a newer one appeared?): $got"
 (cd "$RD/apk-set" && for f in *.apk; do [ -e "$f" ] || continue; jq -n --arg f "$f" --arg s "$(sha256sum "$f" | cut -d' ' -f1)" '{file: $f, sha256: $s}'; done) |
   jq -s '{packages: .}' > "$RD/apk-set/apk-set.json"
+# the files by name: a GeoIP-only refresh installs no package (its .apk set is apk-set.json alone), and an
+# unmatched ./*.apk would be passed literally
+mapfile -t apks < <(cd "$RD/apk-set" && for f in *.apk; do if [ -e "$f" ]; then echo "./$f"; fi; done)
 (cd "$RD/apk-set" && oras attach "${ORAS[@]}" --artifact-type application/vnd.xbp-europe.apk-set.v1+json \
-  "$REPO@$NEW" apk-set.json ./*.apk > "$W/push.txt" 2>&1) ||
+  "$REPO@$NEW" apk-set.json "${apks[@]}" > "$W/push.txt" 2>&1) ||
   { cat "$W/push.txt" >&2; die "cannot push the .apk set"; }
 SET="$(sed -n 's/^Digest: //p' "$W/push.txt")"
 echo ".apk set: $REPO@$SET ($(jq '.packages | length' "$RD/apk-set/apk-set.json") packages)"

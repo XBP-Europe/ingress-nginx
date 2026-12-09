@@ -6,6 +6,8 @@
 # scripts and trigger. Then:
 #   - the libraries-only refresh passes; the busybox refresh is manual (the system account its script appends,
 #     the reviewed rule) and nothing else; a refresh that removes a package is manual;
+#   - a GeoIP-only refresh (baseline "current", every package up to date) builds with an empty .apk set and
+#     passes; that baseline with its own database has nothing to refresh;
 #   - each bad candidate (fixtures.py: the refresh with one thing changed) fails at the step the plan names.
 # Step 1 (refresh-guard.sh: the provenance from the release workflow, the .apk set it binds) with a throwaway
 # cosign key; step 5 (the live release) needs production and is tested there. Downloads Alpine packages from Alpine's mirror (the owner's go, 2026-12-07).
@@ -171,6 +173,27 @@ case_ "a trigger-written file together with another finding fails" fail 3 "prote
 d="$(python3 -I "$HERE/fixtures.py" "$CB" trig-3 add-file /usr/share/trigger-written x 2>>"$LOG")"
 case_ "a trigger-written unowned file alone is manual, unattributed" manual 3 "unowned paths while scripts or triggers ran" \
   "$BB" "$S@$d" "$T/out-busybox/apk-set"
+# a GeoIP-only refresh: every package of the baseline current, so the refresh installs none and its .apk set is
+# empty (oras attach once got a literal ./*.apk then); with its own database there is nothing to refresh
+ok_() { # NAME COMMAND...: the command succeeds
+  if { echo "== $1"; "${@:2}"; } >> "$LOG" 2>&1; then pass=$((pass + 1)); echo "ok    $1"; else fail=$((fail + 1)); echo "FAIL  $1"; fi
+}
+BC="$(baseline current 'apk upgrade --no-cache')"
+geoip_only() {
+  GEOIP_DIR="$T/geoip-new" "$HERE/build-refresh.sh" "$BC" "$ARCH" "$S" refresh-current "$T/out-current" || return 1
+  jq -e '(.packages.upgraded | length) + (.packages.added | length) + (.packages.removed | length) == 0' \
+    "$T/out-current/build.json" && jq -e '.packages == []' "$T/out-current/apk-set/apk-set.json"
+}
+nothing_to_refresh() {
+  GEOIP_DIR="$T/geoip-old" "$HERE/build-refresh.sh" "$BC" "$ARCH" "$S" refresh-none "$T/out-none" > "$T/none.txt" 2>&1 ||
+    { cat "$T/none.txt"; return 1; }
+  cat "$T/none.txt"; grep -qx 'nothing to refresh' "$T/none.txt" && [ ! -e "$T/out-none/build.json" ]
+}
+ok_ "a GeoIP-only refresh builds, with an empty .apk set" geoip_only
+CC="$S@$(jq -r .refresh.digest "$T/out-current/build.json" 2>/dev/null || echo none)"
+case_ "the GeoIP-only refresh passes" pass 0 "" "$BC" "$CC" "$T/out-current/apk-set"
+ok_ "the same baseline with its own database: nothing to refresh, nothing pushed" nothing_to_refresh
+
 # the .apk set
 mkdir -p "$T/set-missing" "$T/set-extra"; cp "$T/out-libs/apk-set/"*.apk "$T/set-missing/"; rm "$T/set-missing/$lib-"*.apk
 case_ "an .apk set that lacks a package" fail 3 "package payload: the .apk set has no $lib" "$BL" "$CL" "$T/set-missing"
@@ -221,6 +244,11 @@ attest other "$CB" prov-busybox.json
 rg "step 1: a candidate signed by another key" fail "no provenance" "$BB" "$CB"
 attest cosign "$CL" prov-libs.json
 rg "step 1-4: the signed libraries-only refresh, its bound .apk set pulled by digest, passes" pass "" "$BL" "$CL"
+if [ -f "$T/out-current/build.json" ]; then
+  "$HERE/../release/provenance.py" refresh "$T/out-current/build.json" .github/workflows/release.yml > prov-current.json
+  attest cosign "$CC" prov-current.json
+fi
+rg "step 1-4: the signed GeoIP-only refresh, its empty .apk set pulled by digest, passes" pass "" "$BC" "$CC"
 jq '(.buildDefinition.resolvedDependencies[] | select(.name == "apk-set")) |= (.digest.sha256 = "'"$(jq -r .apk_set.digest "$T/out-libs/build.json" | cut -d: -f2)"'")' \
   prov-busybox.json > prov-busybox-other-set.json
 attest cosign "$CB" prov-busybox-other-set.json
