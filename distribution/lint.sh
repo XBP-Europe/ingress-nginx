@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Static checks of the distribution tooling (run in CI; run locally before committing): ShellCheck on every
-# script under distribution/, YAML syntax of distribution/ and .github/, JSON syntax of distribution/ and .github/.
+# script under distribution/, YAML syntax of distribution/ and .github/, JSON syntax of distribution/ and .github/,
+# luacheck on the controller's Lua (rootfs/etc/nginx/lua, .luacheckrc, as upstream's hack/verify-lualint.sh),
+# actionlint on the workflows (with ShellCheck on their run: blocks).
 # Tools run as digest-pinned containers. The upstream code has its own checks (make static-check).
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
    # script made it execute shifted code
@@ -8,6 +10,8 @@ set -uo pipefail
 cd "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)" || exit 1
 SHELLCHECK=koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
 YQ=mikefarah/yq:4.47.2@sha256:76def1f56f456ecc1c3173ea275218ee17139bc2018c5a07887b15afd88ec03e
+LUACHECK=ghcr.io/lunarmodules/luacheck:v1.2.0@sha256:46601a794d24e86dda2a94d957cfba6a451db7c0f4f61f8abe04c4fcd5184e0f
+ACTIONLINT=docker.io/rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 rc=0
 mapfile -t scripts < <(git ls-files 'distribution/*.sh')
 echo "==> shellcheck (${#scripts[@]} scripts)"
@@ -20,6 +24,13 @@ for f in "${yamls[@]}"; do
   docker run --rm -v "$PWD:/mnt" -w /mnt "$YQ" eval 'true' "$f" >/dev/null 2>"$tmp" || { echo "YAML error in $f: $(cat "$tmp")"; rc=1; }
 done; rm -f "$tmp"
 echo "${#yamls[@]} files"
+echo "==> luacheck (rootfs/etc/nginx/lua)"
+# the globals and options of upstream's hack/verify-lualint.sh; .luacheckrc excludes the tests
+docker run --rm -v "$PWD:/mnt" -w /mnt "$LUACHECK" --codes --no-max-comment-line-length -q \
+  --globals lua_ingress --globals configuration --globals balancer --globals monitor --globals certificate \
+  --globals tcp_udp_configuration --globals tcp_udp_balancer rootfs/etc/nginx/lua/ || rc=1
+echo "==> actionlint (.github/workflows)"
+docker run --rm -v "$PWD:/repo" -w /repo "$ACTIONLINT" -color=never || rc=1
 echo "==> JSON"
 mapfile -t jsons < <(git ls-files 'distribution/*.json' '.github/*.json')
 for f in "${jsons[@]}"; do python3 -c 'import json,sys;json.load(open(sys.argv[1]))' "$f" 2>/dev/null || { echo "JSON error in $f"; rc=1; }; done
