@@ -133,8 +133,9 @@ nodes:
     localStorageCapacityIsolation: false
 EOF
 # The Kubernetes version, pinned by digest (from the kind v0.33.0 release notes) instead of kind's default,
-# which moves with every kind release; another one with NODE_IMAGE, e.g. the previous minor:
-#   NODE_IMAGE=kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+# which moves with every kind release; another one with NODE_IMAGE=kindest/node:<version>@<digest>, e.g. the
+# previous minor v1.36.4 with sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed (not
+# written as one reference here: Renovate would update this example to the default)
 NODE_IMAGE="${NODE_IMAGE:-kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 if ! "$KIND" get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
   "$KIND" create cluster --name "$CLUSTER" --kubeconfig "$KCFG" --config "$WORK/kind-config.yaml" --image "$NODE_IMAGE" --wait 120s || exit 1
