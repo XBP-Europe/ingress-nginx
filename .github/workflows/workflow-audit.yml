@@ -1,0 +1,66 @@
+# Supply-chain checks of the workflows and of new dependencies:
+#   - zizmor audits .github/workflows (template injection from untrusted input, excessive permissions, unpinned
+#     or impostor action commits, known-vulnerable actions, cache poisoning, ...). Its SARIF goes to the
+#     repository's Security tab (code scanning), where findings are tracked and dismissed with a reason; the
+#     job fails only when zizmor cannot run. actionlint in distribution/lint.sh is the gate on every PR.
+#   - dependency review on pull requests: a dependency the PR adds under a licence we do not take (strong
+#     copyleft, source-available) fails it. Licences only: vulnerabilities are the daily check's and
+#     govulncheck's.
+name: workflow-audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # weekly, Wednesday, at an odd minute (GitHub delays and drops runs at load peaks)
+    - cron: "37 4 * * 3"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: workflow-audit-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  zizmor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: zizmor
+        env:
+          ZIZMOR: ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
+          # read-only, for zizmor's online audits (impostor commits, known-vulnerable actions)
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rc=0
+          docker run --rm -e GH_TOKEN -v "$PWD:/repo:ro" -w /repo "$ZIZMOR" --format sarif .github/workflows \
+            > "$RUNNER_TEMP/zizmor.sarif" || rc=$?
+          # 0: nothing found; 10-14: findings (the SARIF has them); anything else: zizmor did not run
+          if [ "$rc" != 0 ] && { [ "$rc" -lt 10 ] || [ "$rc" -gt 14 ]; }; then exit "$rc"; fi
+          jq -r '"zizmor: \([.runs[].results[]] | length) finding(s)"' "$RUNNER_TEMP/zizmor.sarif" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ runner.temp }}/zizmor.sarif
+          category: zizmor
+
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          vulnerability-check: false
+          license-check: true
+          deny-licenses: GPL-2.0-only, GPL-2.0-or-later, GPL-3.0-only, GPL-3.0-or-later, AGPL-3.0-only, AGPL-3.0-or-later, SSPL-1.0, BUSL-1.1
