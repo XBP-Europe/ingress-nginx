@@ -103,6 +103,7 @@ case "$ARCH:$elf" in amd64:3e00|arm64:b700) ;; *) die "the binary is not an $ARC
 [ "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$REF")" = "linux/$ARCH" ] || die "$REF is not a linux/$ARCH image"
 echo "linux/$ARCH binary compiled with go$GO_VER"
 RD="${REPORT_DIR:-$W/reports}"; mkdir -p "$RD"; RD="$(cd "$RD" && pwd)"
+"$HERE/../registry/verify-trivy.sh" "$TRIVY_IMAGE" || die "the Trivy image does not verify"   # signed by Aqua's release workflow
 trivy() {  # as the calling user, so the report stays deletable; docker group for the socket
   docker run --rm --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)" -e HOME=/tmp \
     -v /var/run/docker.sock:/var/run/docker.sock -v "$RD:/out" "$TRIVY_IMAGE" "$@"

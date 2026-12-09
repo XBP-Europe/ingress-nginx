@@ -597,6 +597,7 @@ RD="$REPORT_DIR/$CONTROLLER_TAG"
 TRIVY_CACHE="${TRIVY_CACHE:-$WORK/trivy-cache}"
 mkdir -p "$RD" "$TRIVY_CACHE"
 RD="$(cd "$RD" && pwd)"; TRIVY_CACHE="$(cd "$TRIVY_CACHE" && pwd)"
+"$HERE/registry/verify-trivy.sh" "$TRIVY_IMAGE" || die "the Trivy image does not verify"   # signed by Aqua's release workflow
 trivy() {  # as the calling user, so reports and cache stay deletable; docker group for the socket
   docker run --rm --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)" -e HOME=/tmp \
     -v /var/run/docker.sock:/var/run/docker.sock -v "$TRIVY_CACHE:/cache" -v "$RD:/out" \
