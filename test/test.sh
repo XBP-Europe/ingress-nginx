@@ -37,5 +37,7 @@ fi
 # image does not have ("collect2: fatal error: cannot find 'ld'"). The tag can
 # go when go.mod moves to Go 1.27, which asks for gold only where GNU ld is
 # too old.
-go test -v -tags kustomize_disable_go_plugin_support \
+# GO_TEST_FLAGS: extra go test flags (distribution/go-tests/run-go-tests.sh: -race on amd64, -shuffle=on)
+# shellcheck disable=SC2086  # a word list by design
+go test -v ${GO_TEST_FLAGS:-} -tags kustomize_disable_go_plugin_support \
   $(go list "${PKG}/..." | grep -v vendor | grep -v '/test/e2e' | grep -v images | grep -v "docs/examples")
