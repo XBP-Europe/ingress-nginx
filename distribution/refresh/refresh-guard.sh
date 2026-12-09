@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The refresh guard, steps 1-4 (plan §9.5), on one platform image of a refresh: release.yml runs it on every
-# staged refresh as part of the gate; pipeline 607 runs it again, pinned by commit, on the mirrored digest.
+# staged refresh as part of the gate; the private ghcr.io pipeline's auto-follow runs it again, pinned by
+# commit, on the mirrored digest.
 #   1. the candidate's provenance verifies against the release workflow (VERIFY_*), and names the .apk set
 #      (resolvedDependencies, name "apk-set"); that set is the referrer of exactly this candidate; it is
 #      pulled by that digest, not by anything the candidate says;
@@ -9,7 +10,7 @@
 #   distribution/refresh/refresh-guard.sh BASELINE CANDIDATE ARCH GEOIP_SHA256 GEOIP_RELEASE GEOIP_URL > verdict.json
 #
 # BASELINE and CANDIDATE: <repository>@sha256:… platform images; the GeoIP database of the refresh (release.yml:
-# its build record; 607: the release record). Verifying as registry.sh: VERIFY_KEY, or VERIFY_IDENTITY (or
+# its build record; auto-follow: the release record). Verifying as registry.sh: VERIFY_KEY, or VERIFY_IDENTITY (or
 # VERIFY_IDENTITY_REGEXP) and VERIFY_ISSUER. REGISTRY_PLAIN_HTTP=1: a local test registry. Exit 0 pass,
 # 3 manual, 1 fail, 2 usage. Needs cosign, oras, crane, jq, python3, openssl.
 set -euo pipefail
