@@ -60,6 +60,10 @@ jobs:
         # the daily watchdog of pipeline 607, against a stub GitHub API
         if: ${{ !cancelled() }}
         run: distribution/ci/test-watchdog.sh
+      - name: refresh detection tests
+        # the weekly refresh's detection and decision (os-refresh.yml), against a stub docker and crane
+        if: ${{ !cancelled() }}
+        run: distribution/refresh/test-detect.sh
       - name: logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

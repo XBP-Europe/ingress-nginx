@@ -1,10 +1,11 @@
 # The weekly OS/GeoIP refresh (plan §8): detects and calls, builds nothing itself. On both architectures it
 # simulates `apk upgrade` on the latest published release of main's controller version (distribution/refresh/
-# plan.sh; a refresh starts from the original build, so pending updates of the latest release are what a new
-# refresh would change), and it compares DB-IP's current database with that release's. When either differs,
-# it calls release.yml in mode refresh (workflow_call: the same workflow signs, plan §7 step 1); otherwise
-# nothing. Before the first public release there is nothing to refresh. A failed or cancelled run opens or
-# updates the issue "CI: os-refresh failed".
+# plan.sh) and on the original build a refresh starts from (detect.sh; a failed simulation fails the run, never
+# reads as nothing pending), and it compares DB-IP's current database with that release's. When something is
+# new and every architecture can be refreshed (decide.sh), it calls release.yml in mode refresh (workflow_call:
+# the same workflow signs, plan §7 step 1); when only some architecture has an update, it waits and says so.
+# Before the first public release there is nothing to refresh. A failed or cancelled run opens or updates the
+# issue "CI: os-refresh failed".
 name: os-refresh
 
 on:
@@ -45,22 +46,15 @@ jobs:
         run: |
           distribution/registry/fetch-tools.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: pending package updates of the latest release
+      - name: pending package updates of the latest release and of the original build
         env:
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/detect"; out="$RUNNER_TEMP/detect"
           distribution/refresh/plan.sh origin "$PUBLIC" "$GITHUB_SHA" > "$out/plan.json"
-          d="$(jq -r --arg a "$ARCH" '.published[$a] // empty' "$out/plan.json")"
-          if [ -z "$d" ]; then
-            echo "no published release of $(jq -r .version "$out/plan.json") yet" | tee "$out/pending-$ARCH.txt"
-            exit 0
-          fi
-          docker run --rm --user 0 --entrypoint sh "$PUBLIC/controller@$d" -c 'apk upgrade --simulate --no-cache 2>&1' |
-            grep -E '^\( *[0-9]+/[0-9]+\) (Upgrading|Installing|Purging|Downgrading)' > "$out/pending-$ARCH.txt" || true
-          echo "$ARCH: $(grep -c . "$out/pending-$ARCH.txt") pending package changes"
-          cat "$out/pending-$ARCH.txt"
+          distribution/refresh/detect.sh "$out/plan.json" "$ARCH" "$PUBLIC" > "$out/detect-$ARCH.json"
+          jq -r '"\(.arch): \(.pending // [] | length) pending since the latest release, \(.original_pending // [] | length) since the original build", (.pending // [])[]' "$out/detect-$ARCH.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: detect-${{ matrix.arch }}
@@ -87,25 +81,29 @@ jobs:
         name: refresh or not
         run: |
           set -euo pipefail
-          d="$RUNNER_TEMP/detect"; plan="$(find "$d" -name plan.json | head -1)"
+          d="$RUNNER_TEMP/detect"; plan="$d/detect-amd64/plan.json"
           if [ "$(jq -r '.n // empty' "$plan")" = "" ]; then
             echo "refresh=false" >> "$GITHUB_OUTPUT"
             echo "### No published release of $(jq -r .version "$plan") yet: nothing to refresh" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          pending="$(cat "$d"/detect-*/pending-*.txt | grep -c . || true)"
           mkdir -p "$RUNNER_TEMP/geoip"
           distribution/geoip/fetch-dbip.sh "$RUNNER_TEMP/geoip" >/dev/null
           # shellcheck disable=SC1091
           . "$RUNNER_TEMP/geoip/dbip.env"
-          geoip_changed=false; [ "$DBIP_SHA256" = "$(jq -r .geoip_sha256 "$plan")" ] || geoip_changed=true
-          refresh=false; { [ "$pending" -gt 0 ] || [ "$geoip_changed" = true ]; } && refresh=true
+          distribution/refresh/decide.sh "$plan" "$DBIP_SHA256" "$d"/detect-*/detect-*.json > "$RUNNER_TEMP/decision.json"
+          jq . "$RUNNER_TEMP/decision.json"
+          refresh="$(jq -r .refresh "$RUNNER_TEMP/decision.json")"
           echo "refresh=$refresh" >> "$GITHUB_OUTPUT"
+          if [ "$(jq '.waiting | length' "$RUNNER_TEMP/decision.json")" -gt 0 ]; then
+            echo "::warning::$(jq -r .reason "$RUNNER_TEMP/decision.json"): the refresh waits for the next run"
+          fi
           {
             echo "### Release $(jq -r .n "$plan") ($(jq -r .version "$plan")): refresh $refresh"
             echo
-            echo "- pending package changes: $pending"
-            echo "- DB-IP: current $DBIP_RELEASE, changed: $geoip_changed"
+            echo "- $(jq -r .reason "$RUNNER_TEMP/decision.json")"
+            jq -r '.arches | to_entries[] | "- \(.key): \(.value.pending) pending since the latest release, \(.value.original_pending) since the original build"' "$RUNNER_TEMP/decision.json"
+            echo "- DB-IP: current $DBIP_RELEASE, changed: $(jq -r .geoip_changed "$RUNNER_TEMP/decision.json")"
           } >> "$GITHUB_STEP_SUMMARY"
 
   refresh:
