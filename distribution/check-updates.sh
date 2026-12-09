@@ -7,7 +7,8 @@
 # Exit: 0 when the check ran (the WARNING: lines are the result; CI counts them), 2 on a usage error.
 # Checks the pins of the commit:
 # 1. Chainguard: a newer controller-v* release of chainguard-forks/ingress-nginx than the one the commit is
-#    based on (its nearest controller-v* tag, else controller-<TAG file>).
+#    based on (its nearest upstream controller-v* tag, not a controller-v*-xbp.<N> release of this repository;
+#    else controller-<TAG file>).
 # 2. newer upstream releases than the pins of images/nginx/rootfs/build.sh: OWASP CRS, libmodsecurity, the
 #    OpenResty Lua modules and LuaJIT (with OpenResty's newest bundle as the reference for every module),
 #    nginx (stable or mainline, whichever line build.sh is on), and nginx.org's security advisories against
@@ -75,7 +76,7 @@ check_tag() { # label, pinned, newest_tag result
 }
 
 echo "==> Chainguard releases"
-based_on="$(git -C "$REPO" describe --tags --abbrev=0 --match 'controller-v*' "$COMMIT" 2>/dev/null ||
+based_on="$(git -C "$REPO" describe --tags --abbrev=0 --match 'controller-v*' --exclude 'controller-v*-xbp.*' "$COMMIT" 2>/dev/null ||
   echo "controller-$(git -C "$REPO" show "$COMMIT:TAG" 2>/dev/null | tr -d '[:space:]')")"
 check "chainguard-forks/ingress-nginx" "$based_on" "$(latest_tag https://github.com/chainguard-forks/ingress-nginx '^controller-v[0-9]+\.[0-9]+\.[0-9]+$')"
 
