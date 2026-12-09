@@ -52,6 +52,12 @@ jobs:
       - name: Lua unit tests
         if: ${{ !cancelled() }}
         run: distribution/lua-tests/run-lua-tests.sh
+      - name: chart unit tests
+        # the chart's own tests (charts/ingress-nginx/tests, helm-unittest), which nothing ran; as make helm-test
+        if: ${{ !cancelled() }}
+        env:
+          HELM_UNITTEST: docker.io/helmunittest/helm-unittest:3.21.0-1.0.3@sha256:6efb6b73ebaffeb7292998a1754077dc5e2a1bf77998aae2e019bc607836c9fd
+        run: docker run --rm -v "$PWD/charts/ingress-nginx:/apps/ingress-nginx:ro" "$HELM_UNITTEST" --file 'tests/**/*_test.yaml' ingress-nginx
       - name: release revision tests
         # revision numbers, the release record and the terminal tags, in throwaway git repositories
         if: ${{ !cancelled() }}
