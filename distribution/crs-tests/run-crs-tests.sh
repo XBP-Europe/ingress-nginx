@@ -20,6 +20,8 @@
 # The tests come from the CRS commit build.sh pins (git, verified like the build); go-ftw is the version
 # CRS's workflow uses at that tag, pinned by sha256. Nothing is pushed; no cluster.
 # Results: distribution/crs-tests/work/<image tag>-<time>/ (ftw.log, summary.txt, error.log of nginx).
+# With CRS's tests run this repository's own, distribution/crs-tests/tests/*.yaml (same format; test ids from
+# 9001 on, so they never collide with CRS's own for the same rule), e.g. the libinjection regressions.
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
    # script made it execute shifted code
 set -euo pipefail
@@ -72,6 +74,9 @@ echo "==> CRS $CRS_VERSION regression suite against $IMAGE; output $OUT"
 # CRS tests at the commit the image's rules come from (a tag can move; the build checks the same commit)
 git clone -q --depth 1 --branch "$CRS_VERSION" https://github.com/coreruleset/coreruleset "$OUT/crs" 2>/dev/null
 [ "$(git -C "$OUT/crs" rev-parse HEAD)" = "$CRS_COMMIT" ] || { echo "coreruleset $CRS_VERSION is not $CRS_COMMIT" >&2; exit 1; }
+# this repository's own cases (distribution/crs-tests/tests/, e.g. libinjection regressions) run with CRS's
+mkdir -p "$OUT/crs/tests/regression/tests/XBP-EUROPE"
+cp "$HERE"/tests/*.yaml "$OUT/crs/tests/regression/tests/XBP-EUROPE/"
 FTW="$HERE/work/bin/ftw-$FTW_VERSION"
 if [ ! -x "$FTW" ]; then
   curl -fsSL -o "$HERE/work/bin/ftw.tar.gz" \
