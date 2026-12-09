@@ -214,12 +214,14 @@ git -C "$REPO" archive "$COMMIT" | tar -x -C "$SRC"
 CONTROLLER_VERSION="$(tr -d '[:space:]' < "$SRC/TAG")"    # e.g. v1.15.19
 BASE_VERSION="$(tr -d '[:space:]' < "$SRC/images/nginx/TAG")"
 [[ "$CONTROLLER_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "TAG of $SHORT is '$CONTROLLER_VERSION', not vX.Y.Z"
-# The release this commit is based on: the nearest controller-v* tag, when the clone has the tags.
-if based_on="$(git -C "$REPO" describe --tags --abbrev=0 --match 'controller-v*' "$COMMIT" 2>/dev/null)"; then
+# The upstream release this commit is based on: the nearest controller-v* tag, when the clone has the tags;
+# this repository's own release tags controller-v<version>-xbp.<N> are not a base.
+if based_on="$(git -C "$REPO" describe --tags --abbrev=0 --match 'controller-v*' --exclude 'controller-v*-xbp.*' \
+    "$COMMIT" 2>/dev/null)"; then
   [ "$based_on" = "controller-$CONTROLLER_VERSION" ] ||
     die "TAG says $CONTROLLER_VERSION, but $SHORT is based on $based_on: update TAG with the rebase"
 else
-  echo "note: no controller-v* tag in this clone; TAG ($CONTROLLER_VERSION) is not cross-checked"
+  echo "note: no upstream controller-v* tag in this clone; TAG ($CONTROLLER_VERSION) is not cross-checked"
 fi
 echo "controller $CONTROLLER_VERSION, nginx base $BASE_VERSION"
 

@@ -136,7 +136,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # the build checks TAG against the nearest controller-v* tag
+          # the build checks TAG against the nearest upstream controller-v* tag
           fetch-depth: 0
           persist-credentials: false
       - name: free disk space
