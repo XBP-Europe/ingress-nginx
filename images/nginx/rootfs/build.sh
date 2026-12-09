@@ -49,10 +49,17 @@ export OWASP_MODSECURITY_CRS_VERSION=v4.31.0
 export OWASP_MODSECURITY_CRS_COMMIT=af4996c059bb1bdfc269f685b5c816d33027f242
 
 # Check for recent changes: https://github.com/openresty/lua-nginx-module/compare/v0.10.28...master
-export LUA_NGX_VERSION=v0.10.32rc8
+# A reviewed master commit after v0.10.32rc8 (2026-12-06; OpenResty's CI green): its 13 bugfixes up to 63ee6e1,
+# without the ngx.resolve feature that follows. <VAR>_TAG names the newest tag a commit pin contains:
+# check-updates.sh reports a newer tag against it, which then replaces the commit.
+export LUA_NGX_VERSION=e1aaa8820032682aa66b7d25f742afcff71a58bc
+export LUA_NGX_VERSION_TAG=v0.10.32rc8
 
 # Check for recent changes: https://github.com/openresty/stream-lua-nginx-module/compare/v0.0.16...master
-export LUA_STREAM_NGX_VERSION=v0.0.20rc4
+# master after v0.0.20rc4 (2026-12-07; OpenResty's CI green): 28 bugfixes; the last one (5a80f83, upstream TLS
+# verification) follows the core-resolver feature (925b2fb), which comes along unused.
+export LUA_STREAM_NGX_VERSION=5eaa91b4690f6e417efe41c4b7882ca0b03021c7
+export LUA_STREAM_NGX_VERSION_TAG=v0.0.20rc4
 
 # Check for recent changes: https://github.com/openresty/lua-upstream-nginx-module/compare/v0.07...master
 export LUA_UPSTREAM_VERSION=v0.08
@@ -64,7 +71,10 @@ export LUA_CJSON_VERSION=2.1.0.20
 export GEOIP2_VERSION=445df24ef3781e488cee3dfe8a1e111997fc1dfe
 
 # Check for recent changes: https://github.com/openresty/luajit2/compare/v2.1-20250117...v2.1-agentzh
-export LUAJIT_VERSION=v2.1-20261117
+# v2.1-agentzh after v2.1-20261117 (2026-11-29): LuaJIT's fixes merged since, among them b82d612 (buf->L reset
+# after a __tostring metamethod) and 5087291 (FFI unsinking of VLA/VLS allocations).
+export LUAJIT_VERSION=9138a5dfce027b7596e82931b37c0176ec3813c4
+export LUAJIT_VERSION_TAG=v2.1-20261117
 
 # Check for recent changes: https://github.com/openresty/lua-resty-balancer/compare/v0.05...master
 export LUA_RESTY_BALANCER=v0.05
@@ -223,16 +233,16 @@ get_src f09851e6309560a8ff3e901548405066c83f1f6ff88aa7171e0763bd9514762b \
 get_src bb596d146ad0650014168dda9dc8d07c50a070010044c95ed0d167a9a78e63a1 \
         "https://github.com/owasp-modsecurity/ModSecurity-nginx/archive/$MODSECURITY_VERSION.tar.gz" "ModSecurity-nginx"
 
-get_src 9ff1b6383ac72a6eb528baf7819164c8d5f93e74d98c1354a893b51fb6354be3 \
+get_src e32400901de5761b8fa0d707c0464de8295e5bb66c463352fe9b6aacf4edcb0a \
         "https://github.com/openresty/lua-nginx-module/archive/$LUA_NGX_VERSION.tar.gz" "lua-nginx-module"
 
-get_src 208f1e27692f871eb31a91d4cfb21d11f9ee000bc559d2c5392faf70eef58354 \
+get_src 93135054e188370e0239a1271250ab52faeee7709d5461709ad0f74baa12d0e0 \
         "https://github.com/openresty/stream-lua-nginx-module/archive/$LUA_STREAM_NGX_VERSION.tar.gz" "stream-lua-nginx-module"
 
 get_src 722620a74a8f75ac154691933d2ae4969b2173061476a3d3bf0de2b9891a0e45 \
         "https://github.com/openresty/lua-upstream-nginx-module/archive/$LUA_UPSTREAM_VERSION.tar.gz" "lua-upstream-nginx-module"
 
-get_src dcc413a1bef46447cbd9172a38c02618c2bb9cb6b193c91d28ae197a347b693c \
+get_src 7b04fd9ccddcc4f3e14e34903e3ba9dbb71148f440edf45d29227cb173abf9c8 \
         "https://github.com/openresty/luajit2/archive/$LUAJIT_VERSION.tar.gz" "luajit2"
 
 get_src 5e2113ed09cdd710908df8c6d1630616eeacb9216ef8705a06c25733394ddf28 \
