@@ -3,7 +3,7 @@
 # to assess". FINDINGS is distribution/ci/cve-check.sh's Markdown (empty: no findings).
 # - findings, no open issue: open one with them;
 # - findings that differ from the open issue's: replace its list, comment what was added and removed, and
-#   drop the label `acknowledged`, so that the watchdog (pipeline 607) alerts on the new ones;
+#   drop the label `acknowledged`, so that the watchdog (the private ghcr.io pipeline) alerts on the new ones;
 # - the same findings: nothing (no daily comment);
 # - no findings and an open issue: comment and close it.
 #
