@@ -36,7 +36,7 @@ distribution/build-ingress-nginx.sh --registry REG --revision dev --push   # pus
 | Step | What | Fails when |
 |---|---|---|
 | 1 preflight | tools, free space, registry credentials (`--push`), that `linux/<arch>` containers run | a tool or credentials are missing |
-| 2 source | stages the commit; reads `TAG` (checked against the nearest `controller-v*` tag), `images/nginx/TAG`, `GOLANG_VERSION` and `go-image` | the versions disagree |
+| 2 source | stages the commit; reads `TAG` (checked against the nearest upstream `controller-v*` tag, not a `-xbp.<N>` release tag), `images/nginx/TAG`, `GOLANG_VERSION` and `go-image` | the versions disagree |
 | 3 sources | downloads every archive the base build fetches, checks its sha256, PGP-verifies nginx; warns when the golang image or Go has moved on | a checksum or signature differs |
 | 4 base | builds the nginx base from `images/nginx/rootfs`; its git fetches retry, and use `GITHUB_TOKEN` or `gh auth token` when present (BuildKit secret: GitHub limits anonymous git per IP) | the compile fails |
 | 5 controller | `make build` (Go, cross-compiled for `--arch`) and `make image` on that base, then one layer with the GeoIP database and the labels of the commit | |
