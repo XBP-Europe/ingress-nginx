@@ -21,6 +21,8 @@
 #    commits on OpenResty's masters after our pins, the packages of Go's security point releases (go.dev's
 #    release history, before the vulndb), and, as information, nginx's GitHub release, F5's NGINX_OSS_VERSION
 #    and freenginx's newest advisory. GH_TOKEN, if set, for the GitHub API.
+# 4c. watched changes: pull requests whose merge needs an assessment (WATCH_PRS) and pins that must not move
+#    past a version before something is checked (WATCH_PINS).
 # 5. digest-pinned images (distribution/, .github/, the nginx and certgen Dockerfiles; distribution/go-image
 #    is the Go build image): tag rebuilt under a new digest, or a newer version out.
 # Published images are scanned by the release workflows (Trivy), not here.
@@ -492,6 +494,56 @@ import html, re, sys
 items = re.findall(r"<li>\s*<p>(.*?)</p>", sys.stdin.read(), re.S)
 print(re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", items[0]))).strip()[:140] if items else "")' 2>/dev/null || true)"
 echo "  info: nginx/nginx latest GitHub release ${info_nginx:-unknown}; F5 NIC builds nginx ${info_f5:-unknown} (NGINX_OSS_VERSION on main); freenginx's newest advisory: ${info_free:-unknown}"
+
+echo "==> watched changes (a WARNING says what to check; remove the entry once assessed)"
+# Pull requests whose merge needs an assessment here: "<owner>/<repo>#<number> what to check". Open: an info
+# line; merged or closed: a WARNING.
+WATCH_PRS="
+nginx/nginx#2101 X-Accel-Redirect with \"%\" on an empty URI: whether our patch series or the auth-url and X-Accel paths need it
+"
+# Pins that must not move past a version before something is checked: "<build.sh variable> <version> what".
+# At or below the version: an info line; past it: a WARNING.
+WATCH_PINS="
+LUA_RESTY_HTTP v0.17.2 lua-resty-http v0.18.0 rejects POSTs without a body: the OCSP requests of certificate.lua must send one
+"
+watch_pins=""
+while read -r var ver what; do [ -n "$var" ] && watch_pins+="$var $(pin "$var") $ver $what"$'\n'; done <<<"$WATCH_PINS"
+WATCH_PRS="$WATCH_PRS" python3 -c '
+import json, os, re, sys, urllib.request
+token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+def api(path):
+    req = urllib.request.Request("https://api.github.com/" + path, headers={"Accept": "application/vnd.github+json"})
+    if token: req.add_header("Authorization", "Bearer " + token)
+    return json.load(urllib.request.urlopen(req, timeout=30))
+def key(v):
+    m = re.fullmatch(r"v?(\d+(?:\.\d+)*)", v.strip())
+    return m and tuple(map(int, m.group(1).split(".")))
+for line in os.environ["WATCH_PRS"].splitlines():
+    if not line.strip(): continue
+    ref, what = line.split(None, 1)
+    repo, num = ref.split("#")
+    try:
+        pr = api(f"repos/{repo}/pulls/{num}")
+    except Exception as e:
+        print(f"WARNING: {ref} not readable ({e}): {what}"); continue
+    merged, title, state = pr.get("merged_at") or "", pr.get("title", ""), pr.get("state")
+    if merged:
+        print(f"WARNING: {ref} was merged {merged[:10]} ({title}): check {what}")
+    elif state == "closed":
+        print(f"WARNING: {ref} was closed without a merge ({title}): drop it from WATCH_PRS")
+    else:
+        print(f"  watch: {ref} open: {what}")
+for line in sys.argv[1].splitlines():
+    if not line.strip(): continue
+    var, have, ver, what = line.split(None, 3)
+    h, v = key(have), key(ver)
+    if not h or not v:
+        print(f"WARNING: {var} is {have}, not comparable with the watched {ver}: {what}")
+    elif h > v:
+        print(f"WARNING: {var} is {have}, past {ver}: {what}")
+    else:
+        print(f"  watch: {var} {have} (at most {ver} until checked: {what})")
+' "$watch_pins"
 
 echo "==> digest-pinned images (tag moved to a new digest, or a newer version is out)"
 # Every NAME:TAG@sha256 in the commit's tooling, workflows and Dockerfiles (distribution/go-image is the
