@@ -647,11 +647,23 @@ jobs:
     with:
       images: staged
 
+  provenance:
+    # SLSA build provenance of the staged indexes from the reusable workflow provenance.yml (GitHub artifact
+    # attestations, signed as provenance.yml: no build or staging step can sign as it)
+    needs: [stage, refresh-stage]
+    if: always() && (needs.stage.result == 'success' || needs.refresh-stage.result == 'success')
+    uses: ./.github/workflows/provenance.yml
+    permissions:
+      id-token: write
+      attestations: write
+      packages: write
+
   gate:
-    needs: [build, stage, smoke, suites, refresh-build, refresh-stage, refresh-guard, chartonly-stage]
+    needs: [build, stage, smoke, suites, refresh-build, refresh-stage, refresh-guard, chartonly-stage, provenance]
     if: >-
       always() && needs.smoke.result == 'success' &&
       (needs.suites.result == 'success' || (inputs.mode == 'chart-only' && needs.suites.result == 'skipped')) &&
+      (needs.provenance.result == 'success' || (inputs.mode == 'chart-only' && needs.provenance.result == 'skipped')) &&
       (needs.stage.result == 'success' || needs.refresh-guard.result == 'success' || needs.chartonly-stage.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -687,6 +699,7 @@ jobs:
           CHARTONLY: ${{ needs.chartonly-stage.result }}
           SMOKE: ${{ needs.smoke.result }}
           SUITES: ${{ needs.suites.result }}
+          PROVENANCE: ${{ needs.provenance.result }}
           VERIFY_ISSUER: https://token.actions.githubusercontent.com
         run: |
           set -euo pipefail
@@ -702,6 +715,7 @@ jobs:
             checks=("build and verify, amd64 and arm64 (versions, modules, CRS, GeoIP, nginx -t, Trivy, govulncheck; certgen when its inputs changed)=$BUILD"
                     "staged: indexes, SBOM and provenance per platform, signatures, verified=$STAGE")
           fi
+          [ "$MODE" = chart-only ] || checks+=("SLSA provenance of the indexes from provenance.yml (GitHub artifact attestation)=$PROVENANCE")
           distribution/release/gate.sh predicate "$r" "${checks[@]}" \
             "smoke test in kind, amd64 and arm64, with the release's certgen=$SMOKE" \
             "e2e suite, CRS regression suite, nginx tests under AddressSanitizer=$SUITES" > "$out/gate.json"
@@ -974,7 +988,7 @@ jobs:
 
   track-failure:
     needs: [ref, certgen-plan, build, stage, refresh-plan, refresh-build, refresh-stage, refresh-guard, chartonly-stage,
-            smoke, suites, gate, reserve, recover, chart, publish]
+            smoke, suites, provenance, gate, reserve, recover, chart, publish]
     # not for a dispatch on another branch, which ran nothing
     if: (failure() || cancelled()) && needs.ref.result == 'success'
     runs-on: ubuntu-24.04

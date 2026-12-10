@@ -36,6 +36,19 @@ architectures, the smoke test, the e2e suite, the OWASP CRS regression suite, ng
 AddressSanitizer), with the run that did it. The chart attestation binds the release's chart, by digest, to
 the controller it was tested with.
 
+## GitHub artifact attestations (from release 17)
+
+Each index a release builds (controller, nginx base, and certgen when the release built it) also carries a
+SLSA v1 build provenance attestation made by the reusable workflow
+[`provenance.yml`](.github/workflows/provenance.yml) in jobs of its own: its certificate names
+`provenance.yml` as the signer workflow, an identity no build or staging step of the release run can sign as
+(GitHub's way to SLSA Build Level 3). It is stored in the registry next to the image and in GitHub:
+
+```sh
+gh attestation verify oci://ghcr.io/xbp-europe/ingress-nginx/controller@<index> --owner XBP-Europe \
+  --signer-workflow XBP-Europe/ingress-nginx/.github/workflows/provenance.yml
+```
+
 ## With cosign
 
 Take the digests from the release notes (`<index>`, `<amd64>`):
