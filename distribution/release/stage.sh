@@ -26,7 +26,9 @@
 #                                               the gate's copy of a staged image: docker pulls the platform
 #                                               digest of ARCH from the staged record and tags it LOCAL_REF (the
 #                                               test scripts take local names), after checking that LOCAL_REF is
-#                                               exactly that digest (and, for the controller, the commit's build)
+#                                               exactly that digest (and, for the controller, the commit's build
+#                                               whose org.opencontainers.image.version is the record's
+#                                               release_tag)
 #
 # Signing: keyless by default (the workflow's GitHub OIDC identity; the job needs id-token: write), or
 # SIGN_KEY=FILE and SIGNING_CONFIG=FILE (the tests: a throwaway key without a transparency log).
@@ -117,6 +119,10 @@ def image(kind, idx):
         r["version"] = builds[0]["base"]["version"]
     return r
 b0 = builds[0]
+# a release is a release build of its commit, never a dev build (<version>-dev.g<commit>)
+want = f'{b0["controller_version"]}-xbp.g{b0["commit"][:8]}'
+if b0["release_tag"] != want:
+    sys.exit(f"the builds are tagged {b0['release_tag']}, not {want}: a release needs build-ingress-nginx.sh --revision release")
 print(json.dumps({k: b0[k] for k in same} | {"controller": image("controller", ci), "base": image("base", bi)},
                  indent=2, sort_keys=True))
 RECORD
@@ -173,7 +179,7 @@ certgen_reuse() { # REPO TAG
 
 pull() { # RECORD KIND ARCH LOCAL_REF
   if [ $# != 4 ] || [ ! -s "$1" ] || { [ "$2" != controller ] && [ "$2" != base ] && [ "$2" != certgen ]; }; then usage; fi
-  local repo d commit got label
+  local repo d commit got label rtag
   repo="$(jq -r --arg k "$2" '.[$k].repository' "$1")"
   d="$(jq -r --arg k "$2" --arg a "$3" '.[$k].platforms[$a] // empty' "$1")"
   commit="$(jq -r .commit "$1")"
@@ -187,6 +193,9 @@ pull() { # RECORD KIND ARCH LOCAL_REF
   if [ "$2" = controller ]; then
     label="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$4")"
     [ "$label" = "$commit" ] || die "$4 is a build of '$label', the staged record of $commit"
+    rtag="$(jq -r .release_tag "$1")"
+    label="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$4")"
+    [ "$label" = "$rtag" ] || die "$4 is tagged '$label' by its build, the staged record says $rtag"
   fi
   echo "$4 = $repo@$d"
 }
