@@ -272,6 +272,17 @@ func buildIngressLister() ingressLister {
 }
 
 func buildStatusSync() statusSync {
+	// runningAddresses lists the controller's pods by k8s.IngressPodDetails; set here, as TestStatusActions
+	// does, so a test using this sync does not depend on running after it (go test -shuffle=on)
+	k8s.IngressPodDetails = &k8s.PodInfo{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "foo_base_pod",
+			Namespace: apiv1.NamespaceDefault,
+			Labels: map[string]string{
+				"label_sig": "foo_pod",
+			},
+		},
+	}
 	return statusSync{
 		syncQueue: task.NewTaskQueue(fakeSynFn),
 		Config: Config{
