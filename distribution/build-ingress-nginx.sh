@@ -573,6 +573,9 @@ have_ngx="$(run 'nginx -v 2>&1' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
 ngx_v="$(run 'nginx -v 2>&1')"
 [ "$ngx_v" = "nginx version: nginx/$want_ngx" ] || die "unexpected nginx build: '$ngx_v' (expected 'nginx version: nginx/$want_ngx')"
 echo "nginx $have_ngx (as pinned)"
+# The image as intended: configure flags and modules exactly as build.sh, hardening, OpenSSL 3, user www-data
+# (UID 101), capabilities on exactly the three binaries, no setuid/setgid or world-writable file
+"$HERE/image-manifest.sh" "$CONTROLLER_REF" "$STAGE/build.sh" "$ARCH" || die "the controller image is not as intended"
 # The drop-alias-root patch removes the root/alias directives (snippets cannot read files).
 ra_out="$(run 'printf "pid /tmp/ra.pid;\nerror_log /dev/stderr;\nevents {}\nhttp { server { listen 8080; root /tmp; } }\n" > /tmp/ra.conf; nginx -t -p /tmp -e /dev/stderr -c /tmp/ra.conf 2>&1' || true)"
 echo "$ra_out" | grep -q 'unknown directive "root"' || { echo "$ra_out" >&2; die "nginx still accepts the root directive: drop-alias-root is missing"; }

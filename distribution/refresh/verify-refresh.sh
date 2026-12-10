@@ -4,6 +4,8 @@
 #     libmodsecurity's versions (a refresh never changes the build);
 #   - GeoIP lookups with its database (geoip/check-lookup.sh);
 #   - nginx -t on the snapshot of the baseline's source commit (smoke/nginx-t-snapshot.sh);
+#   - the image as intended (image-manifest.sh with the source commit's build.sh): the refreshed packages
+#     brought no setuid/setgid or world-writable file and kept the capabilities;
 #   - Trivy: no fixable HIGH/CRITICAL finding in its OS packages (what a refresh can fix; findings in the Go
 #     binaries need a rebuild and are reported only), and the CycloneDX SBOM for the attestation.
 #
@@ -34,6 +36,8 @@ DOCKER_PLATFORM="linux/$(docker image inspect -f '{{.Architecture}}' "$NEW")"; e
 W="$(mktemp -d -p "$REPO/distribution/smoke")"; trap 'rm -rf "$W"' EXIT
 git -C "$REPO" show "$SRC:distribution/smoke/snapshots/nginx.conf" > "$W/nginx.conf" || die "no snapshot in $SRC"
 "$HERE/../smoke/nginx-t-snapshot.sh" "$NEW" "$W/nginx.conf" || die "nginx -t rejects the snapshot of ${SRC:0:12}"
+git -C "$REPO" show "$SRC:images/nginx/rootfs/build.sh" > "$W/build.sh" || die "no build.sh in $SRC"
+"$HERE/../image-manifest.sh" "$NEW" "$W/build.sh" "${DOCKER_PLATFORM#linux/}" || die "the refreshed image is not as intended"
 
 docker run --rm --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)" -e HOME=/tmp \
   -v /var/run/docker.sock:/var/run/docker.sock -v "$RD:/out" "$TRIVY_IMAGE" image --quiet --scanners vuln \
