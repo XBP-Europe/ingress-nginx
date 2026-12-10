@@ -100,10 +100,31 @@ done
 files+=("${FORK_TESTS}"/*.t)
 echo "running ${#files[@]} files, skipping ${#skip[@]}"
 
+# ModSecurity-nginx's own tests (build-nginx.sh MODSECURITY=1), the module loaded as in the image
+modsecurity_tests() {
+  local mod="${TEST_NGINX_BINARY%/sbin/nginx}/modules/ngx_http_modsecurity_module.so" mfiles=() f
+  [[ -f "${mod}" ]] || return 0
+  for f in /opt/modsecurity-tests/*.t; do
+    if [[ "${skip_root}" == "yes" ]] && grep -qE '^\s+(root|alias)\s' "${f}"; then
+      echo "skip modsecurity test $(basename "${f}"): uses root or alias"
+    else
+      mfiles+=("${f}")
+    fi
+  done
+  echo "running ${#mfiles[@]} ModSecurity-nginx test files (load_module)"
+  TEST_NGINX_GLOBALS="load_module ${mod}; ${TEST_NGINX_GLOBALS:-}" \
+    prove -I "${SUITE}/lib" -j "${JOBS}" "${mfiles[@]}" ||
+  TEST_NGINX_GLOBALS="load_module ${mod}; ${TEST_NGINX_GLOBALS:-}" prove -v -I "${SUITE}/lib" "${mfiles[@]}"
+}
+
 state=$(mktemp)
 if prove -I "${SUITE}/lib" -j "${JOBS}" --statefile="${state}" --state=save "${files[@]}"; then
-  exit 0
+  modsecurity_tests
+  exit $?
 fi
 
 echo "re-running the failed files once, verbosely"
-prove -v -I "${SUITE}/lib" --statefile="${state}" --state=failed
+rc=0
+prove -v -I "${SUITE}/lib" --statefile="${state}" --state=failed || rc=$?
+modsecurity_tests || rc=1
+exit "${rc}"
