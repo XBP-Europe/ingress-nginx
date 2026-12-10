@@ -166,8 +166,35 @@ ftw run -d /tests/regression/tests --log-file /logs/error.log \
 rc=$?
 set -e
 # every test ran: a test file go-ftw cannot read must not shrink the suite unnoticed (go-ftw before 2.6.0 skipped
-# such files silently); without FTW_ARGS the total must be the number of test_ids in the test files
-expected="$(grep -rhE '^[[:space:]]*- test_id:' "$OUT/crs/tests/regression/tests" | wc -l)"
+# such files silently); without FTW_ARGS the total must be the number of tests in the test files: the items of
+# each file's top-level "tests:" list (a test may start "- # comment" with test_id on the next line, so counting
+# "- test_id:" lines misses some; a file that is all comments has none). CRS v4.31.0: 5328 in 336 files.
+expected="$(python3 -I - "$OUT/crs/tests/regression/tests" <<'COUNT'
+import os, re, sys
+n = 0
+for dp, _, fs in os.walk(sys.argv[1]):
+    for f in fs:
+        if not f.endswith((".yaml", ".yml")):
+            continue
+        lines = open(os.path.join(dp, f), encoding="utf-8").read().splitlines()
+        if "tests:" not in lines:
+            continue
+        indent = None
+        for line in lines[lines.index("tests:") + 1:]:
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            if not line[0].isspace():
+                break
+            m = re.match(r"^( +)-(\s|$)", line)
+            if indent is None:
+                if not m:
+                    break
+                indent = m.group(1)
+            if m and m.group(1) == indent:
+                n += 1
+print(n)
+COUNT
+)"
 ran="$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/ftw.log" | grep -aoE 'run [0-9]+ total tests' | grep -oE '[0-9]+' | tail -1)"
 if [ -z "${FTW_ARGS:-}" ] && [ "${ran:-0}" != "$expected" ]; then
   echo "ERROR: go-ftw ran ${ran:-no} tests, the test files have $expected" >&2; rc=1
