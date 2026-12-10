@@ -54,8 +54,9 @@ var (
 //nolint:goconst //already a constant
 var IsValidRegex = regexp.MustCompile("^[/" + alphaNumericChars + regexEnabledChars + "]*$")
 
-// SizeRegex validates sizes understood by NGINX, like 1000, 100k, 1000M
-var SizeRegex = regexp.MustCompile(`^(?i)\d+[bkmg]?$`)
+// SizeRegex validates sizes understood by NGINX, like 1000, 100k, 1000M. The cases are listed, not (?i): Go's
+// case folding made [k] match U+212A KELVIN SIGN too, a value nginx refuses (xbp patch 0021).
+var SizeRegex = regexp.MustCompile(`^\d+[bBkKmMgG]?$`)
 
 // URLRegex is used to validate a URL but with only a specific set of characters:
 // It is alphanumericChar + ":", "?", "&"
