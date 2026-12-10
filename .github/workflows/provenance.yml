@@ -1,0 +1,70 @@
+# SLSA build provenance of a release's staged images, attested by this reusable workflow in jobs of its own
+# (actions/attest-build-provenance, GitHub's artifact attestations): its Sigstore certificate names this file as
+# the signer workflow (Build Signer URI), an identity no step of the calling run's build or staging jobs can
+# sign as, which is GitHub's way to SLSA v1 Build Level 3 provenance ("Using artifact attestations and reusable
+# workflows to achieve SLSA v1 Build Level 3"). This is in addition to the provenance release.yml's stage job
+# attests per platform with cosign.
+#
+# release.yml calls it after staging (stage or refresh-stage); it reads the run's artifact "staged"
+# (staged.json) and attests each index this release built: the controller and the nginx base, and certgen when
+# the release built it. The attestation goes to the registry as a referrer of the staged index (publish.sh
+# copies it with the image) and into GitHub's attestation store. Verify:
+#   gh attestation verify oci://ghcr.io/xbp-europe/ingress-nginx/controller@<index> --owner XBP-Europe \
+#     --signer-workflow XBP-Europe/ingress-nginx/.github/workflows/provenance.yml
+name: provenance
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  subjects:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    outputs:
+      subjects: ${{ steps.subjects.outputs.subjects }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: staged
+          path: ${{ runner.temp }}/staged
+      - id: subjects
+        name: the indexes this release built
+        run: |
+          set -euo pipefail
+          s="$(jq -c '[.controller, .base, (.certgen | select(.published_by_this_release))]
+                      | map({name: .repository, digest: .index})' "$RUNNER_TEMP/staged/staged.json")"
+          jq -e 'length >= 2 and all(.[]; (.name | startswith("ghcr.io/")) and (.digest | test("^sha256:[0-9a-f]{64}$")))' \
+            <<<"$s" >/dev/null || { echo "::error::no valid subjects in staged.json: $s"; exit 1; }
+          echo "subjects=$s" >> "$GITHUB_OUTPUT"
+          jq -r '.[] | "\(.name)@\(.digest)"' <<<"$s"
+
+  attest:
+    needs: subjects
+    strategy:
+      fail-fast: false
+      matrix:
+        subject: ${{ fromJSON(needs.subjects.outputs.subjects) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      id-token: write  # the Sigstore certificate of this workflow
+      attestations: write  # GitHub's attestation store
+      packages: write  # the referrer in ghcr.io
+    steps:
+      - name: log in to ghcr.io
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ matrix.subject.name }}
+          subject-digest: ${{ matrix.subject.digest }}
+          push-to-registry: true
+          # an artifact storage record needs the artifact-metadata permission, newer than our actionlint
+          create-storage-record: false
+      - name: log out
+        if: always()
+        run: docker logout ghcr.io >/dev/null
