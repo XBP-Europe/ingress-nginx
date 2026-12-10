@@ -34,7 +34,8 @@ var (
 	// the group [[:alnum:]\_\-\/\.]* says that any amount of characters (A-Za-z0-9), _, - , . and /
 	// are accepted until the end of the line
 	// Nothing else is accepted.
-	validPathType = regexp.MustCompile(`(?i)^/[[:alnum:]._\-/]*$`)
+	// [[:alnum:]] holds both cases; (?i) only added U+212A KELVIN SIGN and U+017F LONG S (xbp patch 0021)
+	validPathType = regexp.MustCompile(`^/[[:alnum:]._\-/]*$`)
 
 	invalidRegex = []regexp.Regexp{}
 )
