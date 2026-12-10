@@ -112,9 +112,12 @@ modsecurity_tests() {
     fi
   done
   echo "running ${#mfiles[@]} ModSecurity-nginx test files (load_module)"
-  TEST_NGINX_GLOBALS="load_module ${mod}; ${TEST_NGINX_GLOBALS:-}" \
+  # every dynamic module defines its own ngx_module_names as nginx does: an ODR report by design, which
+  # nginx's own CI disables as well (detect_odr_violation=0), here only for the runs with the module loaded
+  local asan="${ASAN_OPTIONS}:detect_odr_violation=0"
+  ASAN_OPTIONS="${asan}" TEST_NGINX_GLOBALS="load_module ${mod}; ${TEST_NGINX_GLOBALS:-}" \
     prove -I "${SUITE}/lib" -j "${JOBS}" "${mfiles[@]}" ||
-  TEST_NGINX_GLOBALS="load_module ${mod}; ${TEST_NGINX_GLOBALS:-}" prove -v -I "${SUITE}/lib" "${mfiles[@]}"
+  ASAN_OPTIONS="${asan}" TEST_NGINX_GLOBALS="load_module ${mod}; ${TEST_NGINX_GLOBALS:-}" prove -v -I "${SUITE}/lib" "${mfiles[@]}"
 }
 
 state=$(mktemp)
