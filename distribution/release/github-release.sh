@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# The GitHub Release of release N (plan §7 step 5), after publish.sh and the release tag (revision.sh
+# published): made as a draft with the release notes and the signed release manifest (release-<N>.json from
+# manifest.py, and its keyless Sigstore bundle release-<N>.json.sigstore.json, verified as the release
+# workflow's before the upload), and published only when both assets are on it. With immutable releases on,
+# publishing locks the assets and the tag, and GitHub attests the release (gh release verify).
+# A published release is never changed (a recovery of N leaves its GitHub Release as it is); a draft that an
+# earlier run left behind is deleted and made again.
+#
+#   github-release.sh RECORD N TAG CHART_VERSION CHART_DIGEST PUBLIC CHARTS
+#
+# Needs gh (GH_TOKEN with contents: write), cosign (keyless: the job's OIDC token), jq, python3, and
+# GITHUB_REPOSITORY, SIGNER (the release workflow's certificate identity) and VERIFY_ISSUER. Exit 0 ok,
+# 1 failed, 2 usage.
+{  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
+   # script made it execute shifted code
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+die() { echo "ERROR: $*" >&2; exit 1; }
+[ $# = 7 ] || { sed -n '2,/^{  # parsed/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2; }
+RECORD="$1"; N="$2"; TAG="$3"; CHART_VERSION="$4"; CHART_DIGEST="$5"; PUBLIC="$6"; CHARTS="$7"
+[[ "$N" =~ ^[0-9]+$ ]] || die "N must be a number"
+R="${GITHUB_REPOSITORY:?}"; : "${SIGNER:?}" "${VERIFY_ISSUER:?}"
+for t in gh cosign jq python3; do command -v "$t" >/dev/null || die "missing tool: $t"; done
+# the releases of TAG, drafts included (the tag endpoint does not return drafts)
+releases() { gh api --paginate "repos/$R/releases?per_page=100" | jq -s --arg t "$TAG" '[.[][] | select(.tag_name == $t)]'; }
+
+found="$(releases)"
+if jq -e 'any(.[]; .draft | not)' <<<"$found" >/dev/null; then
+  echo "the GitHub Release $TAG is published: left as it is"
+  exit 0
+fi
+for id in $(jq -r '.[].id' <<<"$found"); do
+  gh api -X DELETE "repos/$R/releases/$id" >/dev/null || die "cannot delete the draft $id of $TAG"
+  echo "deleted the draft $id of $TAG an earlier run left"
+done
+
+W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+M="$W/release-$N.json"
+"$HERE/release-notes.py" "$RECORD" "$N" "$CHART_VERSION" "$CHART_DIGEST" "$PUBLIC" "$CHARTS" > "$W/notes.md"
+"$HERE/manifest.py" "$RECORD" "$N" "$TAG" "$CHART_VERSION" "$CHART_DIGEST" "$PUBLIC" "$CHARTS" > "$M"
+cosign sign-blob --yes --bundle "$M.sigstore.json" "$M" >/dev/null 2>&1 || die "cannot sign $M"
+cosign verify-blob --bundle "$M.sigstore.json" --certificate-identity "$SIGNER" \
+  --certificate-oidc-issuer "$VERIFY_ISSUER" "$M" >/dev/null 2>&1 || die "the signature of $M does not verify as $SIGNER"
+echo "release-$N.json signed and verified"
+
+gh release create "$TAG" -R "$R" --draft --verify-tag --title "$TAG" --notes-file "$W/notes.md" \
+  "$M" "$M.sigstore.json" >/dev/null || die "cannot create the draft of $TAG"
+id="$(releases | jq -r '[.[] | select(.draft)] | if length == 1 then .[0].id else empty end')"
+[[ "$id" =~ ^[0-9]+$ ]] || die "not one draft of $TAG after creating it"
+assets="$(gh api "repos/$R/releases/$id/assets" -q '[.[].name] | sort | join(" ")')"
+[ "$assets" = "release-$N.json release-$N.json.sigstore.json" ] || die "the draft of $TAG has the assets '$assets'"
+gh api -X PATCH "repos/$R/releases/$id" -F draft=false >/dev/null || die "cannot publish the draft of $TAG"
+echo "published the GitHub Release $TAG: $(gh api "repos/$R/releases/$id" -q '"draft \(.draft), immutable \(.immutable)"')"
+exit
+}
