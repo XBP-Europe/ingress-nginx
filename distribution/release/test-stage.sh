@@ -64,7 +64,7 @@ cp sbom.cdx.json sbom-base.cdx.json
 
 image() { # REPO TAG ARCH [COMMIT] -> the digest of a throwaway linux/ARCH image (labelled as COMMIT's build)
   local label=()
-  [ -z "${4:-}" ] || label=(--label "org.opencontainers.image.revision=$4")
+  [ -z "${4:-}" ] || label=(--label "org.opencontainers.image.revision=$4" --label "org.opencontainers.image.version=v1.15.19-xbp.g${4:0:8}")
   echo "$1 $2 $3" > "payload-$3"; tar -cf "layer-$3.tar" "payload-$3"
   crane append --insecure -f "layer-$3.tar" -t "$1:$2" >/dev/null 2>&1
   crane mutate --insecure "$1:$2" --set-platform "linux/$3" "${label[@]}" -t "$1:$2" >/dev/null 2>&1
@@ -144,6 +144,9 @@ case_ "the staged record names both indexes and every platform digest" expect-ok
     and .controller.platforms == {amd64: \$ca, arm64: \$cr} and .base.index == \$bi
     and .base.platforms == {amd64: \$ba, arm64: \$br} and .base.version == \"v2.2.26\"
     and .geoip.release == \"2026-12\"' record.json"
+jq '.release_tag = "v1.15.19-dev.g473215ec"' build-amd64-473215ec.json > build-amd64-dev.json
+jq '.release_tag = "v1.15.19-dev.g473215ec"' build-arm64-473215ec.json > build-arm64-dev.json
+case_ "dev builds make no record" expect-fail "$STAGE" record "$CI" "$BI" build-amd64-dev.json build-arm64-dev.json
 case_ "builds of different commits make no record" expect-fail "$STAGE" record "$CI" "$BI" build-amd64-473215ec.json build-arm64-01234567.json
 CX="$("$STAGE" index "$S" mixed "$CA" "$(field .controller.digest build-arm64-01234567.json)" 2>>"$LOG")"
 case_ "an index that is not the builds' makes no record" expect-fail "$STAGE" record "$CX" "$BI" build-amd64-473215ec.json build-arm64-473215ec.json
@@ -155,6 +158,8 @@ case_ "the gate's copy of a staged image is that very digest" expect-ok sh -c \
 case_ "an architecture the staged record lacks is refused" expect-fail "$STAGE" pull record.json controller s390x "$LOCAL:s390x"
 jq --arg o "$OTHER" '.commit = $o' record.json > record-other.json
 case_ "a controller of another commit than the record's is refused" expect-fail "$STAGE" pull record-other.json controller arm64 "$LOCAL:other"
+jq '.release_tag = "v1.15.19-xbp.g01234567"' record.json > record-tag.json
+case_ "a controller whose build tag is not the record's is refused" expect-fail "$STAGE" pull record-tag.json controller arm64 "$LOCAL:tag"
 case_ "a gate with a check that did not pass has no predicate" expect-fail "$GATE" predicate record.json smoke-amd64=success e2e=failure
 "$GATE" predicate record.json build-amd64=success build-arm64=success smoke-amd64=success smoke-arm64=success \
   e2e=success crs=success nginx-tests=success > gate.json 2>>"$LOG"

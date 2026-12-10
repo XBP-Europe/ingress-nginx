@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The publication of a release (plan §7 step 5): exactly the digests of xbp-rev/<N>'s record and the chart its
 # chart attestation names, copied from staging to the public packages with every signature and attestation,
-# signed there, tagged, verified as production verifies them (plan §9.1), and only then the moving tag moved.
+# signed there, tagged, verified as production verifies them (plan §9.1), and only then the moving tag moved,
+# forward only.
 # Idempotent (plan §7 step 7): a copy or tag that exists with the same digest is skipped; a release tag on
 # another digest stops the run (registry.sh tag). It never builds and never picks another digest.
 #
@@ -14,8 +15,9 @@
 #
 # Tags: controller v<version>-xbp.<N> and v<version>-xbp.<N>-nginx-<v>-modsec-<v>-go-<v> (same digest), nginx
 # v<base version>-xbp.<N>, certgen <its tag> when this release publishes it, the chart <CHART_VERSION>; last the
-# moving controller:v<version>. The release tag (revision.sh published) and the GitHub Release follow in
-# release.yml, after this.
+# moving controller:v<version>, to N only when no release of that version above N is published (a recovery of
+# an older N, or an older N published late, leaves it on the newest). The release tag (revision.sh published)
+# and the GitHub Release follow in release.yml, after this.
 # Signing as stage.sh (keyless, or SIGN_KEY + SIGNING_CONFIG); verifying as registry.sh (VERIFY_KEY, or
 # VERIFY_IDENTITY + VERIFY_ISSUER; a reused certgen with VERIFY_IDENTITY_REGEXP). REGISTRY_PLAIN_HTTP=1: a local
 # test registry. Needs crane, oras, cosign, jq. Exit 0 ok, 1 failed, 2 usage.
@@ -91,8 +93,17 @@ cosign verify "${signer[@]}" "${NET[@]}" "$CHARTS/ingress-nginx@$CHART_DIGEST" >
 echo "chart signature ok: $CHART_VERSION"
 [ "$(crane "${CRANE[@]}" digest "$PUBLIC/controller:$V-xbp.$N")" = "$CI" ] || die "$PUBLIC/controller:$V-xbp.$N is not $CI"
 
-step "the moving tag"
-"$REG" move-tag "$PUBLIC/controller" "$CI" "$V"
+step "the moving tag (forward only)"
+# the newest published release of V: the highest N among the release tags <V>-xbp.<N> (this one's included)
+newest="$(crane "${CRANE[@]}" ls "$PUBLIC/controller" | awk -v p="$V-xbp." '
+  index($0, p) == 1 { n = substr($0, length(p) + 1); if (n ~ /^[0-9]+$/ && n + 0 > m) m = n + 0 }
+  END { if (m) print m }')" || die "cannot list the tags of $PUBLIC/controller"
+[ -n "$newest" ] && [ "$newest" -ge "$N" ] || die "no release tag $V-xbp.$N among the tags of $PUBLIC/controller"
+if [ "$newest" -gt "$N" ]; then
+  echo "the moving tag stays: release $newest of $V is newer than $N ($PUBLIC/controller:$V is $(crane "${CRANE[@]}" digest "$PUBLIC/controller:$V" 2>/dev/null || echo unset))"
+else
+  "$REG" move-tag "$PUBLIC/controller" "$CI" "$V"
+fi
 echo "PUBLISHED release $N: $PUBLIC/controller:$V-xbp.$N@$CI, chart $CHARTS/ingress-nginx:$CHART_VERSION@$CHART_DIGEST"
 exit
 }
