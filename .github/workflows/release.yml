@@ -14,7 +14,7 @@
 #     record, certgen included.
 #   - gate (plan §7 step 2) on exactly the staged digests: the smoke test on both architectures (with the
 #     release's certgen for the admission webhook jobs) and the
-#     nightly's suites (suites.yml: e2e, CRS regression, nginx under ASan); when all pass, the gate
+#     nightly's suites (suites.yml: e2e, CRS regression, nginx under ASan and UBSan); when all pass, the gate
 #     attestation on the staged controller index (distribution/release/gate.sh), verified, its digest in the
 #     run's artifact "gate".
 #   - reserve (plan §7 step 3): only after the gate, the release number N: the tag xbp-rev/<N> carrying the
@@ -738,7 +738,7 @@ jobs:
           [ "$MODE" = chart-only ] || checks+=("SLSA provenance of the indexes from provenance.yml (GitHub artifact attestation)=$PROVENANCE")
           distribution/release/gate.sh predicate "$r" "${checks[@]}" \
             "smoke test in kind, amd64 and arm64, with the release's certgen=$SMOKE" \
-            "e2e suite, CRS regression suite, nginx tests under AddressSanitizer=$SUITES" > "$out/gate.json"
+            "e2e suite, CRS regression suite, nginx tests under AddressSanitizer and UndefinedBehaviorSanitizer=$SUITES" > "$out/gate.json"
           repo="$(jq -r .controller.repository "$r")"; index="$(jq -r .controller.index "$r")"
           distribution/release/gate.sh attest "$repo" "$index" "$out/gate.json" > "$out/attestation.txt"
           VERIFY_IDENTITY="$SIGNER" distribution/release/gate.sh verify "$repo" "$index" >/dev/null
