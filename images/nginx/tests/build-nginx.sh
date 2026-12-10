@@ -23,9 +23,12 @@
 #
 #   - the third-party modules (Lua, ModSecurity, njs, ...) are left out; the
 #     tests exercise nginx itself,
-#   - it is built with AddressSanitizer and NGX_DEBUG_PALLOC (every pool
-#     allocation becomes its own malloc, so overruns inside pools are seen),
-#     and Test::Nginx fails a test file on any sanitizer report in its log,
+#   - it is built with AddressSanitizer, NGX_DEBUG_PALLOC (every pool
+#     allocation becomes its own malloc, so overruns inside pools are seen)
+#     and NGX_DEBUG_MALLOC (ngx_alloc'ed memory is filled with 0xA5, so a read
+#     of memory never written shows as garbage, not as lucky zeroes), as in
+#     nginx's own CI, and Test::Nginx fails a test file on any sanitizer
+#     report in its log,
 #   - FLAVOR=pristine skips the patch stack, to compare with stock nginx.
 
 set -o errexit
@@ -86,7 +89,7 @@ fi
   --prefix="${PREFIX}" \
   ${WITH_FLAGS} \
   ${WITHOUT_FLAGS} \
-  --with-cc-opt="-g -O1 -fno-omit-frame-pointer -fsanitize=address -DNGX_DEBUG_PALLOC=1 -Wno-error" \
+  --with-cc-opt="-g -O1 -fno-omit-frame-pointer -fsanitize=address -DNGX_DEBUG_PALLOC=1 -DNGX_DEBUG_MALLOC=1 -Wno-error" \
   --with-ld-opt="-fsanitize=address"
 
 make -j"$(nproc)"
