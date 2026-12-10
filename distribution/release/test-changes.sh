@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Tests of changes.py and the sections release-notes.py makes of it, in a throwaway repository with a bare
+# remote and releases reserved and published by revision.sh:
+#   - the first release (16): no previous release, no commits listed;
+#   - 17 after three commits: previous 16, the CVE and GHSA ids with their commits, the Xbp-Compat note, the
+#     Kubernetes versions of the kind node images; the notes' Compatibility and Security fixes sections;
+#   - 18, a refresh of 17's source: no commits;
+#   - 19 on a branch from 16's source: previous 16 (17 and 18 are not its ancestors), its own commit only;
+#   - 21 after 20, which was reserved but never published: previous 19, not 20.
+#
+#   distribution/release/test-changes.sh          needs git, python3; nothing outside a temporary directory
+{  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
+   # script made it execute shifted code
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REV="$HERE/revision.sh"; CH="$HERE/changes.py"; NOTES="$HERE/release-notes.py"
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1
+git config --global user.name test; git config --global user.email test@example.invalid
+git config --global init.defaultBranch main; git config --global advice.detachedHead false
+pass=0; fail=0
+check() { # NAME COMMAND...: the command succeeds
+  local name="$1" rc=0; shift
+  "$@" > "$T/out" 2>&1 || rc=$?
+  if [ "$rc" = 0 ]; then pass=$((pass + 1)); echo "ok    $name"
+  else fail=$((fail + 1)); echo "FAIL  $name (exit $rc)"; sed 's/^/        /' "$T/out"; fi
+}
+# shellcheck disable=SC2317  # called through check
+jqe() { python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); sys.exit(0 if eval(sys.argv[2].strip()) else 1)' "$@"; }
+
+git init -q --bare "$T/remote.git"; R="$T/remote.git"
+git init -q "$T/src"; cd "$T/src"; mkdir -p distribution/smoke .github/workflows
+printf '# the last private revision\n15\n' > distribution/REVISION_FLOOR
+printf 'image: kindest/node:v1.35.8@sha256:%064d\n' 0 > .github/workflows/suites.yml
+printf 'NODE_IMAGE="${NODE_IMAGE:-kindest/node:v1.37.0@sha256:%064d}"\n' 0 > distribution/smoke/kind-smoke.sh
+git add -A; git commit -qm base; git push -q "$R" main
+record() { # COMMIT KIND -> a release record file
+  local f; f="$(mktemp -p "$T" rec-XXXXXX.json)"
+  python3 -I - "$1" "$2" > "$f" <<'PY'
+import json, sys
+d = "sha256:" + "a" * 64
+r = {"kind": sys.argv[2], "source_commit": sys.argv[1], "controller_version": "v1.15.19",
+     "index_digest": d, "platform_digests": {"amd64": d, "arm64": d}, "chart_input_hash": "0123abcd",
+     "certgen": {"index_digest": d, "published_by_this_release": False},
+     "gate_run_url": "https://github.com/example/runs/1", "gate_attestation_digest": d}
+if sys.argv[2] == "refresh":
+    r.update({"refresh_of": d, "guard_verdict": "pass", "dbip": {"release": "2026-12", "sha256": "c" * 64},
+              "apk_set_digests": {"amd64": d, "arm64": d}})
+print(json.dumps(r))
+PY
+  echo "$f"
+}
+release() { # COMMIT KIND [publish]: reserve the next N for COMMIT (and publish it); prints N
+  local n; n="$("$REV" reserve "$R" "$1" "$(record "$1" "$2")")"
+  [ "${3:-}" != publish ] || "$REV" published "$R" "$n" >/dev/null
+  echo "$n"
+}
+A="$(git rev-parse HEAD)"
+[ "$(release "$A" build publish)" = 16 ]
+"$CH" "$R" 16 > "$T/c16.json"
+check "16, the first release: no previous release, no commits" jqe "$T/c16.json" 'd["previous"] is None and d["commits"] == 0 and d["security"] == []'
+
+git commit -q --allow-empty -m "fix(nginx): a fix" -m "Fixes CVE-2026-141128 and CVE-2026-137663."
+git commit -q --allow-empty -m "fix(controller): another" -m "Advisory GHSA-2c3f-4g5h-6j7m; again CVE-2026-141128."
+git commit -q --allow-empty -m "feat: a changed default" -m "Body." -m "Xbp-Patch: 0021
+Xbp-Compat: the default of some-setting is now off; set it to keep the old behaviour"
+B="$(git rev-parse HEAD)"; git push -q "$R" main
+[ "$(release "$B" build publish)" = 17 ]
+"$CH" "$R" 17 > "$T/c17.json"
+check "17: previous 16, three commits" jqe "$T/c17.json" 'd["previous"]["n"] == 16 and d["commits"] == 3'
+check "17: the CVE and GHSA ids, each with the commits naming it" jqe "$T/c17.json" '
+  {s["id"]: len(s["commits"]) for s in d["security"]} == {"CVE-2026-137663": 1, "CVE-2026-141128": 2, "GHSA-2c3f-4g5h-6j7m": 1}'
+check "17: the Xbp-Compat note" jqe "$T/c17.json" '
+  [u["note"] for u in d["upgrade_notes"]] == ["the default of some-setting is now off; set it to keep the old behaviour"]'
+check "17: the Kubernetes versions of the kind node images" jqe "$T/c17.json" 'd["kubernetes"] == ["1.35", "1.37"]'
+z="sha256:$(printf '%064d' 0)"
+python3 -I - "$(record "$B" build)" > "$T/rec-notes.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+r.update({"build_tag": "v1.15.19-xbp.g0", "base": {"version": "v2.2.26", "index_digest": r["index_digest"],
+          "platform_digests": r["platform_digests"]}, "certgen": dict(r["certgen"], tag="v1.6.9-p1",
+          platform_digests=r["platform_digests"]), "gate_checks": ["build"]})
+print(json.dumps(r))
+PY
+python3 -I "$NOTES" "$T/rec-notes.json" 17 4.15.7017 "$z" ghcr.io/x/ingress-nginx ghcr.io/x/charts "$T/c17.json" > "$T/notes17.md"
+check "17's notes: Compatibility with the Kubernetes versions" grep -qF 'Tested in kind on Kubernetes 1.35 and 1.37' "$T/notes17.md"
+check "17's notes: the upgrade note" grep -qF -- '- the default of some-setting is now off' "$T/notes17.md"
+check "17's notes: Security fixes lists the three ids" sh -c "grep -c -E '^- (CVE|GHSA)-' '$T/notes17.md' | grep -qx 3"
+check "17's notes render with the sections in order" python3 -I -c '
+import sys
+s = open(sys.argv[1]).read()
+i = [s.index(h) for h in ("## Contents", "## Compatibility", "## Security fixes", "## Gate")]
+sys.exit(0 if i == sorted(i) else 1)' "$T/notes17.md"
+check "the notes without CHANGES have neither section" sh -c "
+  python3 -I '$NOTES' '$T/rec-notes.json' 17 4.15.7017 '$z' ghcr.io/x/ingress-nginx ghcr.io/x/charts |
+  grep -qE '^## (Compatibility|Security fixes)' && exit 1 || exit 0"
+
+[ "$(release "$B" refresh publish)" = 18 ]
+"$CH" "$R" 18 > "$T/c18.json"
+check "18, a refresh of 17's source: previous 17, no commits" jqe "$T/c18.json" 'd["previous"]["n"] == 17 and d["commits"] == 0'
+
+git checkout -q -b side "$A"; git commit -q --allow-empty -m "fix: on the side" -m "CVE-2026-1"
+S="$(git rev-parse HEAD)"; git push -q "$R" side
+[ "$(release "$S" build publish)" = 19 ]
+"$CH" "$R" 19 > "$T/c19.json"
+check "19 on a branch from 16: previous 16, its own commit only" jqe "$T/c19.json" 'd["previous"]["n"] == 16 and d["commits"] == 1 and d["security"] == []'
+
+git commit -q --allow-empty -m "fix: twenty"; C20="$(git rev-parse HEAD)"; git push -q "$R" side
+[ "$(release "$C20" build)" = 20 ]
+git commit -q --allow-empty -m "fix: twenty-one"; C21="$(git rev-parse HEAD)"; git push -q "$R" side
+[ "$(release "$C21" build)" = 21 ]
+"$CH" "$R" 21 > "$T/c21.json"
+check "21 after the unpublished 20: previous 19, two commits" jqe "$T/c21.json" 'd["previous"]["n"] == 19 and d["commits"] == 2'
+
+echo "$pass of $((pass + fail)) cases pass"
+[ "$fail" = 0 ]
+exit
+}
