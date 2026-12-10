@@ -17,7 +17,7 @@
 #                  the DB-IP GeoIP database (geoip/fetch-dbip.sh) and the labels of the commit
 #   6. verify      versions, ModSecurity module + CRS, every dynamic module loads (+ ldd), OpenTelemetry
 #                  traces, GeoIP lookups, nginx -t on the snapshot (smoke/nginx-t-snapshot.sh)
-#   7. scan        Trivy (report + CycloneDX SBOM) and govulncheck
+#   7. scan        Trivy (report, SARIF for code scanning, CycloneDX SBOM) and govulncheck
 #   8. push        with --push only; prints digests and Helm values, and writes build.json (commit,
 #                  versions, the pushed digests, the Go image and GeoIP database) and a CycloneDX SBOM of
 #                  the base next to the controller's (--report-dir), for the release's attestations
@@ -53,7 +53,7 @@
 #   --min-free-gb N       required free space for Docker   [15]
 #   --work-dir DIR        staging area (source, rootfs, Go caches)  [distribution/work/]
 #                         the controller's build container runs as root: keep it outside a CI checkout
-#   --report-dir DIR      Trivy report + CycloneDX SBOM    [<work-dir>/reports/]
+#   --report-dir DIR      Trivy report, SARIF + CycloneDX SBOM [<work-dir>/reports/]
 #   --allow-findings      report fixable HIGH/CRITICAL findings instead of failing (trial builds)
 #   --no-geoip            no GeoIP database layer (offline/trial builds only: a controller that runs
 #                         with use-geoip2 needs the database)
@@ -620,6 +620,9 @@ trivy image --quiet --scanners vuln --list-all-pkgs --format json --output /out/
   die "Trivy scan of $CONTROLLER_REF failed"
 trivy convert --quiet --format cyclonedx --output /out/sbom.cdx.json /out/trivy-report.json ||
   die "Trivy could not convert the report into a CycloneDX SBOM"
+# every finding, below the gate too, for GitHub code scanning (build-verify.yml uploads it on main)
+trivy convert --quiet --format sarif --output /out/trivy-results.sarif /out/trivy-report.json ||
+  die "Trivy could not convert the report into SARIF"
 fixable="$(python3 - "$RD/trivy-report.json" <<'PY'
 import collections, json, sys
 d = json.load(open(sys.argv[1]))
@@ -635,7 +638,7 @@ print(f"Trivy: {pkgs} packages, findings: {counts}", file=sys.stderr)
 print("\n".join(fix))
 PY
 )"
-echo "report: $RD/trivy-report.json, SBOM: $RD/sbom.cdx.json"
+echo "report: $RD/trivy-report.json, SARIF: $RD/trivy-results.sarif, SBOM: $RD/sbom.cdx.json"
 if [ "$PUSH" = 1 ]; then  # the base is published too, with its own SBOM; its packages are in the scan above
   trivy image --quiet --scanners vuln --list-all-pkgs --format json --output /out/trivy-report-base.json "$BASE_IMAGE" &&
     trivy convert --quiet --format cyclonedx --output /out/sbom-base.cdx.json /out/trivy-report-base.json ||

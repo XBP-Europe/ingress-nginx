@@ -28,6 +28,10 @@ concurrency:
 jobs:
   verify:
     uses: ./.github/workflows/build-verify.yml
+    permissions:
+      contents: read
+      # build-verify's code-scanning job uploads Trivy's SARIF of the scheduled runs
+      security-events: write
     with:
       nightly: true
 
