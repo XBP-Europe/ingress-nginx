@@ -120,14 +120,15 @@ modsecurity_tests() {
   ASAN_OPTIONS="${asan}" TEST_NGINX_GLOBALS="load_module ${mod}; ${TEST_NGINX_GLOBALS:-}" prove -v -I "${SUITE}/lib" "${mfiles[@]}"
 }
 
+# success only on prove's "Result: PASS": a bailout records no failed file, so the rerun of the failed files
+# would run none ("Files=0") and pass
 state=$(mktemp)
-if prove -I "${SUITE}/lib" -j "${JOBS}" --statefile="${state}" --state=save "${files[@]}"; then
-  modsecurity_tests
-  exit $?
-fi
-
-echo "re-running the failed files once, verbosely"
+prove -I "${SUITE}/lib" -j "${JOBS}" --statefile="${state}" --state=save "${files[@]}" 2>&1 | tee /tmp/prove.1 || true
 rc=0
-prove -v -I "${SUITE}/lib" --statefile="${state}" --state=failed || rc=$?
+if ! grep -q '^Result: PASS' /tmp/prove.1; then
+  echo "re-running the failed files once, verbosely"
+  prove -v -I "${SUITE}/lib" --statefile="${state}" --state=failed 2>&1 | tee /tmp/prove.2 || true
+  { grep -q '^Result: PASS' /tmp/prove.2 && ! grep -q '^Files=0,' /tmp/prove.2; } || rc=1
+fi
 modsecurity_tests || rc=1
 exit "${rc}"

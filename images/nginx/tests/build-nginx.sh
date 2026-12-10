@@ -89,6 +89,7 @@ cd "nginx-${NGINX_VERSION}"
 
 # libmodsecurity and its nginx connector, as build.sh pins them
 MOD_ARGS=()
+MOD_LD=""
 if [[ "${MODSECURITY}" == 1 ]]; then
   lib_tag=$(sed -n 's/^export MODSECURITY_LIB_VERSION=//p' "${BUILD_SH}")
   lib_commit=$(sed -n 's/^export MODSECURITY_LIB_COMMIT=//p' "${BUILD_SH}")
@@ -128,6 +129,9 @@ if [[ "${MODSECURITY}" == 1 ]]; then
   tar -xzf "${BUILD_DIR}/connector.tar.gz" -C "${BUILD_DIR}/ModSecurity-nginx" --strip-components=1
   cp "${BUILD_DIR}"/ModSecurity-nginx/tests/modsecurity*.t /opt/modsecurity-tests/
   MOD_ARGS=(--add-dynamic-module="${BUILD_DIR}/ModSecurity-nginx")
+  # libstdc++ loaded at startup: ASan's __cxa_throw interceptor binds when the process starts, and a C nginx
+  # that gets C++ (libmodsecurity) only with the module fails its CHECK on the first exception
+  MOD_LD="-Wl,--no-as-needed -lstdc++ -Wl,--as-needed"
 fi
 
 applied=0
@@ -152,7 +156,7 @@ fi
   ${WITHOUT_FLAGS} \
   "${MOD_ARGS[@]}" \
   --with-cc-opt="-g -O1 -fno-omit-frame-pointer ${SAN_FLAGS} -DNGX_DEBUG_PALLOC=1 -DNGX_DEBUG_MALLOC=1 -Wno-error" \
-  --with-ld-opt="${SAN_FLAGS} -Wl,-rpath,/usr/local/modsecurity/lib"
+  --with-ld-opt="${SAN_FLAGS} -Wl,-rpath,/usr/local/modsecurity/lib ${MOD_LD}"
 
 make -j"$(nproc)"
 [[ "${MODSECURITY}" != 1 ]] || make -j"$(nproc)" modules
