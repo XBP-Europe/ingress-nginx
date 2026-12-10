@@ -959,21 +959,17 @@ jobs:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
-      - name: the release tag and the GitHub Release
+      - name: the release tag and the GitHub Release, with its signed release manifest
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          VERIFY_ISSUER: https://token.actions.githubusercontent.com
         run: |
           set -euo pipefail
           distribution/ci/app-git.sh "$APP_SLUG"
           tag="$(distribution/release/revision.sh published origin "$N")"
-          distribution/release/release-notes.py "$RUNNER_TEMP/record.json" "$N" "$CHART_VERSION" "${CHART_REF##*@}" \
-            "$PUBLIC" "$CHARTS" > "$RUNNER_TEMP/notes.md"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "the GitHub Release $tag exists"
-          else
-            gh release create "$tag" --verify-tag --title "$tag" --notes-file "$RUNNER_TEMP/notes.md"
-          fi
+          distribution/release/github-release.sh "$RUNNER_TEMP/record.json" "$N" "$tag" "$CHART_VERSION" "${CHART_REF##*@}" \
+            "$PUBLIC" "$CHARTS"
           echo "### Published release $N: $tag" >> "$GITHUB_STEP_SUMMARY"
 
   track-failure:

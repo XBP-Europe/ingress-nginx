@@ -10,6 +10,8 @@
 #   - publishing 17, which reuses 16's certgen, moves only the moving tag; 16's tags stay;
 #   - nothing is copied or tagged for a release whose gate or chart attestation does not hold on the staged
 #     digests: a record for 16 with 17's digests, a release 18 without a chart attestation;
+#   - the release manifest of 17 (manifest.py, the GitHub Release asset) names its public digests, chart and gate,
+#     and its Sigstore bundle (cosign sign-blob, as github-release.sh) verifies, and not for another file;
 #   - the mirror (distribution/mirror/mirror.sh) of 16 and 17 into another path: copied, tagged, verified,
 #     a mirror record each; again: nothing to do; a withdrawn release is not mirrored; a tag that the mirror
 #     has on another digest fails that release and writes no mirror record.
@@ -153,6 +155,21 @@ case_ "a record for 16 with 17's digests is refused: no chart attestation of 16 
 case_ "a release without its chart attestation is refused" expect-fail \
   "$PUB" "$T/b/record.json" 18 "$(cat "$T/b/chart-ref")" "$(cat "$T/b/chart-version")" "$P" "$C"
 case_ "and nothing of it was tagged" expect-fail crane --insecure digest "$P/controller:$VER-xbp.18"
+
+# the release manifest, the GitHub Release asset: 17's, signed as a blob (github-release.sh signs it keyless)
+MF="$T/release-17.json"; BD="$(cut -d@ -f2 "$T/b/chart-ref")"
+case_ "the release manifest names 17's public digests, its chart and its gate" expect-ok sh -c "
+  '$HERE/manifest.py' '$T/b/record.json' 17 'controller-$VER-xbp.17' \"\$(cat '$T/b/chart-version')\" '$BD' '$P' '$C' > '$MF' &&
+  jq -e --arg b '$B' --arg d '$BD' --arg r '$P/controller:$VER-xbp.17' '
+    .release == 17 and .images.controller.reference == \$r and .images.controller.index_digest == \$b
+    and .chart.digest == \$d and (.gate.checks | length) == 3 and .record.index_digest == \$b' '$MF'"
+case_ "a manifest with a chart that is no digest is refused" expect-fail \
+  "$HERE/manifest.py" "$T/b/record.json" 17 "controller-$VER-xbp.17" "$(cat "$T/b/chart-version")" latest "$P" "$C"
+case_ "the manifest's Sigstore bundle verifies, and not for another file" expect-ok sh -c "
+  cosign sign-blob --yes --key '$SIGN_KEY' --signing-config '$SIGNING_CONFIG' --bundle '$MF.sigstore.json' '$MF' >/dev/null 2>&1 &&
+  cosign verify-blob --key '$VERIFY_KEY' --insecure-ignore-tlog --bundle '$MF.sigstore.json' '$MF' >/dev/null 2>&1 &&
+  jq '.release = 16' '$MF' > '$MF.other' &&
+  ! cosign verify-blob --key '$VERIFY_KEY' --insecure-ignore-tlog --bundle '$MF.sigstore.json' '$MF.other' >/dev/null 2>&1"
 
 # the mirror: the release tags and records in a throwaway remote, the published releases mirrored to M
 RM="$T/remote.git"; git init -q --bare "$RM"; git init -q "$T/rs"
