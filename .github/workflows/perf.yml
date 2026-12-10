@@ -72,11 +72,12 @@ jobs:
           nightly="$(head -1 "$RUNNER_TEMP/images/images.txt")"
           tag="$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)"   # controller-v<version>-xbp.<N>
           [[ "$tag" =~ ^controller-(v[0-9.]+-xbp\.[0-9]+)$ ]] || { echo "::error::latest release tag '$tag'"; exit 1; }
+          # by its release tag (run-perf.sh splits registry/repository:tag, as the smoke test); the digest for the log
           release="ghcr.io/xbp-europe/ingress-nginx/controller:${BASH_REMATCH[1]}"
           docker pull -q "$release" >/dev/null
-          release="$(docker image inspect -f '{{index .RepoDigests 0}}' "$release")"
+          digest="$(docker image inspect -f '{{index .RepoDigests 0}}' "$release")"
           { echo "release=$release"; echo "nightly=$nightly"; } >> "$GITHUB_OUTPUT"
-          echo "release $release, nightly $nightly"
+          echo "release $release ($digest), nightly $nightly"
       - name: tools
         run: distribution/smoke/fetch-tools.sh distribution/smoke/bin
       - name: compare (A B A B)
