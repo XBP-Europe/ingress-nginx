@@ -32,7 +32,7 @@ tests:
           log:
             expect_ids: [449001]
   - test_id: 9002
-    desc: "filename* alone, other case: blocked"
+    desc: "filename* alone, in capitals: blocked"
     stages:
       - input:
           dest_addr: 127.0.0.1
@@ -47,10 +47,10 @@ tests:
           version: "HTTP/1.1"
           data: |
             --boundary
-            Content-Disposition: form-data; name="file"; FILENAME*=utf-8''report.pdf
-            Content-Type: application/pdf
+            Content-Disposition: form-data; name="file"; FILENAME*=utf-8''report.txt
+            Content-Type: text/plain
 
-            %PDF-1.7
+            quarterly report
             --boundary--
         output:
           log:
