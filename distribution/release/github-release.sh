@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The GitHub Release of release N (plan §7 step 5), after publish.sh and the release tag (revision.sh
-# published): made as a draft with the release notes and the signed release manifest (release-<N>.json from
+# published): made as a draft with the release notes (with changes.py's Compatibility and Security fixes
+# sections; the checkout needs the history back to the previous release) and the signed release manifest (release-<N>.json from
 # manifest.py, and its keyless Sigstore bundle release-<N>.json.sigstore.json, verified as the release
 # workflow's before the upload), and published only when both assets are on it. With immutable releases on,
 # publishing locks the assets and the tag, and GitHub attests the release (gh release verify).
@@ -37,7 +38,8 @@ done
 
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 M="$W/release-$N.json"
-"$HERE/release-notes.py" "$RECORD" "$N" "$CHART_VERSION" "$CHART_DIGEST" "$PUBLIC" "$CHARTS" > "$W/notes.md"
+"$HERE/changes.py" "${REMOTE:-origin}" "$N" > "$W/changes.json" || die "cannot work out the changes since the previous release"
+"$HERE/release-notes.py" "$RECORD" "$N" "$CHART_VERSION" "$CHART_DIGEST" "$PUBLIC" "$CHARTS" "$W/changes.json" > "$W/notes.md"
 "$HERE/manifest.py" "$RECORD" "$N" "$TAG" "$CHART_VERSION" "$CHART_DIGEST" "$PUBLIC" "$CHARTS" > "$M"
 cosign sign-blob --yes --bundle "$M.sigstore.json" "$M" >/dev/null 2>&1 || die "cannot sign $M"
 cosign verify-blob --bundle "$M.sigstore.json" --certificate-identity "$SIGNER" \

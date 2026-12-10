@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """The GitHub Release notes of release N (plan §7 step 5), from its release record and published chart.
 
-  release-notes.py RECORD N CHART_VERSION CHART_DIGEST PUBLIC CHARTS > notes.md
+  release-notes.py RECORD N CHART_VERSION CHART_DIGEST PUBLIC CHARTS [CHANGES] > notes.md
 
 PUBLIC is the image packages' path (ghcr.io/xbp-europe/ingress-nginx), CHARTS the chart repository's
-(ghcr.io/xbp-europe/charts). Reads GITHUB_SERVER_URL and GITHUB_REPOSITORY. Exit 0 ok, 2 usage.
+(ghcr.io/xbp-europe/charts). CHANGES (changes.py) adds the sections "Compatibility" (the Kubernetes versions
+tested, the upgrade notes) and "Security fixes" (the CVE and GHSA ids the commits since the previous release
+name). Reads GITHUB_SERVER_URL and GITHUB_REPOSITORY. Exit 0 ok, 2 usage.
 """
 import json
 import os
@@ -12,11 +14,12 @@ import sys
 
 
 def main(argv):
-    if len(argv) != 7:
+    if len(argv) not in (7, 8):
         print(__doc__, file=sys.stderr)
         return 2
     r = json.load(open(argv[1], encoding="utf-8"))
-    n, chart_version, chart_digest, public, charts = argv[2:]
+    n, chart_version, chart_digest, public, charts = argv[2:7]
+    changes = json.load(open(argv[7], encoding="utf-8")) if len(argv) == 8 else None
     repo = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{os.environ.get('GITHUB_REPOSITORY', 'XBP-Europe/ingress-nginx')}"
     v, c = r["controller_version"], r["source_commit"]
     ver = r.get("versions", {})
@@ -44,7 +47,10 @@ def main(argv):
             f"- nginx {ver.get('nginx', '?')}, libmodsecurity {ver.get('modsecurity', '?')}, Go {ver.get('go', '?')}.",
             f"- GeoIP: DB-IP IP to Country Lite {r['geoip']['release']} (CC BY 4.0, https://db-ip.com)."
             if r.get("geoip") else "- No GeoIP database.",
-            "", "## Gate", ""]
+            ""]
+    if changes is not None:
+        out += changes_sections(changes, repo)
+    out += ["## Gate", ""]
     out += [f"- {name}: passed" for name in r.get("gate_checks", [])]
     out += ["", f"Run: {r['gate_run_url']}; gate attestation `{r['gate_attestation_digest']}` on the controller index.", "",
             "## Verify", "",
@@ -69,6 +75,42 @@ def main(argv):
             f"`gh release verify controller-{v}-xbp.{n} -R {repo.split('/', 3)[-1]}`."]
     print("\n".join(out))
     return 0
+
+
+def changes_sections(ch, repo):
+    """The Compatibility and Security fixes sections from changes.py's JSON."""
+    prev = ch.get("previous")
+    since = f"since release {prev['n']}" if prev else ""
+    k8s = ch.get("kubernetes") or []
+    out = ["## Compatibility", ""]
+    if k8s:
+        out.append(f"Tested in kind on Kubernetes {', '.join(k8s[:-1]) + ' and ' + k8s[-1] if len(k8s) > 1 else k8s[0]}; "
+                   "the chart needs Helm 3.")
+    notes = ch.get("upgrade_notes") or []
+    if notes:
+        out += ["", f"Upgrade notes {since}:".replace("  ", " "), ""]
+        out += [f"- {x['note']} ([`{x['commit'][:12]}`]({repo}/commit/{x['commit']}))" for x in notes]
+    elif prev is None:
+        out += ["", "The first release of this distribution: no earlier release to compare with."]
+    elif ch.get("commits", 0) == 0:
+        out += ["", f"The same source as release {prev['n']}: nothing to act on when upgrading from it."]
+    else:
+        out += ["", f"No change {since} needs action when upgrading."]
+    out += ["", "## Security fixes", ""]
+    sec = ch.get("security") or []
+    if sec:
+        out += [f"The commits {since} name:", ""]
+        for s in sec:
+            refs = ", ".join(f"[`{c['commit'][:12]}`]({repo}/commit/{c['commit']}) {c['subject']}" for c in s["commits"])
+            out.append(f"- {s['id']}: {refs}")
+    elif prev is None:
+        out.append("The first release: see the commit messages for what it fixes.")
+    elif ch.get("commits", 0) == 0:
+        out.append(f"No source change {since}; an OS refresh fixes what its Alpine package updates fix.")
+    else:
+        out.append(f"None named in the commits {since}.")
+    out.append("")
+    return out
 
 
 if __name__ == "__main__":
