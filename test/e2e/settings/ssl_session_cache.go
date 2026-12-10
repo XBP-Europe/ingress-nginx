@@ -37,8 +37,10 @@ var _ = framework.DescribeSetting("ssl-session-cache", func() {
 	ginkgo.It("should disable ssl_session_cache", func() {
 		f.UpdateNginxConfigMapData("ssl-session-cache", "false")
 
+		// no shared session cache; the dynamic configuration's socket servers set "ssl_session_cache off"
+		// themselves (xbp patch 0020), whatever the ConfigMap says
 		f.WaitForNginxConfiguration(func(cfg string) bool {
-			return !strings.Contains(cfg, "ssl_session_cache")
+			return !strings.Contains(cfg, "ssl_session_cache shared:")
 		})
 	})
 
