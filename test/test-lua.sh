@@ -28,14 +28,13 @@ RESTY_ARGS=()
 
 # LUA_COVERAGE=1 (distribution/lua-tests/run-lua-tests.sh --coverage): luacov from the .src.rock that script
 # put into .lua-coverage/ (pinned and checked there; no download here), line coverage of the controller's Lua
-# (not the tests) into luacov.report.out. JIT off: LuaJIT does not run line hooks in compiled traces.
+# (not the tests) into luacov.report.out. JIT off: LuaJIT does not run line hooks in compiled traces. luacov
+# saves its stats at the end only: periodic saves (tick) open a file while tests have io.open replaced.
 if [ "${LUA_COVERAGE:-0}" = 1 ]; then
     luarocks install --deps-mode=none ./.lua-coverage/luacov-*.src.rock > /dev/null
     cat > .luacov <<'LUACOV'
 include = { "rootfs/etc/nginx/lua/" }
 exclude = { "rootfs/etc/nginx/lua/test/" }
-tick = true
-savestepsize = 100
 LUACOV
     BUSTED_ARGS+=" --coverage"
     RESTY_ARGS=(-e "jit.off()")
