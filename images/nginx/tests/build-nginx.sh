@@ -29,7 +29,11 @@
 #     of memory never written shows as garbage, not as lucky zeroes), as in
 #     nginx's own CI, and Test::Nginx fails a test file on any sanitizer
 #     report in its log,
-#   - FLAVOR=pristine skips the patch stack, to compare with stock nginx.
+#   - FLAVOR=pristine skips the patch stack, to compare with stock nginx,
+#   - SANITIZER=ubsan builds with UndefinedBehaviorSanitizer instead of
+#     AddressSanitizer (-fsanitize=undefined -fno-sanitize-recover=undefined:
+#     undefined behaviour aborts the process; Test::Nginx fails the file on
+#     the "UndefinedBehaviorSanitizer" summary line and on the crashed worker).
 
 set -o errexit
 set -o nounset
@@ -38,11 +42,17 @@ set -o pipefail
 ROOTFS=${ROOTFS:-/src/rootfs}
 PREFIX=${PREFIX:-/opt/nginx}
 FLAVOR=${FLAVOR:-patched}
+SANITIZER=${SANITIZER:-asan}
 BUILD_SH="${ROOTFS}/build.sh"
 
 case "${FLAVOR}" in
   patched|pristine) ;;
   *) echo "FLAVOR must be patched or pristine, not '${FLAVOR}'" >&2; exit 2 ;;
+esac
+case "${SANITIZER}" in
+  asan) SAN_FLAGS="-fsanitize=address" ;;
+  ubsan) SAN_FLAGS="-fsanitize=undefined -fno-sanitize-recover=undefined" ;;
+  *) echo "SANITIZER must be asan or ubsan, not '${SANITIZER}'" >&2; exit 2 ;;
 esac
 
 NGINX_VERSION=$(sed -n 's/^export NGINX_VERSION=//p' "${BUILD_SH}")
@@ -89,13 +99,13 @@ fi
   --prefix="${PREFIX}" \
   ${WITH_FLAGS} \
   ${WITHOUT_FLAGS} \
-  --with-cc-opt="-g -O1 -fno-omit-frame-pointer -fsanitize=address -DNGX_DEBUG_PALLOC=1 -DNGX_DEBUG_MALLOC=1 -Wno-error" \
-  --with-ld-opt="-fsanitize=address"
+  --with-cc-opt="-g -O1 -fno-omit-frame-pointer ${SAN_FLAGS} -DNGX_DEBUG_PALLOC=1 -DNGX_DEBUG_MALLOC=1 -Wno-error" \
+  --with-ld-opt="${SAN_FLAGS}"
 
 make -j"$(nproc)"
 make install
 
-printf 'version=%s\nflavor=%s\npatches=%s\n' "${NGINX_VERSION}" "${FLAVOR}" "${applied}" \
+printf 'version=%s\nflavor=%s\nsanitizer=%s\npatches=%s\n' "${NGINX_VERSION}" "${FLAVOR}" "${SANITIZER}" "${applied}" \
   > "${PREFIX}/build-info"
 cat "${PREFIX}/build-info"
 "${PREFIX}/sbin/nginx" -V
