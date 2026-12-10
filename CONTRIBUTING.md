@@ -25,7 +25,9 @@ name the commit's author (name and email). A check on every pull request enforce
 - Go code is formatted with `gofmt`; tests sit beside the code (`*_test.go`). Add a test for a fix.
 - A change someone upgrading has to act on (a changed default, a removed setting, a new requirement) gets an
   `Xbp-Compat:` trailer saying what to do; the release notes list these under "Compatibility". Name the CVE
-  or GHSA ids a fix addresses in the message: the notes list them under "Security fixes".
+  or GHSA ids a fix addresses in the message: the notes list them under "Security fixes". The ids it fixes go
+  into an `Xbp-Fixes:` trailer as well: the release's OpenVEX document says "fixed" for those only (an id the
+  message only cites, such as another project's CVE of the same kind, is not a fix of ours).
 - Fill in the pull request template.
 - Workflow runs of first-time contributors start after a maintainer approves them.
 
