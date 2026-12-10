@@ -123,14 +123,23 @@ k -n demo rollout status deploy/app --timeout=120s >/dev/null
 k -n demo rollout status deploy/ws --timeout=180s >/dev/null
 svc="ingress-nginx-controller.ingress-nginx.svc.cluster.local"
 ready=0
-for _ in $(seq 1 30); do  # both Ingress hosts answer through the controller Service (fortio's own curl)
-  if k -n demo run "probe-$RANDOM" --rm -i --restart=Never --image="$FORTIO" --image-pull-policy=Never --quiet -- \
-       curl -H 'Host: app.example' "http://$svc/" 2>&1 | grep -q ' 200 OK' &&
-     k -n demo run "probe-$RANDOM" --rm -i --restart=Never --image="$FORTIO" --image-pull-policy=Never --quiet -- \
-       curl -H 'Host: ws.example' "http://$svc/" 2>&1 | grep -q ' 200 OK'; then ready=1; break; fi
+probe() { # HOST: fortio's own curl through the controller Service; its output in $OUT/probe-HOST.txt
+  k -n demo run "probe-$RANDOM" --rm -i --restart=Never --image="$FORTIO" --image-pull-policy=Never --quiet -- \
+    curl -H "Host: $1" "http://$svc/" > "$OUT/probe-$1.txt" 2>&1 || true
+  grep -q ' 200 OK' "$OUT/probe-$1.txt"
+}
+for _ in $(seq 1 30); do  # both Ingress hosts answer through the controller Service
+  if probe app.example && probe ws.example; then ready=1; break; fi
   sleep 2
 done
-[ "$ready" = 1 ] || { echo "the Ingresses do not answer through N-1" >&2; exit 1; }
+if [ "$ready" != 1 ]; then
+  echo "the Ingresses do not answer through N-1; the last probes:" >&2
+  tail -n 5 "$OUT"/probe-*.txt >&2 || true
+  k get pods,ingress -A -o wide >&2 || true
+  k -n ingress-nginx logs deploy/ingress-nginx-controller --tail=30 >&2 || true
+  k -n demo logs deploy/ws --tail=20 >&2 || true
+  exit 1
+fi
 
 budget="${UPGRADE_BUDGET:-240}"; total=$((BEFORE + budget + AFTER))
 step "traffic for $total s: $BEFORE s, the upgrade (at most $budget s), at least $AFTER s after it"
