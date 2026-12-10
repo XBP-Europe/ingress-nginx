@@ -50,8 +50,9 @@ jobs:
       - name: Go unit tests
         run: distribution/go-tests/run-go-tests.sh
       - name: Lua unit tests
+        # with line coverage (luacov): the summary in the log, luacov.report.out in unit-test-logs
         if: ${{ !cancelled() }}
-        run: distribution/lua-tests/run-lua-tests.sh
+        run: distribution/lua-tests/run-lua-tests.sh --coverage
       - name: chart unit tests
         # the chart's own tests (charts/ingress-nginx/tests, helm-unittest), which nothing ran; as make helm-test
         if: ${{ !cancelled() }}
