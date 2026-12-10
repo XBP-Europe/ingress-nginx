@@ -33,6 +33,9 @@ export TEST_NGINX_INIT_BY_LUA="package.path = '/opt/lua/?.lua;' .. package.path"
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0}
 export TEST_NGINX_SLEEP=${TEST_NGINX_SLEEP:-0.01} TEST_NGINX_TIMEOUT=${TEST_NGINX_TIMEOUT:-10}
 JOBS=${JOBS:-$(( $(nproc) < 8 ? $(nproc) : 8 ))}
+# a random port and servroot per test process: Test::Nginx::Socket uses one t/servroot and port 1984 otherwise,
+# and parallel files remove each other's servroot and collide on the port
+export TEST_NGINX_RANDOMIZE=1
 cat /opt/nginx/build-info
 
 prove_in() { # SUITE PROVE-ARGS…: prove in the suite's root (/opt/lua-tests/SUITE, its tests in t/)
@@ -40,10 +43,15 @@ prove_in() { # SUITE PROVE-ARGS…: prove in the suite's root (/opt/lua-tests/SU
   (cd "/opt/lua-tests/${suite}" && prove -I/opt/test-nginx/lib -I/opt/test-nginx/inc -I. "$@")
 }
 run() { # SUITE FILES… (t/NAME.t): in parallel, the failed ones again verbosely
-  local suite="$1"; shift
+  # success only on prove's "Result: PASS": a bailout records no failed file, and a rerun of no file
+  # ("Files=0") must not pass
+  local suite="$1" out="/tmp/prove-$1"; shift
   [ $# -gt 0 ] || return 0
-  prove_in "${suite}" -j "${JOBS}" --statefile="/tmp/state-${suite}" --state=save "$@" ||
-    prove_in "${suite}" -v --statefile="/tmp/state-${suite}" --state=failed
+  prove_in "${suite}" -j "${JOBS}" --statefile="/tmp/state-${suite}" --state=save "$@" 2>&1 | tee "${out}.1" || true
+  grep -q '^Result: PASS' "${out}.1" && return 0
+  echo "re-running the failed files of ${suite} once, verbosely"
+  prove_in "${suite}" -v --statefile="/tmp/state-${suite}" --state=failed 2>&1 | tee "${out}.2" || true
+  grep -q '^Result: PASS' "${out}.2" && ! grep -q '^Files=0,' "${out}.2"
 }
 
 if [[ $# -gt 0 ]]; then
