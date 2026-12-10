@@ -49,7 +49,9 @@ cosign verify ghcr.io/xbp-europe/ingress-nginx/controller:v<version>-xbp.<N> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-Each release's notes give the exact commands for its digests, including the attestations.
+Each release's notes give the exact commands for its digests. [VERIFY.md](VERIFY.md) describes every signature and
+attestation a release carries, the exact signer identities, and admission policies for Kyverno and the Sigstore
+policy-controller, tested against a release.
 
 ## What is different from the base
 
