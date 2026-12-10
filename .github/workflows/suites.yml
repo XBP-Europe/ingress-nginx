@@ -1,6 +1,6 @@
 # The test suites that run after a build (plan §8), all on amd64: the repository's full e2e suite in kind
 # (no known failures), OWASP CRS's regression suite against the controller image, and nginx's own tests under
-# AddressSanitizer (built from the commit, not taken from an image). nightly.yml calls it on the images its
+# AddressSanitizer and UndefinedBehaviorSanitizer (built from the commit, not taken from an image). nightly.yml calls it on the images its
 # build-verify run kept (images: artifact); release.yml calls it as part of the gate on the staged images
 # (images: staged: the digests of the run's staged record, pulled by digest with
 # distribution/release/stage.sh pull), so a release passes exactly the nightly's suites.
@@ -131,20 +131,28 @@ jobs:
           if-no-files-found: ignore
 
   nginx-tests:
+    # nginx's own tests against the commit's nginx and patch series, once built with AddressSanitizer and once
+    # with UndefinedBehaviorSanitizer (aborting on the first report)
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [asan, ubsan]
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: nginx tests under AddressSanitizer
+      - name: nginx tests under ${{ matrix.sanitizer }}
         # one binary, three runs as in nginx's own CI: plain, file AIO, thread-pool AIO with aio_write
-        run: distribution/nginx-tests/run-nginx-tests.sh --mode plain --mode aio --mode aio-write
+        env:
+          SANITIZER: ${{ matrix.sanitizer }}
+        run: distribution/nginx-tests/run-nginx-tests.sh --sanitizer "$SANITIZER" --mode plain --mode aio --mode aio-write
       - name: results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: nginx-tests-results
+          name: nginx-tests-results-${{ matrix.sanitizer }}
           path: distribution/nginx-tests/work
           retention-days: 14
           if-no-files-found: ignore

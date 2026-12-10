@@ -64,6 +64,8 @@ COPY tests/build-nginx.sh /src/tests/build-nginx.sh
 
 # patched (the default) or pristine (stock nginx, no patch stack)
 ARG FLAVOR=patched
+# asan (the default: AddressSanitizer) or ubsan (UndefinedBehaviorSanitizer)
+ARG SANITIZER=asan
 RUN /src/tests/build-nginx.sh
 
 COPY tests/run.sh tests/skip.txt /src/tests/

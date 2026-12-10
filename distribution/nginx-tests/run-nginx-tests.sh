@@ -18,6 +18,8 @@
 #                                  patches; the harness's own t/harness.t is left out (it expects 00 applied)
 #                       pristine   stock nginx of the same version, no series (the negative control)
 #   --suite COMMIT      nginx-tests commit instead of the harness's pin (full sha; e.g. newer tests)
+#   --sanitizer S       asan: AddressSanitizer; ubsan: UndefinedBehaviorSanitizer (-fsanitize=undefined,
+#                       aborting on the first report)                                          [asan]
 #   --mode M            run the suite with M, repeatable (one image, one run per mode)       [plain]
 #                       plain      the configurations as written
 #                       aio        TEST_NGINX_GLOBALS_HTTP="aio on; directio 0; tcp_nopush on;" (file AIO, amd64)
@@ -33,7 +35,8 @@
 # or alias are skipped on the patched build (00_drop-alias-root.patch removes both directives); keep-root
 # runs them against the rest of the series.
 # Own Test::Nginx files go into distribution/nginx-tests/t/ and run with the harness's t/.
-# Exit: 0 when every mode passed, else a failed run's exit code. Logs and summary: distribution/nginx-tests/work/g<commit>-<flavor>-<time>/.
+# Exit: 0 when every mode passed, else a failed run's exit code. Logs and summary:
+#       distribution/nginx-tests/work/g<commit>-<flavor>-<sanitizer>-<time>/.
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
    # script made it execute shifted code
 set -euo pipefail
@@ -42,14 +45,16 @@ REPO="$(git -C "$HERE" rev-parse --show-toplevel)"
 COMMIT_REV=HEAD
 FLAVOR=patched
 SUITE=""
+SANITIZER=asan
 MODES=()
-usage() { sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,/^#       distribution\/nginx-tests\/work/p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --commit) COMMIT_REV="$2"; shift 2 ;;
     --flavor) FLAVOR="$2"; shift 2 ;;
     --suite) SUITE="$2"; shift 2 ;;
     --mode) MODES+=("$2"); shift 2 ;;
+    --sanitizer) SANITIZER="$2"; shift 2 ;;
     -h|--help) usage ;;
     --*) echo "unknown option $1" >&2; usage ;;
     *) break ;;
@@ -58,6 +63,7 @@ done
 COMMIT="$(git -C "$REPO" rev-parse -q --verify "$COMMIT_REV^{commit}")" || { echo "--commit $COMMIT_REV is no commit of $REPO" >&2; exit 2; }
 SHORT="${COMMIT:0:8}"
 case "$FLAVOR" in patched|keep-root|pristine) ;; *) echo "--flavor must be patched, keep-root or pristine" >&2; exit 2 ;; esac
+case "$SANITIZER" in asan|ubsan) ;; *) echo "--sanitizer must be asan or ubsan" >&2; exit 2 ;; esac
 [ ${#MODES[@]} -gt 0 ] || MODES=(plain)
 for m in "${MODES[@]}"; do
   case "$m" in
@@ -71,10 +77,10 @@ done
 git -C "$REPO" cat-file -e "$COMMIT:images/nginx/tests/Dockerfile" 2>/dev/null ||
   { echo "$SHORT has no images/nginx/tests (the harness)" >&2; exit 2; }
 
-OUT="$HERE/work/g$SHORT-$FLAVOR-$(date +%Y%m%dT%H%M%S)"
+OUT="$HERE/work/g$SHORT-$FLAVOR-$SANITIZER-$(date +%Y%m%dT%H%M%S)"
 CTX="$OUT/context"
 mkdir -p "$CTX"
-echo "==> commit $COMMIT ($COMMIT_REV), flavor $FLAVOR, modes ${MODES[*]}; output $OUT"
+echo "==> commit $COMMIT ($COMMIT_REV), flavor $FLAVOR, $SANITIZER, modes ${MODES[*]}; output $OUT"
 
 git -C "$REPO" archive "$COMMIT" images/nginx/rootfs images/nginx/tests | tar -x -C "$CTX" --strip-components=2
 shopt -s nullglob
@@ -87,7 +93,7 @@ version="$(sed -n 's/^export NGINX_VERSION=//p' "$CTX/rootfs/build.sh")"
 echo "staged: nginx $version, $(find "$CTX/rootfs/patches" -type f | wc -l) patches in the series"
 for t in "$HERE"/t/*.t; do cp "$t" "$CTX/tests/t/"; done
 
-build_args=(--build-arg "FLAVOR=${FLAVOR/keep-root/patched}")
+build_args=(--build-arg "FLAVOR=${FLAVOR/keep-root/patched}" --build-arg "SANITIZER=$SANITIZER")
 if [ -n "$SUITE" ]; then
   # Another suite commit: its sha256 from a download here (the Dockerfile checks it), and the harness's
   # fixture patch only if that commit does not contain its change yet.
@@ -104,7 +110,7 @@ if [ -n "$SUITE" ]; then
   rm -rf "$OUT/suite" "$OUT/suite.tar.gz"
 fi
 
-IMAGE="ingress-nginx-distribution/nginx-tests:g$SHORT-$FLAVOR${SUITE:+-${SUITE:0:9}}"
+IMAGE="ingress-nginx-distribution/nginx-tests:g$SHORT-$FLAVOR-$SANITIZER${SUITE:+-${SUITE:0:9}}"
 start=$(date +%s)
 docker build --progress=plain -f "$CTX/tests/Dockerfile" "${build_args[@]}" -t "$IMAGE" "$CTX" > "$OUT/build.log" 2>&1 ||
   { tail -40 "$OUT/build.log"; echo "image build failed (log: $OUT/build.log)" >&2; exit 1; }
@@ -112,7 +118,7 @@ built=$(date +%s)
 echo "image $IMAGE built in $((built - start)) s"
 [ "${KEEP:-0}" = 1 ] || rm -rf "$CTX"
 rc=0
-{ echo "commit=$COMMIT ref=$COMMIT_REV flavor=$FLAVOR nginx=$version suite=${SUITE:-harness pin} image=$IMAGE"
+{ echo "commit=$COMMIT ref=$COMMIT_REV flavor=$FLAVOR sanitizer=$SANITIZER nginx=$version suite=${SUITE:-harness pin} image=$IMAGE"
   echo "build=$((built - start))s"; } | tee "$OUT/summary.txt"
 for mode in "${MODES[@]}"; do
   # the plain run's log keeps its old name, test.log
@@ -134,7 +140,7 @@ for mode in "${MODES[@]}"; do
     # status on every passing run (both flavors "Result: PASS", the CI step failed)
     grep -E '^(nginx version|running [0-9]+ files|Files=|Result:)' "$log" || true
     echo "skipped files: $(grep -cE '^skip ' "$log" || true)"
-    grep -E 'ERROR: AddressSanitizer|^t?[^ ]*\.t +\.\. +(Failed|Dubious)|Failed tests:' "$log" | head -40 || true
+    grep -E 'ERROR: AddressSanitizer|runtime error:|SUMMARY: UndefinedBehaviorSanitizer|^t?[^ ]*\.t +\.\. +(Failed|Dubious)|Failed tests:' "$log" | head -40 || true
   } | tee -a "$OUT/summary.txt"
 done
 [ "${KEEP:-0}" = 1 ] || docker rmi -f "$IMAGE" >/dev/null 2>&1 || true
