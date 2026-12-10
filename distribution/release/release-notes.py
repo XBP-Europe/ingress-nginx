@@ -33,7 +33,7 @@ def main(argv):
     out += ["## Images", "", "| image | reference | index | amd64 | arm64 |", "|---|---|---|---|---|"]
     for name, ref, idx, plat in rows:
         out.append(f"| {name} | `{ref}` | `{idx}` | `{plat.get('amd64', '-')}` | `{plat.get('arm64', '-')}` |")
-    out += ["", f"The moving tag `{public}/controller:{v}` points to this release.", "",
+    out += ["", f"The moving tag `{public}/controller:{v}` follows the newest release of {v}.", "",
             "## Helm chart", "",
             f"`oci://{charts}/ingress-nginx`, version `{chart_version}` (digest `{chart_digest}`). It pins the controller "
             "and certgen above by digest.", "", "```sh",
@@ -56,7 +56,17 @@ def main(argv):
             f"cosign verify-attestation --type slsaprovenance1 {public}/controller@{r['platform_digests'].get('amd64', r['index_digest'])} \\",
             f"  --certificate-identity-regexp '^{repo}/\\.github/workflows/release\\.yml@refs/heads/(main|release-v[0-9.]+)$' \\",
             "  --certificate-oidc-issuer https://token.actions.githubusercontent.com", "```", "",
-            f"Signer: `{signer}`. The release record is the annotation of the git tag `xbp-rev/{n}`."]
+            f"Signer: `{signer}`. The release record is the annotation of the git tag `xbp-rev/{n}`.", "",
+            "## Release manifest", "",
+            f"`release-{n}.json`, this release's asset, lists every digest above, the chart, the gate and the release "
+            f"record; `release-{n}.json.sigstore.json` is its keyless signature by the release workflow:",
+            "", "```sh",
+            f"cosign verify-blob --bundle release-{n}.json.sigstore.json \\",
+            f"  --certificate-identity-regexp '^{repo}/\\.github/workflows/release\\.yml@refs/heads/(main|release-v[0-9.]+)$' \\",
+            f"  --certificate-oidc-issuer https://token.actions.githubusercontent.com release-{n}.json",
+            "```", "",
+            f"When the repository's immutable releases are on, GitHub attests this release too: "
+            f"`gh release verify controller-{v}-xbp.{n} -R {repo.split('/', 3)[-1]}`."]
     print("\n".join(out))
     return 0
 
