@@ -88,6 +88,24 @@ cosign verify-blob --bundle release-<N>.json.sigstore.json \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com release-<N>.json
 ```
 
+## OpenVEX (from release 17)
+
+Each release states which vulnerabilities its controller is not affected by, with the reason, and which it fixed,
+as an OpenVEX v0.2.0 document: `vex-<N>.json` on the GitHub release, and the same document as an attestation
+(`--type openvex`) on the controller index. The not-affected statements are the findings the daily check
+([`check-updates.sh`](distribution/check-updates.sh)) accepts, each with a justification
+([`distribution/vex/justifications`](distribution/vex/justifications)) and the recorded reason; "fixed" are the
+ids the release's commits name in an `Xbp-Fixes:` trailer (for commits made before that trailer existed:
+[`distribution/vex/fixed-before-trailers`](distribution/vex/fixed-before-trailers)).
+
+```sh
+cosign verify-attestation --type openvex ghcr.io/xbp-europe/ingress-nginx/controller@<index> \
+  --certificate-identity "$ID" --certificate-oidc-issuer "$ISSUER" | jq -r .payload | base64 -d | jq .predicate
+
+# Trivy applies it (tested with Trivy 0.76.2: it finds the attestation and suppresses what it states)
+trivy image --vex oci --show-suppressed ghcr.io/xbp-europe/ingress-nginx/controller@<index>
+```
+
 ## In the cluster: Kyverno
 
 Kyverno 1.20 verifies the bundles from the referrers with an `ImageValidatingPolicy` (tested with 1.20.0).

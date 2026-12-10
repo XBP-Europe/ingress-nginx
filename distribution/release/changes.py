@@ -11,6 +11,9 @@ release. Between the two source commits:
 
   - security: every CVE-YYYY-NNNN and GHSA-xxxx-xxxx-xxxx id in a commit message, with the commits naming it;
   - upgrade notes: the commits' "Xbp-Compat:" trailers (a change someone upgrading has to act on);
+  - fixed: the ids the commits fix: their "Xbp-Fixes:" trailers, and for commits made before that trailer
+    existed, distribution/vex/fixed-before-trailers of the source commit ("<commit> <id>..."); ids a commit
+    only names are in security, not here (release/openvex.py makes "fixed" statements of these);
   - kubernetes: the minor versions of the kind node images (kindest/node:vX.Y) the source commit's workflows
     and smoke test run on.
 
@@ -63,21 +66,38 @@ def main(argv):
             previous = {"n": m, "source_commit": prev_src}
             break
 
-    commits, security, compat = [], {}, []
+    commits, security, compat, fixed = [], {}, [], {}
     # the first release has no previous one: its notes do not list the whole history
     if previous is not None and previous["source_commit"] != src:
         rng = f"{previous['source_commit']}..{src}"
-        # one record per commit: hash, subject, Xbp-Compat trailers, body (NUL- and RS-separated)
-        out = git("log", "--no-merges", "--format=%H%x00%s%x00%(trailers:key=Xbp-Compat,valueonly,separator=%x1f)%x00%B%x1e", rng)
+        # one record per commit: hash, subject, Xbp-Compat and Xbp-Fixes trailers, body (NUL- and RS-separated)
+        out = git("log", "--no-merges", "--format=%H%x00%s%x00%(trailers:key=Xbp-Compat,valueonly,separator=%x1f)"
+                  "%x00%(trailers:key=Xbp-Fixes,valueonly,separator=%x1f)%x00%B%x1e", rng)
         for rec in out.split("\x1e"):
             rec = rec.strip("\n")
             if not rec:
                 continue
-            h, subject, trailers, body = rec.split("\x00", 3)
+            h, subject, trailers, fixes, body = rec.split("\x00", 4)
+            for fid in SECURITY_ID.findall(fixes):
+                fixed.setdefault(fid, []).append(h)
             commits.append({"commit": h, "subject": subject})
             for sid in sorted(set(SECURITY_ID.findall(body))):
                 security.setdefault(sid, []).append({"commit": h, "subject": subject})
             compat += [{"commit": h, "subject": subject, "note": t.strip()} for t in trailers.split("\x1f") if t.strip()]
+
+        try:   # fixes made before the Xbp-Fixes trailer
+            before = git("show", f"{src}:distribution/vex/fixed-before-trailers")
+        except subprocess.CalledProcessError:
+            before = ""
+        in_range = {c["commit"] for c in commits}
+        for line in before.splitlines():
+            parts = line.split()
+            if not parts or line.lstrip().startswith("#"):
+                continue
+            if parts[0] in in_range:
+                for fid in parts[1:]:
+                    if SECURITY_ID.fullmatch(fid) and parts[0] not in fixed.get(fid, []):
+                        fixed.setdefault(fid, []).append(parts[0])
 
     versions = set()
     for path in (".github/workflows", "distribution/smoke"):
@@ -93,6 +113,7 @@ def main(argv):
         "commits": len(commits),
         "security": [{"id": k, "commits": v} for k, v in sorted(security.items())],
         "upgrade_notes": compat,
+        "fixed": [{"id": k, "commits": v} for k, v in sorted(fixed.items())],
         "kubernetes": [f"{a}.{b}" for a, b in sorted(versions)],
     }, indent=2))
     return 0

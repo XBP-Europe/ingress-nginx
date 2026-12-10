@@ -1,0 +1,13 @@
+# The OpenVEX justification of each finding the daily check accepts (distribution/check-updates.sh OSV_ACCEPTED
+# and ADV_ACCEPTED): "<id> <justification>". release/openvex.py makes a not_affected statement of each accepted
+# finding with this justification and the check's recorded reason as its impact statement, and refuses an
+# accepted finding without a line here. Justifications (OpenVEX v0.2.0): component_not_present,
+# vulnerable_code_not_present, vulnerable_code_not_in_execute_path,
+# vulnerable_code_cannot_be_controlled_by_adversary, inline_mitigations_already_exist.
+CVE-2026-111497 vulnerable_code_not_present
+CVE-2026-115946 vulnerable_code_not_present
+CVE-2025-64508 vulnerable_code_not_present
+CVE-2026-44967 vulnerable_code_not_present
+GHSA-qrjc-3jpc-3h2g vulnerable_code_not_present
+GHSA-5pww-8rfg-9crf inline_mitigations_already_exist
+GHSA-2vqc-36qp-ccmw vulnerable_code_not_in_execute_path
