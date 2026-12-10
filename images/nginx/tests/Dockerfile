@@ -68,7 +68,7 @@ ARG FLAVOR=patched
 ARG SANITIZER=asan
 RUN /src/tests/build-nginx.sh
 
-COPY tests/run.sh tests/skip.txt /src/tests/
+COPY tests/run.sh tests/skip.txt tests/ubsan.supp /src/tests/
 COPY tests/t /opt/fork-tests
 
 RUN useradd --create-home tester
