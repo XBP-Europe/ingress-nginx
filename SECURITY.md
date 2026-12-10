@@ -19,7 +19,14 @@ A CVE that is already public and that a scanner reports in one of our images can
 ## What to expect
 
 Best effort, without an SLA or response times. We track vulnerabilities in the components we build and
-fix them in new releases of the maintained line.
+fix them in new releases of the maintained line; a fix for a critical or high vulnerability goes out as a
+release of its own, before other changes.
+
+A privately reported vulnerability is fixed in a temporary private fork of its GitHub security advisory,
+so that neither the fix nor the discussion is public before the release. The advisory is published, with
+credit to the reporter unless they ask otherwise, when the release with the fix is out. The release notes
+list the CVE and GHSA ids the release's commits name (section "Security fixes"), and what changed for
+anyone upgrading (section "Compatibility").
 
 ## Supported versions
 
