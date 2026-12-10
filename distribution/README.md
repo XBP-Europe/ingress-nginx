@@ -96,7 +96,7 @@ Each script's header has its options; results go to the script's `work/` directo
 | `nginx-tests/run-nginx-tests.sh` | nginx's own test suite against the commit's nginx and patch series, built with AddressSanitizer | Docker |
 | `go-tests/run-go-fuzz.sh` | Go native fuzzing of the annotation validators and the regex path check (`go test -fuzz`), nightly 5 minutes per target | Docker |
 | `go-tests/run-go-tests.sh` | the Go unit tests (`make test`: every package but the e2e suite, with envtest) | Docker |
-| `lua-tests/run-lua-tests.sh` | the Lua unit tests (`rootfs/etc/nginx/lua/test`) | Docker |
+| `lua-tests/run-lua-tests.sh` | the Lua unit tests (`rootfs/etc/nginx/lua/test`); `--coverage`: line coverage of the controller's Lua (luacov, pinned) | Docker |
 | `registry/test-registry.sh` | the registry layer against a local registry: digests and referrers survive a copy, verification and its refusals, tags | Docker |
 | `crs-tests/run-crs-tests.sh IMAGE` | OWASP CRS's regression suite (go-ftw) against the image's libmodsecurity and rules | Docker |
 | `perf/run-perf.sh IMAGE…` | reload times, throughput and memory of images compared in kind | kind, kubectl, helm |

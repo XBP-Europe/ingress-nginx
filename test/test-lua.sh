@@ -24,6 +24,22 @@ set -o nounset
 set -o pipefail
 
 BUSTED_ARGS="-v --pattern=_test"
+RESTY_ARGS=()
+
+# LUA_COVERAGE=1 (distribution/lua-tests/run-lua-tests.sh --coverage): luacov from the .src.rock that script
+# put into .lua-coverage/ (pinned and checked there; no download here), line coverage of the controller's Lua
+# (not the tests) into luacov.report.out. JIT off: LuaJIT does not run line hooks in compiled traces.
+if [ "${LUA_COVERAGE:-0}" = 1 ]; then
+    luarocks install --deps-mode=none ./.lua-coverage/luacov-*.src.rock > /dev/null
+    cat > .luacov <<'LUACOV'
+include = { "rootfs/etc/nginx/lua/" }
+exclude = { "rootfs/etc/nginx/lua/test/" }
+tick = true
+savestepsize = 100
+LUACOV
+    BUSTED_ARGS+=" --coverage"
+    RESTY_ARGS=(-e "jit.off()")
+fi
 
 SHDICT_ARGS=(
     "-I" "./rootfs/etc/nginx/lua"
@@ -40,8 +56,13 @@ SHDICT_ARGS=(
     "./rootfs/etc/nginx/lua/test/run.lua"
 )
 
+rc=0
 if [ $# -eq 0 ]; then
-    resty "${SHDICT_ARGS[@]}" ./rootfs/etc/nginx/lua/test/ ${BUSTED_ARGS}
+    resty "${RESTY_ARGS[@]}" "${SHDICT_ARGS[@]}" ./rootfs/etc/nginx/lua/test/ ${BUSTED_ARGS} || rc=$?
 else
-    resty "${SHDICT_ARGS[@]}" $@ ${BUSTED_ARGS}
+    resty "${RESTY_ARGS[@]}" "${SHDICT_ARGS[@]}" $@ ${BUSTED_ARGS} || rc=$?
 fi
+if [ "${LUA_COVERAGE:-0}" = 1 ]; then
+    luacov && sed -n '/^Summary/,$p' luacov.report.out
+fi
+exit "$rc"
