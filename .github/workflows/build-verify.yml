@@ -201,3 +201,35 @@ jobs:
           name: reports-${{ matrix.arch }}
           path: ${{ runner.temp }}/reports
           if-no-files-found: ignore
+
+  code-scanning:
+    # Trivy's findings of each build in the Security tab (code scanning), those below the gate too (the gate
+    # fails only on fixable HIGH/CRITICAL): on pushes and the scheduled nightly (a fresh vulnerability
+    # database every day), not for pull requests or dispatched runs. nightly.yml grants security-events.
+    needs: build
+    if: always() && needs.build.result != 'skipped' && (github.event_name == 'push' || github.event_name == 'schedule')
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reports-${{ matrix.arch }}
+          path: ${{ runner.temp }}/reports
+      - id: sarif
+        name: the build's SARIF
+        run: |
+          f="$(find "$RUNNER_TEMP/reports" -name trivy-results.sarif | head -1)"
+          [ -n "$f" ] || { echo "::warning::no Trivy SARIF: the build stopped before its scan"; exit 0; }
+          echo "file=$f" >> "$GITHUB_OUTPUT"
+      - if: steps.sarif.outputs.file != ''
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ steps.sarif.outputs.file }}
+          category: trivy-${{ matrix.arch }}
