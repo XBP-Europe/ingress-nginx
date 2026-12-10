@@ -66,6 +66,10 @@ jobs:
         # revision numbers, the release record and the terminal tags, in throwaway git repositories
         if: ${{ !cancelled() }}
         run: distribution/release/test-revision.sh
+      - name: release notes changes tests
+        # the previous release, the security ids and upgrade notes since it, in throwaway git repositories
+        if: ${{ !cancelled() }}
+        run: distribution/release/test-changes.sh
       - name: watchdog tests
         # the daily watchdog of the private ghcr.io pipeline, against a stub GitHub API (curl)
         if: ${{ !cancelled() }}
