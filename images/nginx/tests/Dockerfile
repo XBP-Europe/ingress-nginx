@@ -44,9 +44,9 @@ RUN apt-get update \
     zlib1g-dev \
   && rm -rf /var/lib/apt/lists/*
 
-# Check for recent changes: https://github.com/nginx/nginx-tests/compare/16964ee752509eb6271c4e8760e7899274240755...master
-ARG NGINX_TESTS_COMMIT=16964ee752509eb6271c4e8760e7899274240755
-ARG NGINX_TESTS_SHA256=b8c445ac5f9134b0e6798624e619fd92558bfa9280a2b84c4b42e5c83e922dc8
+# Check for recent changes: https://github.com/nginx/nginx-tests/compare/032f56673765ece0547a26bd3d5c4d05bcee5c3e...master
+ARG NGINX_TESTS_COMMIT=032f56673765ece0547a26bd3d5c4d05bcee5c3e
+ARG NGINX_TESTS_SHA256=202f6bf7badbebf45dcda0d94649c570c0a98a71703eb9b597f1ca16843faece
 
 RUN curl -fsSL -o /tmp/nginx-tests.tar.gz \
     "https://github.com/nginx/nginx-tests/archive/${NGINX_TESTS_COMMIT}.tar.gz" \
@@ -57,11 +57,6 @@ RUN curl -fsSL -o /tmp/nginx-tests.tar.gz \
 
 COPY tests/nginx-tests-no-root.patch /src/tests/
 RUN patch -d /opt/nginx-tests -p1 < /src/tests/nginx-tests-no-root.patch
-
-# upstream nginx-tests cf2b5bf, needed since the CVE-2026-123640 backport;
-# drop it once NGINX_TESTS_COMMIT includes that commit
-COPY tests/nginx-tests-ssl-preread-fixture.patch /src/tests/
-RUN patch -d /opt/nginx-tests -p1 < /src/tests/nginx-tests-ssl-preread-fixture.patch
 
 COPY rootfs/build.sh /src/rootfs/build.sh
 COPY rootfs/patches /src/rootfs/patches
