@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The GitHub Release of release N (plan §7 step 5), after publish.sh and the release tag (revision.sh
-# published): made as a draft with the release notes (with changes.py's Compatibility and Security fixes
+# published): made as a draft with the release notes, the release's OpenVEX document (vex-<N>.json from
+# openvex.py, also attested on the public controller index: cosign attest --type openvex, once) (with changes.py's Compatibility and Security fixes
 # sections; the checkout needs the history back to the previous release) and the signed release manifest (release-<N>.json from
 # manifest.py, and its keyless Sigstore bundle release-<N>.json.sigstore.json, verified as the release
 # workflow's before the upload), and published only when both assets are on it. With immutable releases on,
@@ -10,7 +11,8 @@
 #
 #   github-release.sh RECORD N TAG CHART_VERSION CHART_DIGEST PUBLIC CHARTS
 #
-# Needs gh (GH_TOKEN with contents: write), cosign (keyless: the job's OIDC token), jq, python3, and
+# Needs gh (GH_TOKEN with contents: write), cosign (keyless: the job's OIDC token; logged in to the registry
+# with packages: write for the OpenVEX attestation), jq, python3, and
 # GITHUB_REPOSITORY, SIGNER (the release workflow's certificate identity) and VERIFY_ISSUER. Exit 0 ok,
 # 1 failed, 2 usage.
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
@@ -45,13 +47,23 @@ cosign sign-blob --yes --bundle "$M.sigstore.json" "$M" >/dev/null 2>&1 || die "
 cosign verify-blob --bundle "$M.sigstore.json" --certificate-identity "$SIGNER" \
   --certificate-oidc-issuer "$VERIFY_ISSUER" "$M" >/dev/null 2>&1 || die "the signature of $M does not verify as $SIGNER"
 echo "release-$N.json signed and verified"
+V="$W/vex-$N.json"
+"$HERE/openvex.py" "$RECORD" "$N" "$W/changes.json" "$PUBLIC" > "$V" || die "cannot make the OpenVEX document"
+ctrl="$PUBLIC/controller@$(jq -r .index_digest "$RECORD")"
+if cosign verify-attestation --type openvex --certificate-identity "$SIGNER" --certificate-oidc-issuer "$VERIFY_ISSUER" \
+     "$ctrl" >/dev/null 2>&1; then
+  echo "$ctrl has its OpenVEX attestation already"
+else
+  cosign attest --yes --type openvex --predicate "$V" "$ctrl" >/dev/null 2>&1 || die "cannot attest the OpenVEX document on $ctrl"
+  echo "OpenVEX ($(jq '.statements | length' "$V") statements) attested on $ctrl"
+fi
 
 gh release create "$TAG" -R "$R" --draft --verify-tag --title "$TAG" --notes-file "$W/notes.md" \
-  "$M" "$M.sigstore.json" >/dev/null || die "cannot create the draft of $TAG"
+  "$M" "$M.sigstore.json" "$V" >/dev/null || die "cannot create the draft of $TAG"
 id="$(releases | jq -r '[.[] | select(.draft)] | if length == 1 then .[0].id else empty end')"
 [[ "$id" =~ ^[0-9]+$ ]] || die "not one draft of $TAG after creating it"
 assets="$(gh api "repos/$R/releases/$id/assets" -q '[.[].name] | sort | join(" ")')"
-[ "$assets" = "release-$N.json release-$N.json.sigstore.json" ] || die "the draft of $TAG has the assets '$assets'"
+[ "$assets" = "release-$N.json release-$N.json.sigstore.json vex-$N.json" ] || die "the draft of $TAG has the assets '$assets'"
 gh api -X PATCH "repos/$R/releases/$id" -F draft=false >/dev/null || die "cannot publish the draft of $TAG"
 echo "published the GitHub Release $TAG: $(gh api "repos/$R/releases/$id" -q '"draft \(.draft), immutable \(.immutable)"')"
 exit

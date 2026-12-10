@@ -996,14 +996,18 @@ jobs:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
-      - name: the release tag and the GitHub Release, with its signed release manifest
+      - name: the release tag and the GitHub Release, with its signed release manifest and OpenVEX document
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          # the job's token (packages: write) for the OpenVEX attestation on the public controller
+          REGISTRY_TOKEN: ${{ github.token }}
           VERIFY_ISSUER: https://token.actions.githubusercontent.com
         run: |
           set -euo pipefail
           distribution/ci/app-git.sh "$APP_SLUG"
+          echo "$REGISTRY_TOKEN" | crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'crane auth logout ghcr.io || true' EXIT
           tag="$(distribution/release/revision.sh published origin "$N")"
           distribution/release/github-release.sh "$RUNNER_TEMP/record.json" "$N" "$tag" "$CHART_VERSION" "${CHART_REF##*@}" \
             "$PUBLIC" "$CHARTS"
