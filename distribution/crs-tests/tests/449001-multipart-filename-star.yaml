@@ -32,7 +32,7 @@ tests:
           log:
             expect_ids: [449001]
   - test_id: 9002
-    desc: "filename* alone, in capitals: blocked"
+    desc: "FILENAME* in capitals: libmodsecurity matches parameter names case-sensitively and fails the part (a multipart parse error), so 200002 and 200003 deny it before 449001 sees a part header"
     stages:
       - input:
           dest_addr: 127.0.0.1
@@ -54,7 +54,7 @@ tests:
             --boundary--
         output:
           log:
-            expect_ids: [449001]
+            expect_ids: [200002, 200003]
   - test_id: 9003
     desc: "a plain filename= upload passes (browsers send UTF-8 names there)"
     stages:
