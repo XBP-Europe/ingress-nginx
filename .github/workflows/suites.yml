@@ -148,3 +148,50 @@ jobs:
           path: distribution/nginx-tests/work
           retention-days: 14
           if-no-files-found: ignore
+
+  upgrade:
+    # a helm upgrade from the latest published release (its chart) to this build (the chart of the commit) in kind
+    # under HTTP/1.1, h2 and WebSocket traffic, two controller replicas: every request succeeds
+    # (smoke/upgrade-under-traffic.sh; NGF's NFR upgrade, KIC's upgrade_test.go)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # the chart build (build-chart.sh of HEAD) reads the tags
+          persist-credentials: false
+      - name: free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker system prune -af >/dev/null
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.images == 'staged' && 'staged' || 'images-amd64' }}
+          path: ${{ runner.temp }}/images
+      - name: the images
+        env:
+          IMAGES: ${{ inputs.images }}
+          GH_TOKEN: ${{ github.token }}
+        run: distribution/ci/suite-images.sh "$IMAGES" "$RUNNER_TEMP/images"
+      - name: tools
+        run: distribution/smoke/fetch-tools.sh distribution/smoke/bin
+      - name: upgrade under traffic
+        run: |
+          set -euo pipefail
+          from="$(distribution/smoke/bin/helm show chart oci://ghcr.io/xbp-europe/charts/ingress-nginx | sed -n 's/^version: //p')"
+          echo "from the latest published chart $from"
+          distribution/smoke/upgrade-under-traffic.sh "$from" "$(head -1 "$RUNNER_TEMP/images/images.txt")"
+      - name: results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: upgrade-results
+          path: |
+            distribution/smoke/work/upgrade-*/summary.txt
+            distribution/smoke/work/upgrade-*/*.log
+          retention-days: 14
+          if-no-files-found: ignore
+
