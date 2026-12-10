@@ -297,6 +297,16 @@ jobs:
       - name: log out
         if: always()
         run: crane auth logout ghcr.io
+      - name: staging is private
+        # a staged build its gate refuses is signed like a release: nobody may pull it without credentials
+        run: |
+          set -euo pipefail
+          r="$RUNNER_TEMP/staged/staged.json"
+          refs=("$(jq -r '.controller.repository + "@" + .controller.index' "$r")" "$(jq -r '.base.repository + "@" + .base.index' "$r")")
+          if [ "$(jq -r '.certgen.published_by_this_release // false' "$r")" = true ]; then
+            refs+=("$(jq -r '.certgen.repository + "@" + .certgen.index' "$r")")
+          fi
+          distribution/release/private.sh "${refs[@]}"
       - name: keep the staged record
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -474,6 +484,16 @@ jobs:
       - name: log out
         if: always()
         run: crane auth logout ghcr.io || true
+      - name: staging is private
+        # a staged build its gate refuses is signed like a release: nobody may pull it without credentials
+        run: |
+          set -euo pipefail
+          r="$RUNNER_TEMP/staged/staged.json"
+          refs=("$(jq -r '.controller.repository + "@" + .controller.index' "$r")" "$(jq -r '.base.repository + "@" + .base.index' "$r")")
+          if [ "$(jq -r '.certgen.published_by_this_release // false' "$r")" = true ]; then
+            refs+=("$(jq -r '.certgen.repository + "@" + .certgen.index' "$r")")
+          fi
+          distribution/release/private.sh "${refs[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: staged
@@ -913,6 +933,7 @@ jobs:
           "$C" check-order "$version" "$CHARTS/ingress-nginx"
           digest="$("$C" push "$rel" "$STAGING/charts")"
           ref="$STAGING/charts/ingress-nginx@$digest"
+          distribution/release/private.sh "$ref"
           distribution/release/chart-gate.sh "$r" "$ref" "$PUBLIC"
           mapfile -t images < <("$C" images "$rel")
           "$G" chart-predicate "$N" "$r" "$STAGING/charts/ingress-nginx" "$version" "$digest" "${images[@]}" > "$RUNNER_TEMP/chart.json"
