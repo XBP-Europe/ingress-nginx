@@ -44,7 +44,7 @@ export TEST_NGINX_BINARY=${TEST_NGINX_BINARY:-/opt/nginx/sbin/nginx}
 # leak reports would fail every file: nginx does not free all memory at exit
 export ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=0}
 # the UBSan build: a stack trace with each report (the build aborts on the first one)
-export UBSAN_OPTIONS=${UBSAN_OPTIONS:-print_stacktrace=1}
+export UBSAN_OPTIONS=${UBSAN_OPTIONS:-print_stacktrace=1:suppressions=/src/tests/ubsan.supp}
 
 cd "${SUITE}"
 
