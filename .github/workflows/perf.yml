@@ -86,7 +86,7 @@ jobs:
         run: |
           set -euo pipefail
           ROUNDS=2 distribution/perf/run-perf.sh "$RELEASE" "$NIGHTLY"
-          s="$(ls -d distribution/perf/work/*/ | tail -1)summary.md"
+          s="$(find distribution/perf/work -mindepth 2 -maxdepth 2 -name summary.md | sort | tail -1)"
           { echo "### perf: latest release vs main's nightly"; echo; cat "$s"; } >> "$GITHUB_STEP_SUMMARY"
       - name: results
         if: always()
