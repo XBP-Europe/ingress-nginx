@@ -8,6 +8,7 @@
 #     the moving tag is on 16;
 #   - publishing 16 again changes nothing;
 #   - publishing 17, which reuses 16's certgen, moves only the moving tag; 16's tags stay;
+#   - publishing 16 again after 17 (a recovery) leaves the moving tag on 17;
 #   - nothing is copied or tagged for a release whose gate or chart attestation does not hold on the staged
 #     digests: a record for 16 with 17's digests, a release 18 without a chart attestation;
 #   - the mirror (distribution/mirror/mirror.sh) of 16 and 17 into another path: copied, tagged, verified,
@@ -61,7 +62,7 @@ S="$H/staging"; P="$H/xbp-europe/ingress-nginx"; C="$H/xbp-europe/charts"
 VER="$(git -C "$REPO" show "$COMMIT:TAG" | tr -d '[:space:]')"; SHORT="${COMMIT:0:8}"
 
 image() { # REPO TAG ARCH [COMMIT] -> the digest of a throwaway linux/ARCH image
-  local label=(); [ -z "${4:-}" ] || label=(--label "org.opencontainers.image.revision=$4")
+  local label=(); [ -z "${4:-}" ] || label=(--label "org.opencontainers.image.revision=$4" --label "org.opencontainers.image.version=$VER-xbp.g${4:0:8}")
   echo "$1 $2 $3 $RANDOM" > p; tar -cf l.tar p
   crane append --insecure -f l.tar -t "$1:$2" >/dev/null 2>&1
   crane mutate --insecure "$1:$2" --set-platform "linux/$3" "${label[@]}" -t "$1:$2" >/dev/null 2>&1
@@ -146,6 +147,8 @@ case_ "17 reuses 16's certgen" expect-ok jq -e '.certgen.published_by_this_relea
 case_ "publishing 17" expect-ok publish b 17
 case_ "the moving tag moves to 17" expect-ok tag_is "$P/controller:$VER" "$B"
 case_ "16's tags stay" expect-ok tag_is "$P/controller:$VER-xbp.16" "$A"
+case_ "recovering 16 after 17" expect-ok publish a 16
+case_ "the moving tag stays on 17" expect-ok tag_is "$P/controller:$VER" "$B"
 jq --arg b "$B" --argjson p "$(jq .platform_digests "$T/b/record.json")" '.index_digest = $b | .platform_digests = $p' \
   "$T/a/record.json" > "$T/a/record-other.json"
 case_ "a record for 16 with 17's digests is refused: no chart attestation of 16 on them" expect-fail \
