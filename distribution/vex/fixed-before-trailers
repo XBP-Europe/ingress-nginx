@@ -1,0 +1,7 @@
+# Fixes made before the Xbp-Fixes: trailer existed: "<commit> <id>...". changes.py counts an id as fixed by a
+# release when its commit is in the release's range; from then on, a fix names its ids in Xbp-Fixes:. Ids a
+# commit only cites (CVE-2026-136269 of NGINX Gateway Fabric in bebd6c03b, CVE-2026-124680 and CVE-2026-125092
+# in e4fd40b4b) are not fixes of ours.
+15af2c775c11c1c3f803f3c7719fb3d503f1251b CVE-2026-137663 CVE-2026-141128 CVE-2026-141132 CVE-2026-141133 CVE-2026-141135 CVE-2026-141138
+9e753e863c79b4637c80e5a595ac52553933574e GHSA-6jvq-g3rh-vrh3
+3e33648a655cb9bae78d2fad55c3c16256b0796b GHSA-r97g-xfh2-h3jj

@@ -60,14 +60,21 @@ A="$(git rev-parse HEAD)"
 "$CH" "$R" 16 > "$T/c16.json"
 check "16, the first release: no previous release, no commits" jqe "$T/c16.json" 'd["previous"] is None and d["commits"] == 0 and d["security"] == []'
 
-git commit -q --allow-empty -m "fix(nginx): a fix" -m "Fixes CVE-2026-141128 and CVE-2026-137663."
+git commit -q --allow-empty -m "fix(nginx): a fix" -m "Fixes CVE-2026-141128; cites CVE-2026-137663." -m "Xbp-Fixes: CVE-2026-141128"
 git commit -q --allow-empty -m "fix(controller): another" -m "Advisory GHSA-2c3f-4g5h-6j7m; again CVE-2026-141128."
+ANOTHER="$(git rev-parse HEAD)"
+# fixes before the trailer existed: the commit in the range counts, one outside it (A, release 16's) does not
+mkdir -p distribution/vex
+printf '# test\n%s GHSA-2c3f-4g5h-6j7m\n%s CVE-2026-0002\n' "$ANOTHER" "$A" > distribution/vex/fixed-before-trailers
+git add distribution/vex; git commit -q -m "the fixes before the trailer"
 git commit -q --allow-empty -m "feat: a changed default" -m "Body." -m "Xbp-Patch: 0021
 Xbp-Compat: the default of some-setting is now off; set it to keep the old behaviour"
 B="$(git rev-parse HEAD)"; git push -q "$R" main
 [ "$(release "$B" build publish)" = 17 ]
 "$CH" "$R" 17 > "$T/c17.json"
-check "17: previous 16, three commits" jqe "$T/c17.json" 'd["previous"]["n"] == 16 and d["commits"] == 3'
+check "17: previous 16, four commits" jqe "$T/c17.json" 'd["previous"]["n"] == 16 and d["commits"] == 4'
+check "17: fixed by the trailer and by the file, not what is only named or outside the range" jqe "$T/c17.json" '
+  {f["id"]: len(f["commits"]) for f in d["fixed"]} == {"CVE-2026-141128": 1, "GHSA-2c3f-4g5h-6j7m": 1}'
 check "17: the CVE and GHSA ids, each with the commits naming it" jqe "$T/c17.json" '
   {s["id"]: len(s["commits"]) for s in d["security"]} == {"CVE-2026-137663": 1, "CVE-2026-141128": 2, "GHSA-2c3f-4g5h-6j7m": 1}'
 check "17: the Xbp-Compat note" jqe "$T/c17.json" '
@@ -111,6 +118,29 @@ git commit -q --allow-empty -m "fix: twenty-one"; C21="$(git rev-parse HEAD)"; g
 [ "$(release "$C21" build)" = 21 ]
 "$CH" "$R" 21 > "$T/c21.json"
 check "21 after the unpublished 20: previous 19, two commits" jqe "$T/c21.json" 'd["previous"]["n"] == 19 and d["commits"] == 2'
+
+# the OpenVEX document of 17 (openvex.py) from the changes, the accepted findings and their justifications
+cat > "$T/cu.sh" <<'CU'
+OSV_ACCEPTED="
+google/brotli CVE-2026-111497 decoder bug; only the encoder is compiled in — 2026-11-04
+"
+ADV_ACCEPTED="
+owasp-modsecurity/ModSecurity GHSA-5pww-8rfg-9crf filename* not inspected: rule 449001 blocks it — 2026-12-10
+"
+CU
+printf 'CVE-2026-111497 vulnerable_code_not_present\nGHSA-5pww-8rfg-9crf inline_mitigations_already_exist\n' > "$T/just"
+SOURCE_DATE_EPOCH=1797000000 python3 -I "$HERE/openvex.py" "$T/rec-notes.json" 17 "$T/c17.json" ghcr.io/x/ingress-nginx "$T/cu.sh" "$T/just" > "$T/vex.json"
+check "OpenVEX: two not_affected with justification and reason, two fixed, on every controller digest" jqe "$T/vex.json" '
+  (sorted((s["status"], s["vulnerability"]["name"]) for s in d["statements"]) == [("fixed", "CVE-2026-141128"),
+    ("fixed", "GHSA-2c3f-4g5h-6j7m"), ("not_affected", "CVE-2026-111497"), ("not_affected", "GHSA-5pww-8rfg-9crf")]
+  and all(len(s["products"]) == 3 for s in d["statements"])
+  and [s["impact_statement"] for s in d["statements"] if s["vulnerability"]["name"] == "CVE-2026-111497"] == ["decoder bug; only the encoder is compiled in"]
+  and d["timestamp"] == "2026-12-11T14:40:00Z" and d["@context"] == "https://openvex.dev/ns/v0.2.0")'
+check "OpenVEX: an accepted finding without a justification is refused" sh -c "
+  head -1 '$T/just' > '$T/just1' && ! python3 -I '$HERE/openvex.py' '$T/rec-notes.json' 17 '$T/c17.json' ghcr.io/x/ingress-nginx '$T/cu.sh' '$T/just1' >/dev/null 2>&1"
+
+check "this repository: every finding the daily check accepts has an OpenVEX justification" sh -c "
+  python3 -I '$HERE/openvex.py' '$T/rec-notes.json' 17 '$T/c17.json' ghcr.io/x/ingress-nginx >/dev/null"
 
 echo "$pass of $((pass + fail)) cases pass"
 [ "$fail" = 0 ]

@@ -72,7 +72,12 @@ def main(argv):
             f"  --certificate-oidc-issuer https://token.actions.githubusercontent.com release-{n}.json",
             "```", "",
             f"When the repository's immutable releases are on, GitHub attests this release too: "
-            f"`gh release verify controller-{v}-xbp.{n} -R {repo.split('/', 3)[-1]}`."]
+            f"`gh release verify controller-{v}-xbp.{n} -R {repo.split('/', 3)[-1]}`.", "",
+            "## OpenVEX", "",
+            f"`vex-{n}.json`, this release's asset and an attestation on the controller index (OpenVEX v0.2.0): the "
+            "vulnerabilities the controller is not affected by, with the reason, and those this release fixed. "
+            "Trivy reads the attestation:", "", "```sh",
+            f"trivy image --vex oci {public}/controller@{r['index_digest']}", "```"]
     print("\n".join(out))
     return 0
 
