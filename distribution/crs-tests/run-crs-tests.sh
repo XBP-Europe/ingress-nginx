@@ -28,8 +28,11 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(git -C "$HERE" rev-parse --show-toplevel)"
 COMMIT_REV=HEAD
-FTW_VERSION=2.3.0   # CRS v4.31.0 .github/workflows/test.yml GO_FTW_VERSION
-FTW_SHA256=f8824b8850afae31429a8eeaf3a8c1f5178c318180b254eb3cecb1084222c26b   # ftw_2.3.0_linux_amd64.tar.gz
+# The newer of the CRS release's go-ftw (v4.31.0's test.yml: 2.3.0) and CRS main's: since 2.6.0 go-ftw fails on a
+# test file it cannot parse instead of skipping it (CRS #4885), and the run below also checks the test count.
+# renovate: datasource=github-releases depName=coreruleset/go-ftw
+FTW_VERSION=v2.7.0
+FTW_SHA256=c2dfdbe87b3aa6d939a8718c7630deeee6b437b442acd82b4b5b2421fdaacbe8   # ftw_2.7.0_linux_amd64.tar.gz (the release's ftw-checksums.txt)
 ALBEDO=ghcr.io/coreruleset/albedo:0.3.0@sha256:843ed01d28f48b594dcc0278ea9403175a0bf40ec065432040b796f589e89507
 # only runs the static ftw binary in the nginx container's network namespace
 RUNNER=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
@@ -80,7 +83,7 @@ cp "$HERE"/tests/*.yaml "$OUT/crs/tests/regression/tests/XBP-EUROPE/"
 FTW="$HERE/work/bin/ftw-$FTW_VERSION"
 if [ ! -x "$FTW" ]; then
   curl -fsSL -o "$HERE/work/bin/ftw.tar.gz" \
-    "https://github.com/coreruleset/go-ftw/releases/download/v$FTW_VERSION/ftw_${FTW_VERSION}_linux_amd64.tar.gz"
+    "https://github.com/coreruleset/go-ftw/releases/download/$FTW_VERSION/ftw_${FTW_VERSION#v}_linux_amd64.tar.gz"
   echo "$FTW_SHA256  $HERE/work/bin/ftw.tar.gz" | sha256sum -c --quiet - || { echo "go-ftw checksum mismatch" >&2; exit 1; }
   tar -xzf "$HERE/work/bin/ftw.tar.gz" -C "$HERE/work/bin" ftw && mv "$HERE/work/bin/ftw" "$FTW" && rm "$HERE/work/bin/ftw.tar.gz"
 fi
@@ -162,8 +165,15 @@ ftw run -d /tests/regression/tests --log-file /logs/error.log \
   --overrides /tests/regression/nginx-overrides.yaml --show-failures-only ${FTW_ARGS:-} > "$OUT/ftw.log" 2>&1
 rc=$?
 set -e
+# every test ran: a test file go-ftw cannot read must not shrink the suite unnoticed (go-ftw before 2.6.0 skipped
+# such files silently); without FTW_ARGS the total must be the number of test_ids in the test files
+expected="$(grep -rhE '^[[:space:]]*- test_id:' "$OUT/crs/tests/regression/tests" | wc -l)"
+ran="$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/ftw.log" | grep -aoE 'run [0-9]+ total tests' | grep -oE '[0-9]+' | tail -1)"
+if [ -z "${FTW_ARGS:-}" ] && [ "${ran:-0}" != "$expected" ]; then
+  echo "ERROR: go-ftw ran ${ran:-no} tests, the test files have $expected" >&2; rc=1
+fi
 {
-  echo "image=$IMAGE commit=${COMMIT:0:8} crs=$CRS_VERSION ($CRS_COMMIT) go-ftw=$FTW_VERSION prod-limits=$PROD_LIMITS${EXTRA_MODSEC:+ extra='$EXTRA_MODSEC'} ftw-exit=$rc time=$(( $(date +%s) - start ))s"
+  echo "image=$IMAGE commit=${COMMIT:0:8} crs=$CRS_VERSION ($CRS_COMMIT) go-ftw=$FTW_VERSION tests=${ran:-?}/$expected prod-limits=$PROD_LIMITS${EXTRA_MODSEC:+ extra='$EXTRA_MODSEC'} ftw-exit=$rc time=$(( $(date +%s) - start ))s"
   sed 's/\x1b\[[0-9;]*m//g' "$OUT/ftw.log" | grep -aiE 'run [0-9]+ total tests|skipped|passed|failed|ignored|forced' | tail -8 || true
   echo "PCRE limit errors in the error log: $(grep -ac 'PCRE limits exceeded\|MSC_PCRE_LIMITS_EXCEEDED' "$OUT/logs/error.log" || true)"
 } | tee "$OUT/summary.txt"
