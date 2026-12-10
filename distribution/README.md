@@ -92,6 +92,7 @@ Each script's header has its options; results go to the script's `work/` directo
 | `smoke/kind-smoke.sh IMAGE` | the chart with this overlay in kind, the synthetic inputs in `smoke/inputs/`; routing, headers, cookies, GeoIP, ModSecurity, client certificates, reloads, a rejected snippet, recovery, and the checks of our controller changes; the generated `nginx.conf` must equal `smoke/snapshots/nginx.conf` (`UPDATE_SNAPSHOT=1` after a reviewed change) | kind, kubectl, helm (`smoke/fetch-tools.sh DIR` fetches pinned ones) |
 | `smoke/nginx-t-snapshot.sh IMAGE` | `nginx -t` on the snapshot in the image, no cluster (step 6 of the build) | Docker |
 | `e2e/run-e2e.sh CONTROLLER BASE` | the repository's e2e suite (`test/e2e`) in kind; passes only when exactly the tests in `e2e/known-failures.txt` fail | kind |
+| `image-manifest.sh` | the controller image as intended: nginx's configure flags and modules exactly as the commit's `build.sh`, hardening flags, OpenSSL 3, user www-data (UID 101), `cap_net_bind_service` on exactly the controller, nginx and dumb-init, no setuid/setgid or world-writable file; run by the build and by the refresh's checks | Docker, python3 |
 | `nginx-tests/run-nginx-tests.sh` | nginx's own test suite against the commit's nginx and patch series, built with AddressSanitizer | Docker |
 | `go-tests/run-go-tests.sh` | the Go unit tests (`make test`: every package but the e2e suite, with envtest) | Docker |
 | `lua-tests/run-lua-tests.sh` | the Lua unit tests (`rootfs/etc/nginx/lua/test`) | Docker |
