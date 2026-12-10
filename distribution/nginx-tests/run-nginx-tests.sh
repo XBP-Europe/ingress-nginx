@@ -18,6 +18,12 @@
 #                                  patches; the harness's own t/harness.t is left out (it expects 00 applied)
 #                       pristine   stock nginx of the same version, no series (the negative control)
 #   --suite COMMIT      nginx-tests commit instead of the harness's pin (full sha; e.g. newer tests)
+#   --mode M            run the suite with M, repeatable (one image, one run per mode)       [plain]
+#                       plain      the configurations as written
+#                       aio        TEST_NGINX_GLOBALS_HTTP="aio on; directio 0; tcp_nopush on;" (file AIO, amd64)
+#                       aio-write  TEST_NGINX_GLOBALS_HTTP="aio threads; aio_write on;" (thread pools)
+#                       aio and aio-write are nginx's own CI reruns: file reads and temp-file writes through
+#                       the AIO paths, which the plain run never takes
 #   JOBS=N              parallel test files (the harness caps at 16: more collide on ports)
 #   KEEP=1              keep the build context (staged rootfs) and the image; default: logs only
 #
@@ -27,7 +33,7 @@
 # or alias are skipped on the patched build (00_drop-alias-root.patch removes both directives); keep-root
 # runs them against the rest of the series.
 # Own Test::Nginx files go into distribution/nginx-tests/t/ and run with the harness's t/.
-# Exit: the test run's exit code. Log and summary: distribution/nginx-tests/work/g<commit>-<flavor>-<time>/.
+# Exit: 0 when every mode passed, else a failed run's exit code. Logs and summary: distribution/nginx-tests/work/g<commit>-<flavor>-<time>/.
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
    # script made it execute shifted code
 set -euo pipefail
@@ -36,12 +42,14 @@ REPO="$(git -C "$HERE" rev-parse --show-toplevel)"
 COMMIT_REV=HEAD
 FLAVOR=patched
 SUITE=""
-usage() { sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+MODES=()
+usage() { sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --commit) COMMIT_REV="$2"; shift 2 ;;
     --flavor) FLAVOR="$2"; shift 2 ;;
     --suite) SUITE="$2"; shift 2 ;;
+    --mode) MODES+=("$2"); shift 2 ;;
     -h|--help) usage ;;
     --*) echo "unknown option $1" >&2; usage ;;
     *) break ;;
@@ -50,6 +58,14 @@ done
 COMMIT="$(git -C "$REPO" rev-parse -q --verify "$COMMIT_REV^{commit}")" || { echo "--commit $COMMIT_REV is no commit of $REPO" >&2; exit 2; }
 SHORT="${COMMIT:0:8}"
 case "$FLAVOR" in patched|keep-root|pristine) ;; *) echo "--flavor must be patched, keep-root or pristine" >&2; exit 2 ;; esac
+[ ${#MODES[@]} -gt 0 ] || MODES=(plain)
+for m in "${MODES[@]}"; do
+  case "$m" in
+    plain|aio-write) ;;
+    aio) [ "$(uname -m)" = x86_64 ] || { echo "--mode aio needs --with-file-aio, which the harness adds on amd64 only" >&2; exit 2; } ;;
+    *) echo "--mode must be plain, aio or aio-write" >&2; exit 2 ;;
+  esac
+done
 [ -z "$SUITE" ] || [[ "$SUITE" =~ ^[0-9a-f]{40}$ ]] || { echo "--suite needs a full commit sha" >&2; exit 2; }
 [ "$(uname -m)" = x86_64 ] || echo "note: $(uname -m) host; the harness was measured on amd64 only" >&2
 git -C "$REPO" cat-file -e "$COMMIT:images/nginx/tests/Dockerfile" 2>/dev/null ||
@@ -58,7 +74,7 @@ git -C "$REPO" cat-file -e "$COMMIT:images/nginx/tests/Dockerfile" 2>/dev/null |
 OUT="$HERE/work/g$SHORT-$FLAVOR-$(date +%Y%m%dT%H%M%S)"
 CTX="$OUT/context"
 mkdir -p "$CTX"
-echo "==> commit $COMMIT ($COMMIT_REV), flavor $FLAVOR; output $OUT"
+echo "==> commit $COMMIT ($COMMIT_REV), flavor $FLAVOR, modes ${MODES[*]}; output $OUT"
 
 git -C "$REPO" archive "$COMMIT" images/nginx/rootfs images/nginx/tests | tar -x -C "$CTX" --strip-components=2
 shopt -s nullglob
@@ -95,20 +111,33 @@ docker build --progress=plain -f "$CTX/tests/Dockerfile" "${build_args[@]}" -t "
 built=$(date +%s)
 echo "image $IMAGE built in $((built - start)) s"
 [ "${KEEP:-0}" = 1 ] || rm -rf "$CTX"
-set +e
-docker run --rm ${JOBS:+-e JOBS="$JOBS"} "$IMAGE" "$@" > "$OUT/test.log" 2>&1
-rc=$?
-set -e
-end=$(date +%s)
+rc=0
+{ echo "commit=$COMMIT ref=$COMMIT_REV flavor=$FLAVOR nginx=$version suite=${SUITE:-harness pin} image=$IMAGE"
+  echo "build=$((built - start))s"; } | tee "$OUT/summary.txt"
+for mode in "${MODES[@]}"; do
+  # the plain run's log keeps its old name, test.log
+  log="$OUT/test.log"; [ "$mode" = plain ] || log="$OUT/test-$mode.log"
+  env_args=(${JOBS:+-e "JOBS=$JOBS"})
+  case "$mode" in
+    aio) env_args+=(-e "TEST_NGINX_GLOBALS_HTTP=aio on; directio 0; tcp_nopush on;") ;;
+    aio-write) env_args+=(-e "TEST_NGINX_GLOBALS_HTTP=aio threads; aio_write on;") ;;
+  esac
+  t0=$(date +%s)
+  set +e
+  docker run --rm "${env_args[@]}" "$IMAGE" "$@" > "$log" 2>&1
+  mrc=$?
+  set -e
+  [ "$mrc" = 0 ] || rc="$mrc"
+  {
+    echo "--- mode $mode: test=$(( $(date +%s) - t0 ))s exit=$mrc log=$(basename "$log")"
+    # "|| true": a grep without a match exits 1, and with set -e + pipefail that was the script's exit
+    # status on every passing run (both flavors "Result: PASS", the CI step failed)
+    grep -E '^(nginx version|running [0-9]+ files|Files=|Result:)' "$log" || true
+    echo "skipped files: $(grep -cE '^skip ' "$log" || true)"
+    grep -E 'ERROR: AddressSanitizer|^t?[^ ]*\.t +\.\. +(Failed|Dubious)|Failed tests:' "$log" | head -40 || true
+  } | tee -a "$OUT/summary.txt"
+done
 [ "${KEEP:-0}" = 1 ] || docker rmi -f "$IMAGE" >/dev/null 2>&1 || true
-{
-  echo "commit=$COMMIT ref=$COMMIT_REV flavor=$FLAVOR nginx=$version suite=${SUITE:-harness pin} image=$IMAGE"
-  echo "build=$((built - start))s test=$((end - built))s exit=$rc"
-  # "|| true": a grep without a match exits 1, and with set -e + pipefail that was the script's exit status
-  # on every passing run (both flavors "Result: PASS", the CI step failed)
-  grep -E '^(nginx version|running [0-9]+ files|Files=|Result:)' "$OUT/test.log" || true
-  echo "skipped files: $(grep -cE '^skip ' "$OUT/test.log" || true)"
-  grep -E 'ERROR: AddressSanitizer|^t?[^ ]*\.t +\.\. +(Failed|Dubious)|Failed tests:' "$OUT/test.log" | head -40 || true
-} | tee "$OUT/summary.txt"
+echo "exit=$rc" | tee -a "$OUT/summary.txt"
 exit "$rc"
 }
