@@ -51,7 +51,8 @@ case "${FLAVOR}" in
 esac
 case "${SANITIZER}" in
   asan) SAN_FLAGS="-fsanitize=address" ;;
-  ubsan) SAN_FLAGS="-fsanitize=undefined -fno-sanitize-recover=undefined" ;;
+  # two checks recoverable, for the suppressions of stock nginx in ubsan.supp; every other check aborts
+  ubsan) SAN_FLAGS="-fsanitize=undefined -fno-sanitize-recover=undefined -fsanitize-recover=nonnull-attribute,pointer-overflow" ;;
   *) echo "SANITIZER must be asan or ubsan, not '${SANITIZER}'" >&2; exit 2 ;;
 esac
 
