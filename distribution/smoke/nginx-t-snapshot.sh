@@ -8,7 +8,9 @@
 #   DOCKER_PLATFORM=linux/arm64 smoke/nginx-t-snapshot.sh IMAGE   an image of another architecture (QEMU)
 #
 # The snapshot is normalized (smoke/kind-smoke.sh normalize_conf); the placeholders get valid values back,
-# and the one file the controller writes at runtime (its default fake certificate) is generated. Limits:
+# and the files the controller writes at runtime are generated (its default fake certificate, and the TLS
+# credentials of the dynamic configuration's sockets in /tmp/nginx/configuration: a throwaway self-signed
+# certificate as server certificate and client CA, which is all nginx -t loads). Limits:
 # nginx -t does not run Lua and does not bind the listen ports; the snapshot is what the *current* template
 # renders — a template change shows up in the kind smoke test, not here.
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
@@ -32,6 +34,10 @@ out="$(docker run --rm ${DOCKER_PLATFORM:+--platform "$DOCKER_PLATFORM"} --entry
   openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=Kubernetes Ingress Controller Fake Certificate" \
     -keyout /tmp/k.pem -out /tmp/c.pem 2>/dev/null
   cat /tmp/c.pem /tmp/k.pem > /etc/ingress-controller/ssl/default-fake-certificate.pem
+  mkdir -p -m 0700 /tmp/nginx/configuration
+  openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=localhost" \
+    -keyout /tmp/nginx/configuration/server.key -out /tmp/nginx/configuration/server.crt 2>/dev/null
+  cp /tmp/nginx/configuration/server.crt /tmp/nginx/configuration/ca.crt
   nginx -t -c /check/nginx.conf 2>&1' 2>&1)" && rc=0 || rc=$?
 echo "$out" | grep -vE '^\s*$' | sed 's/^/  /'
 if [ "$rc" != 0 ] || ! grep -q 'test is successful' <<<"$out"; then
