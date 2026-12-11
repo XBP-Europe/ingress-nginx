@@ -30,6 +30,11 @@
 #     nginx's own CI, and Test::Nginx fails a test file on any sanitizer
 #     report in its log,
 #   - FLAVOR=pristine skips the patch stack, to compare with stock nginx,
+#   - MODSECURITY=1 (the default) also builds libmodsecurity at build.sh's pinned
+#     commit (with its libinjection pin; without Lua; instrumented with the same
+#     sanitizer), runs its `make check` (MODSECURITY_CHECK=0 skips it), and builds
+#     ModSecurity-nginx (build.sh's pinned tarball) as a dynamic module, as in the
+#     image; run.sh runs the connector's own tests with it (load_module),
 #   - SANITIZER=ubsan builds with UndefinedBehaviorSanitizer instead of
 #     AddressSanitizer (-fsanitize=undefined without the alignment check; a
 #     report is logged and the process continues, and Test::Nginx fails the
@@ -44,6 +49,8 @@ ROOTFS=${ROOTFS:-/src/rootfs}
 PREFIX=${PREFIX:-/opt/nginx}
 FLAVOR=${FLAVOR:-patched}
 SANITIZER=${SANITIZER:-asan}
+MODSECURITY=${MODSECURITY:-1}
+MODSECURITY_CHECK=${MODSECURITY_CHECK:-1}
 BUILD_SH="${ROOTFS}/build.sh"
 
 case "${FLAVOR}" in
@@ -86,6 +93,60 @@ echo "${NGINX_SHA256}  nginx.tar.gz" | sha256sum -c -
 tar -xzf nginx.tar.gz
 cd "nginx-${NGINX_VERSION}"
 
+# libmodsecurity and its nginx connector, as build.sh pins them
+MOD_ARGS=()
+MOD_LD=""
+if [[ "${MODSECURITY}" == 1 ]]; then
+  lib_tag=$(sed -n 's/^export MODSECURITY_LIB_VERSION=//p' "${BUILD_SH}")
+  lib_commit=$(sed -n 's/^export MODSECURITY_LIB_COMMIT=//p' "${BUILD_SH}")
+  inj_tag=$(sed -n 's/^export MODSECURITY_LIBINJECTION_TAG=//p' "${BUILD_SH}")
+  inj_commit=$(sed -n 's/^export MODSECURITY_LIBINJECTION_COMMIT=//p' "${BUILD_SH}")
+  conn_ver=$(sed -n 's/^export MODSECURITY_VERSION=//p' "${BUILD_SH}")
+  conn_sha=$(awk '/^get_src / { h = $2; getline; if ($0 ~ /ModSecurity-nginx\/archive/) { print h; exit } }' "${BUILD_SH}")
+  for v in lib_tag lib_commit inj_tag inj_commit conn_ver conn_sha; do
+    [[ -n "${!v}" ]] || { echo "could not read ${v} from ${BUILD_SH}" >&2; exit 3; }
+  done
+  git clone -q -n https://github.com/owasp-modsecurity/ModSecurity "${BUILD_DIR}/ModSecurity"
+  (
+    cd "${BUILD_DIR}/ModSecurity"
+    git checkout -q "${lib_tag}"
+    [[ "$(git rev-parse HEAD)" == "${lib_commit}" ]] || { echo "ModSecurity ${lib_tag} is not ${lib_commit}" >&2; exit 12; }
+    git submodule update -q --init --recursive
+    git -C others/libinjection fetch -q origin "${inj_commit}" && git -C others/libinjection checkout -q "${inj_commit}"
+    [[ "$(git -C others/libinjection rev-parse HEAD)" == "${inj_commit}" ]] || exit 12
+    sed -i '/^libinjection_la_CFLAGS = -D LIBINJECTION_VERSION=/d' others/Makefile.am
+    grep -q "\"${inj_tag#v}\"" others/libinjection/src/libinjection_sqli.c || exit 12
+    sh build.sh > /dev/null
+    ./configure --with-pcre --without-lua --disable-doxygen-doc --disable-doxygen-html --disable-examples \
+      CFLAGS="-g -O1 -fno-omit-frame-pointer ${SAN_FLAGS}" CXXFLAGS="-g -O1 -fno-omit-frame-pointer ${SAN_FLAGS}" \
+      LDFLAGS="${SAN_FLAGS}" > /dev/null
+    make -j"$(nproc)" > /dev/null
+    make install > /dev/null
+    if [[ "${MODSECURITY_CHECK}" == 1 ]]; then
+      # leaks are not what this checks (libmodsecurity's unit tests do not free everything)
+      ASAN_OPTIONS=detect_leaks=0 make -j"$(nproc)" check > "${PREFIX}-modsecurity-check.log" 2>&1 ||
+        { tail -60 "${PREFIX}-modsecurity-check.log"; echo "libmodsecurity make check failed" >&2; exit 13; }
+      grep -E '^# (TOTAL|PASS|FAIL|ERROR|XFAIL|SKIP):' "${PREFIX}-modsecurity-check.log" || true
+      # UBSan reports and goes on (-fsanitize-recover), so a test with a report still passes: a report anywhere
+      # fails the check (the test harness keeps each test's output in a .log of its own)
+      ub="$(grep -rh --include='*.log' 'runtime error:' . "${PREFIX}-modsecurity-check.log" 2>/dev/null |
+        sed -E 's/0x[0-9a-f]+/ADDR/g' | sort | uniq -c | sort -rn || true)"
+      if [[ -n "${ub}" ]]; then
+        echo "${ub}" | head -20; echo "libmodsecurity make check: undefined behaviour reported" >&2; exit 13
+      fi
+    fi
+  )
+  curl -fsSL -o "${BUILD_DIR}/connector.tar.gz" "https://github.com/owasp-modsecurity/ModSecurity-nginx/archive/${conn_ver}.tar.gz"
+  echo "${conn_sha}  ${BUILD_DIR}/connector.tar.gz" | sha256sum -c -
+  mkdir -p "${BUILD_DIR}/ModSecurity-nginx" /opt/modsecurity-tests
+  tar -xzf "${BUILD_DIR}/connector.tar.gz" -C "${BUILD_DIR}/ModSecurity-nginx" --strip-components=1
+  cp "${BUILD_DIR}"/ModSecurity-nginx/tests/modsecurity*.t /opt/modsecurity-tests/
+  MOD_ARGS=(--add-dynamic-module="${BUILD_DIR}/ModSecurity-nginx")
+  # libstdc++ loaded at startup: ASan's __cxa_throw interceptor binds when the process starts, and a C nginx
+  # that gets C++ (libmodsecurity) only with the module fails its CHECK on the first exception
+  MOD_LD="-Wl,--no-as-needed -lstdc++ -Wl,--as-needed"
+fi
+
 applied=0
 if [[ "${FLAVOR}" == "patched" ]]; then
   # same order and -p rule as the patch loop in build.sh
@@ -120,13 +181,15 @@ fi
   --prefix="${PREFIX}" \
   ${WITH_FLAGS} \
   ${WITHOUT_FLAGS} \
+  "${MOD_ARGS[@]}" \
   --with-cc-opt="-g -O1 -fno-omit-frame-pointer ${SAN_FLAGS} -DNGX_DEBUG_PALLOC=1 -DNGX_DEBUG_MALLOC=1 -Wno-error" \
-  --with-ld-opt="${SAN_FLAGS}${UBSAN_OPTS_OBJ:+ ${UBSAN_OPTS_OBJ}}"
+  --with-ld-opt="${SAN_FLAGS}${UBSAN_OPTS_OBJ:+ ${UBSAN_OPTS_OBJ}} -Wl,-rpath,/usr/local/modsecurity/lib ${MOD_LD}"
 
 make -j"$(nproc)"
+[[ "${MODSECURITY}" != 1 ]] || make -j"$(nproc)" modules
 make install
 
-printf 'version=%s\nflavor=%s\nsanitizer=%s\npatches=%s\n' "${NGINX_VERSION}" "${FLAVOR}" "${SANITIZER}" "${applied}" \
+printf 'version=%s\nflavor=%s\nsanitizer=%s\npatches=%s\nmodsecurity=%s\n' "${NGINX_VERSION}" "${FLAVOR}" "${SANITIZER}" "${applied}" "${MODSECURITY}" \
   > "${PREFIX}/build-info"
 cat "${PREFIX}/build-info"
 "${PREFIX}/sbin/nginx" -V
