@@ -1,9 +1,17 @@
-# UndefinedBehaviorSanitizer suppressions for the ubsan build (build-nginx.sh SANITIZER=ubsan): undefined
-# behaviour in stock nginx 1.31.11, in code our patch series does not touch, that nginx's own CI (ASan only)
-# does not report. Each line suppresses one check in one function; these two checks are built recoverable
-# (-fsanitize-recover), every other one aborts. A report of these checks anywhere else still fails the test.
+# UndefinedBehaviorSanitizer suppressions for the ubsan build (build-nginx.sh SANITIZER=ubsan, which builds
+# them into the binary: __ubsan_default_options): undefined behaviour in stock nginx 1.31.11, in code our
+# patch series does not touch, that nginx's own CI (ASan only) does not report. Each line suppresses one
+# check in one function; a report of a check anywhere else still fails the test file
+# (nginx-tests-sanitizer-check.patch). The alignment check is off altogether (build-nginx.sh).
 #
-# ngx_sprintf_str: ngx_cpymem(buf, src, len) with src NULL and len 0 (an empty ngx_str_t), memcpy(dst, NULL, 0)
+# memcpy(dst, NULL, 0): ngx_cpymem/ngx_copy of an empty value (data NULL, len 0)
 nonnull-attribute:ngx_sprintf_str
+nonnull-attribute:ngx_http_variable_request_body
+nonnull-attribute:ngx_http_script_copy_var_code
 # ngx_http_script_add_code: *p += (u_char *) codes->elts - elts with *p NULL, after the array grew
 pointer-overflow:ngx_http_script_add_code
+# least_time (new in nginx 1.29.x, not used by the controller): rt >>= (now - peer->checked) /
+# (peer->fail_timeout + 1) shifts by 64 or more once a peer has not been checked for long enough; x86
+# masks the count, so rt is not decayed to 0 as meant. A bug of nginx's, reported upstream if confirmed.
+shift-exponent:ngx_http_upstream_least_time_eta
+shift-exponent:ngx_stream_upstream_least_time_eta
