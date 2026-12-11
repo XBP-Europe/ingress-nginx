@@ -9,6 +9,7 @@
 pointer-overflow:ngx_http_script_add_code
 # least_time (new in nginx 1.29.x, not used by the controller): rt >>= (now - peer->checked) /
 # (peer->fail_timeout + 1) shifts by 64 or more once a peer has not been checked for long enough; x86
-# masks the count, so rt is not decayed to 0 as meant. A bug of nginx's, reported upstream if confirmed.
+# masks the count, so rt is not decayed to 0 as meant. Reported as nginx/nginx#1675, fixed by nginx/nginx#1679
+# (open; check-updates.sh watches it).
 shift-exponent:ngx_http_upstream_least_time_eta
 shift-exponent:ngx_stream_upstream_least_time_eta
