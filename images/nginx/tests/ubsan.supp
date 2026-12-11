@@ -2,15 +2,9 @@
 # them into the binary: __ubsan_default_options): undefined behaviour in stock nginx 1.31.11, in code our
 # patch series does not touch, that nginx's own CI (ASan only) does not report. Each line suppresses one
 # check in one function; a report of a check anywhere else still fails the test file
-# (nginx-tests-sanitizer-check.patch). The alignment check is off altogether (build-nginx.sh).
+# (nginx-tests-sanitizer-check.patch). The alignment and nonnull-attribute checks are off altogether
+# (build-nginx.sh).
 #
-# memcpy(dst, NULL, 0): ngx_cpymem/ngx_copy of an empty value (data NULL, len 0)
-nonnull-attribute:ngx_sprintf_str
-nonnull-attribute:ngx_http_variable_request_body
-nonnull-attribute:ngx_http_script_copy_var_code
-nonnull-attribute:ngx_http_file_cache_set_header
-nonnull-attribute:ngx_http_proxy_create_request
-nonnull-attribute:ngx_resolver_dup
 # ngx_http_script_add_code: *p += (u_char *) codes->elts - elts with *p NULL, after the array grew
 pointer-overflow:ngx_http_script_add_code
 # least_time (new in nginx 1.29.x, not used by the controller): rt >>= (now - peer->checked) /

@@ -110,7 +110,8 @@ echo "re-running the failed files once, verbosely, each followed by its error.lo
 rerun=$(mktemp)
 rc=0
 TEST_NGINX_CATLOG=1 prove -v -I "${SUITE}/lib" --statefile="${state}" --state=failed > "${rerun}" 2>&1 || rc=$?
-grep -vE '^[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9:]{8} \[debug\] ' "${rerun}"
+# -a: an error log can hold binary bytes, and grep then printed only "binary file matches"
+grep -avE '^[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9:]{8} \[debug\] ' "${rerun}"
 # a bailout in the first run records no failed file: a rerun of no file must not pass
 if grep -q '^Files=0,' "${rerun}"; then
   echo "the rerun ran no file: the first run stopped early" >&2

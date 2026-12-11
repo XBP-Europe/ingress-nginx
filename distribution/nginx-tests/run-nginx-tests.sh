@@ -136,15 +136,16 @@ for mode in "${MODES[@]}"; do
   [ "$mrc" = 0 ] || rc="$mrc"
   {
     echo "--- mode $mode: test=$(( $(date +%s) - t0 ))s exit=$mrc log=$(basename "$log")"
-    # "|| true": a grep without a match exits 1, and with set -e + pipefail that was the script's exit
-    # status on every passing run (both flavors "Result: PASS", the CI step failed)
-    grep -E '^(nginx version|running [0-9]+ files|Files=|Result:)' "$log" || true
-    echo "skipped files: $(grep -cE '^skip ' "$log" || true)"
-    grep -E 'ERROR: AddressSanitizer|runtime error:|SUMMARY: UndefinedBehaviorSanitizer|^t?[^ ]*\.t +\.\. +(Failed|Dubious)|Failed tests:' "$log" | head -40 || true
+    # -a: the logs can hold binary bytes (the error logs of the rerun). "|| true": a grep without a match
+    # exits 1, and with set -e + pipefail that was the script's exit status on every passing run (both
+    # flavors "Result: PASS", the CI step failed)
+    grep -aE '^(nginx version|running [0-9]+ files|Files=|Result:)' "$log" || true
+    echo "skipped files: $(grep -acE '^skip ' "$log" || true)"
+    grep -aE 'ERROR: AddressSanitizer|runtime error:|SUMMARY: UndefinedBehaviorSanitizer|^t?[^ ]*\.t +\.\. +(Failed|Dubious)|Failed tests:' "$log" | head -40 || true
     # how workers ended, from the rerun's error logs: a sanitizer that halts exits with code 1, which nginx
     # logs as a notice, not an alert ("no alerts" passes)
-    echo "worker exits in the rerun: $(grep -cE 'process [0-9]+ exited (with code [1-9]|on signal)' "$log" || true)"
-    grep -E 'process [0-9]+ exited (with code [1-9]|on signal)|Sanitizer' "$log" | sed -E 's/^[0-9/: ]+//; s/[0-9]+#[0-9]+/N#N/; s/process [0-9]+/process N/' |
+    echo "worker exits in the rerun: $(grep -acE 'process [0-9]+ exited (with code [1-9]|on signal)' "$log" || true)"
+    grep -aE 'process [0-9]+ exited (with code [1-9]|on signal)|Sanitizer' "$log" | sed -E 's/^[0-9/: ]+//; s/[0-9]+#[0-9]+/N#N/; s/process [0-9]+/process N/' |
       sort | uniq -c | sort -rn | head -10 || true
   } | tee -a "$OUT/summary.txt"
 done

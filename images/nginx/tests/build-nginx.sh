@@ -53,10 +53,12 @@ esac
 case "${SANITIZER}" in
   asan) SAN_FLAGS="-fsanitize=address" ;;
   # every check reports and continues (a report fails the test file: nginx-tests-sanitizer-check.patch), so one
-  # report does not end the worker and hide the rest; without the alignment check: nginx reads and writes
-  # integers unaligned on purpose where the CPU allows it (NGX_HAVE_NONALIGNED on x86: ngx_str3_cmp,
-  # ngx_http_v2_write_uint32, ngx_quic_parse_uint32)
-  ubsan) SAN_FLAGS="-fsanitize=undefined -fno-sanitize=alignment -fsanitize-recover=undefined" ;;
+  # report does not end the worker and hide the rest. Without two checks: alignment (nginx reads and writes
+  # integers unaligned on purpose where the CPU allows it, NGX_HAVE_NONALIGNED on x86: ngx_str3_cmp,
+  # ngx_http_v2_write_uint32, ngx_quic_parse_uint32) and nonnull-attribute (memcpy/memcmp of an empty
+  # string, NULL data and length 0, all over nginx: undefined before C2y, which defines it (N3322), and
+  # harmless; a NULL with a length crashes anyway)
+  ubsan) SAN_FLAGS="-fsanitize=undefined -fno-sanitize=alignment,nonnull-attribute -fsanitize-recover=undefined" ;;
   *) echo "SANITIZER must be asan or ubsan, not '${SANITIZER}'" >&2; exit 2 ;;
 esac
 
