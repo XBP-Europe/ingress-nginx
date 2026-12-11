@@ -32,7 +32,8 @@ There are three kinds of release:
 - **Build:** a new source commit, such as a fix or a new upstream base. Both images are built and checked on
   native amd64 and arm64 runners. A HIGH or CRITICAL vulnerability with a fix, or a Go vulnerability on a call
   path (govulncheck), fails the build. The gates are the smoke test in kind, the full e2e suite, the OWASP CRS
-  regression suite, nginx's own tests under AddressSanitizer and UndefinedBehaviorSanitizer, and the chart installed in kind from the release's
+  regression suite, nginx's own tests (with ModSecurity-nginx's and libmodsecurity's) under AddressSanitizer and
+  UndefinedBehaviorSanitizer, and the chart installed in kind from the release's
   digests.
 - **OS refresh:** weekly, when Alpine has updates for the released image or DB-IP has a newer GeoIP database.
   One layer is added to the released image, which is not rebuilt. A guard checks that this layer holds exactly
