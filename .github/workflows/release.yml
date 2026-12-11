@@ -5,8 +5,8 @@
 # So far it builds, stages and gates:
 #   - build and stage (plan §7 step 1): both architectures on native runners, built as a release
 #     (build-ingress-nginx.sh --revision release: the controller reports v<version>-xbp.g<commit>; the release
-#     number is reserved only after the gate, so no build contains it) and pushed by digest to the private
-#     staging packages; then the multi-arch indexes, an SBOM and a SLSA v1 provenance on every platform
+#     number is reserved only after the gate, so no build contains it) and pushed by digest to the staging
+#     packages (public: a staged build is not a release, VERIFY.md "Staging"); then the multi-arch indexes, an SBOM and a SLSA v1 provenance on every platform
 #     manifest and the signature on each index (distribution/release/stage.sh), verified as a release must
 #     verify (distribution/registry/registry.sh verify). Certgen goes the same way when its inputs changed
 #     (a new -p<hash> tag, build-certgen.sh); otherwise the release reuses the published certgen of that tag,
@@ -297,16 +297,6 @@ jobs:
       - name: log out
         if: always()
         run: crane auth logout ghcr.io
-      - name: staging is private
-        # a staged build its gate refuses is signed like a release: nobody may pull it without credentials
-        run: |
-          set -euo pipefail
-          r="$RUNNER_TEMP/staged/staged.json"
-          refs=("$(jq -r '.controller.repository + "@" + .controller.index' "$r")" "$(jq -r '.base.repository + "@" + .base.index' "$r")")
-          if [ "$(jq -r '.certgen.published_by_this_release // false' "$r")" = true ]; then
-            refs+=("$(jq -r '.certgen.repository + "@" + .certgen.index' "$r")")
-          fi
-          distribution/release/private.sh "${refs[@]}"
       - name: keep the staged record
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -484,16 +474,6 @@ jobs:
       - name: log out
         if: always()
         run: crane auth logout ghcr.io || true
-      - name: staging is private
-        # a staged build its gate refuses is signed like a release: nobody may pull it without credentials
-        run: |
-          set -euo pipefail
-          r="$RUNNER_TEMP/staged/staged.json"
-          refs=("$(jq -r '.controller.repository + "@" + .controller.index' "$r")" "$(jq -r '.base.repository + "@" + .base.index' "$r")")
-          if [ "$(jq -r '.certgen.published_by_this_release // false' "$r")" = true ]; then
-            refs+=("$(jq -r '.certgen.repository + "@" + .certgen.index' "$r")")
-          fi
-          distribution/release/private.sh "${refs[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: staged
@@ -933,7 +913,6 @@ jobs:
           "$C" check-order "$version" "$CHARTS/ingress-nginx"
           digest="$("$C" push "$rel" "$STAGING/charts")"
           ref="$STAGING/charts/ingress-nginx@$digest"
-          distribution/release/private.sh "$ref"
           distribution/release/chart-gate.sh "$r" "$ref" "$PUBLIC"
           mapfile -t images < <("$C" images "$rel")
           "$G" chart-predicate "$N" "$r" "$STAGING/charts/ingress-nginx" "$version" "$digest" "${images[@]}" > "$RUNNER_TEMP/chart.json"
