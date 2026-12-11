@@ -40,9 +40,10 @@ the controller it was tested with.
 
 Before its gate runs, a release's images are pushed to `ghcr.io/xbp-europe/ingress-nginx/staging/…`, and its
 chart to `ghcr.io/xbp-europe/ingress-nginx/staging/charts/ingress-nginx`. These packages are public: GitHub
-gives a package that a public repository's workflow creates the repository's visibility. A staged image is
-signed by `release.yml` like a release, also when its gate then refuses it, so a valid signature alone does not
-make an image a release. A release is what passed its gate and was published:
+gives a package that a public repository's workflow creates the repository's visibility. The release deletes
+them once it is published; a build whose gate refused it stays there until the next release is published. A
+staged image is signed by `release.yml` like a release, also when its gate then refuses it, so a valid
+signature alone does not make an image a release. A release is what passed its gate and was published:
 
 - the controller carries the gate attestation (above), which only a gate that passed adds;
 - the release record (the tag `xbp-rev/<N>`) and, from release 17, the signed manifest `release-<N>.json` on

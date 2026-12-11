@@ -6,7 +6,8 @@
 #   - build and stage (plan §7 step 1): both architectures on native runners, built as a release
 #     (build-ingress-nginx.sh --revision release: the controller reports v<version>-xbp.g<commit>; the release
 #     number is reserved only after the gate, so no build contains it) and pushed by digest to the staging
-#     packages (public: a staged build is not a release, VERIFY.md "Staging"); then the multi-arch indexes, an SBOM and a SLSA v1 provenance on every platform
+#     packages (public: a staged build is not a release, VERIFY.md "Staging"; deleted once the release is
+#     published, job staging-cleanup); then the multi-arch indexes, an SBOM and a SLSA v1 provenance on every platform
 #     manifest and the signature on each index (distribution/release/stage.sh), verified as a release must
 #     verify (distribution/registry/registry.sh verify). Certgen goes the same way when its inputs changed
 #     (a new -p<hash> tag, build-certgen.sh); otherwise the release reuses the published certgen of that tag,
@@ -992,9 +993,31 @@ jobs:
             "$PUBLIC" "$CHARTS"
           echo "### Published release $N: $tag" >> "$GITHUB_STEP_SUMMARY"
 
+  staging-cleanup:
+    # staging holds a release only until it is published, and a staged build is signed like a release (VERIFY.md
+    # "Staging"): the packages are deleted, unless a reserved N is still unpublished (its recovery needs them)
+    needs: publish
+    if: always() && needs.publish.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # admin on the staging packages, which this workflow created
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: delete the staging packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          distribution/release/delete-staging.sh origin "$STAGING" | tee -a "$GITHUB_STEP_SUMMARY"
+
   track-failure:
     needs: [ref, certgen-plan, build, stage, refresh-plan, refresh-build, refresh-stage, refresh-guard, chartonly-stage,
-            smoke, suites, provenance, gate, reserve, recover, chart, publish]
+            smoke, suites, provenance, gate, reserve, recover, chart, publish, staging-cleanup]
     # not for a dispatch on another branch, which ran nothing
     if: (failure() || cancelled()) && needs.ref.result == 'success'
     runs-on: ubuntu-24.04
