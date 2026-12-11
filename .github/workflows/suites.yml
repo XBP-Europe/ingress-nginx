@@ -1,6 +1,8 @@
 # The test suites that run after a build (plan §8), all on amd64: the repository's full e2e suite in kind
-# (no known failures), OWASP CRS's regression suite against the controller image, and nginx's own tests under
-# AddressSanitizer and UndefinedBehaviorSanitizer (built from the commit, not taken from an image). nightly.yml calls it on the images its
+# (no known failures), OWASP CRS's regression suite against the controller image, nginx's own tests (with
+# ModSecurity's) under AddressSanitizer and UndefinedBehaviorSanitizer and the Lua modules' own tests under
+# AddressSanitizer (built from the commit, not taken from an image), and the upgrade from the latest release
+# under traffic. nightly.yml calls it on the images its
 # build-verify run kept (images: artifact); release.yml calls it as part of the gate on the staged images
 # (images: staged: the digests of the run's staged record, pulled by digest with
 # distribution/release/stage.sh pull), so a release passes exactly the nightly's suites.
