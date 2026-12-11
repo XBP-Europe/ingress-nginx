@@ -132,7 +132,8 @@ jobs:
 
   nginx-tests:
     # nginx's own tests against the commit's nginx and patch series, once built with AddressSanitizer and once
-    # with UndefinedBehaviorSanitizer (a report fails its test file)
+    # with UndefinedBehaviorSanitizer (a report fails its test file); with ModSecurity-nginx's own tests and
+    # libmodsecurity's make check under the same sanitizer
     strategy:
       fail-fast: false
       matrix:

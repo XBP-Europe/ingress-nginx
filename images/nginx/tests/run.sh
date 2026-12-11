@@ -101,20 +101,37 @@ done
 files+=("${FORK_TESTS}"/*.t)
 echo "running ${#files[@]} files, skipping ${#skip[@]}"
 
-state=$(mktemp)
-if prove -I "${SUITE}/lib" -j "${JOBS}" --statefile="${state}" --state=save "${files[@]}"; then
-  exit 0
-fi
+# ModSecurity-nginx's own tests (build-nginx.sh MODSECURITY=1), the module loaded as in the image
+modsecurity_tests() {
+  local mod="${TEST_NGINX_BINARY%/sbin/nginx}/modules/ngx_http_modsecurity_module.so" mfiles=() f
+  [[ -f "${mod}" ]] || return 0
+  for f in /opt/modsecurity-tests/*.t; do
+    if [[ "${skip_root}" == "yes" ]] && grep -qE '^\s+(root|alias)\s' "${f}"; then
+      echo "skip modsecurity test $(basename "${f}"): uses root or alias"
+    else
+      mfiles+=("${f}")
+    fi
+  done
+  echo "running ${#mfiles[@]} ModSecurity-nginx test files (load_module)"
+  # every dynamic module defines its own ngx_module_names as nginx does: an ODR report by design, which
+  # nginx's own CI disables as well (detect_odr_violation=0), here only for the runs with the module loaded
+  local asan="${ASAN_OPTIONS}:detect_odr_violation=0"
+  ASAN_OPTIONS="${asan}" TEST_NGINX_GLOBALS="load_module ${mod}; ${TEST_NGINX_GLOBALS:-}" \
+    prove -I "${SUITE}/lib" -j "${JOBS}" "${mfiles[@]}" ||
+  ASAN_OPTIONS="${asan}" TEST_NGINX_GLOBALS="load_module ${mod}; ${TEST_NGINX_GLOBALS:-}" prove -v -I "${SUITE}/lib" "${mfiles[@]}"
+}
 
-echo "re-running the failed files once, verbosely, each followed by its error.log without the [debug] lines"
-rerun=$(mktemp)
+# success only on prove's "Result: PASS": a bailout records no failed file, so the rerun of the failed files
+# would run none ("Files=0") and pass
+state=$(mktemp)
 rc=0
-TEST_NGINX_CATLOG=1 prove -v -I "${SUITE}/lib" --statefile="${state}" --state=failed > "${rerun}" 2>&1 || rc=$?
-# -a: an error log can hold binary bytes, and grep then printed only "binary file matches"
-grep -avE '^[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9:]{8} \[debug\] ' "${rerun}"
-# a bailout in the first run records no failed file: a rerun of no file must not pass
-if grep -q '^Files=0,' "${rerun}"; then
-  echo "the rerun ran no file: the first run stopped early" >&2
-  rc=1
+prove -I "${SUITE}/lib" -j "${JOBS}" --statefile="${state}" --state=save "${files[@]}" 2>&1 | tee /tmp/prove.1 || true
+if ! grep -q '^Result: PASS' /tmp/prove.1; then
+  echo "re-running the failed files once, verbosely, each followed by its error.log without the [debug] lines"
+  TEST_NGINX_CATLOG=1 prove -v -I "${SUITE}/lib" --statefile="${state}" --state=failed > /tmp/prove.2 2>&1 || true
+  # -a: an error log can hold binary bytes, and grep then printed only "binary file matches"
+  grep -avE '^[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9:]{8} \[debug\] ' /tmp/prove.2 || true
+  { grep -aq '^Result: PASS' /tmp/prove.2 && ! grep -aq '^Files=0,' /tmp/prove.2; } || rc=1
 fi
+modsecurity_tests || rc=1
 exit "${rc}"
