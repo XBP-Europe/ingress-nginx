@@ -128,6 +128,13 @@ Each script's header has its options; results go to the script's `work/` directo
 | `scorecard.yml` | pushes to `main`, Thursdays 03:29 UTC, branch protection changes | OpenSSF Scorecard: its results in the Security tab and published to api.scorecard.dev (`ossf/scorecard-action`, the one third-party action, allowed by commit in the Actions policy) |
 | `perf.yml` | Sundays 03:11 UTC, by hand, and pull requests that change it or `distribution/perf/` | `perf/run-perf.sh`, two rounds: reload time, throughput and latency (a CRS host and a plain host) and memory of the latest release against main's newest nightly build (its `images-amd64` artifact), in kind; the summary in the job summary. A failed scheduled run opens "CI: perf failed" |
 
+**Docker Hub:** every job that pulls a Docker Hub image first runs `ci/docker-hub-mirror.sh`, so the runner's
+Docker daemon pulls through `mirror.gcr.io` (Google's read-only cache of Docker Hub, no Docker Hub token) and
+from Docker Hub only when the mirror fails. Docker Hub's anonymous rate limit and outages of its login service
+then do not stop a build. The images are pinned by digest, so the mirror's copy is the same image. The build's
+platform probe and the e2e cluster's containerd use the mirror too; Trivy comes from `ghcr.io/aquasecurity/trivy`,
+Aqua's copy with its signature.
+
 **Dependency updates:** Renovate (the Mend Renovate app, configured in
 [`.github/renovate.json`](../.github/renovate.json)) opens pull requests on Mondays for what this repository
 pins itself: the GitHub Actions, the images and tools of `distribution/`, and the Alpine and distroless bases

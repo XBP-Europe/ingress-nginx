@@ -25,6 +25,8 @@
 #   - the base image goes onto the nodes too: some tests start NGINX_BASE_IMAGE as a plain nginx, and the
 #     nodes cannot pull from a private registry
 #   - ginkgo runs without --fail-fast, and a failed suite still stores and fetches its JUnit report.
+# With DOCKER_HUB_MIRROR (CI: ci/docker-hub-mirror.sh), the nodes' containerd pulls Docker Hub images from that
+# mirror first: a suite pod runs moul/grpcbin, untagged, which kubelet pulls from the registry on every start.
 # The cluster's DNS answers the suite's external names itself (see below), so no test depends on DNS outside
 # the cluster.
 # Own kubeconfig: the current kubectl context is never touched, and the suite runs with HOME an empty
@@ -93,6 +95,10 @@ cat >> "$W/src/test/e2e/kind.yaml" <<'EOF'
 - |
   kind: KubeletConfiguration
   localStorageCapacityIsolation: false
+containerdConfigPatches:
+- |-
+  [plugins."io.containerd.grpc.v1.cri".registry]
+    config_path = "/etc/containerd/certs.d"
 EOF
 
 echo "==> ginkgo (temporary GOBIN)"
@@ -107,6 +113,19 @@ echo "==> kind cluster $CLUSTER (kindest/node:$k8s)"
 "$KIND" delete cluster --name "$CLUSTER" >/dev/null 2>&1
 "$KIND" create cluster --name "$CLUSTER" --config "$W/src/test/e2e/kind.yaml" --image "kindest/node:$k8s" --retain >/dev/null ||
   die "kind create cluster failed"
+if [ -n "${DOCKER_HUB_MIRROR:-}" ]; then
+  echo "==> Docker Hub through $DOCKER_HUB_MIRROR on the nodes (Docker Hub when the mirror fails)"
+  for node in $("$KIND" get nodes --name "$CLUSTER"); do
+    docker exec -i "$node" sh -c 'mkdir -p /etc/containerd/certs.d/docker.io && cat > /etc/containerd/certs.d/docker.io/hosts.toml' <<EOF
+server = "https://registry-1.docker.io"
+
+[host."https://$DOCKER_HUB_MIRROR"]
+  capabilities = ["pull", "resolve"]
+EOF
+    docker exec "$node" grep -qxF "[host.\"https://$DOCKER_HUB_MIRROR\"]" /etc/containerd/certs.d/docker.io/hosts.toml ||
+      die "$node: the Docker Hub mirror configuration was not written"
+  done
+fi
 
 # A resolver with DNS-rebinding protection returns nothing for nip.io names of private addresses, and outbound
 # DNS can be blocked, so cluster DNS answers the suite's external names itself: <a.b.c.d>.nip.io is a.b.c.d, as
