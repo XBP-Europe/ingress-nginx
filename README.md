@@ -13,6 +13,32 @@ libmodsecurity and OWASP CRS releases, and fixes from running it in production.
 > If you do not run ingress-nginx yet, look at a [Gateway API](https://gateway-api.sigs.k8s.io/)
 > implementation instead.
 
+## At a glance
+
+- **Current nginx:** nginx 1.31.11 (mainline) with OpenResty's nginx patch set
+  ([`build.sh`](images/nginx/rootfs/build.sh), [`patches/`](images/nginx/rootfs/patches/)); nginx security
+  releases are taken as they come out and released through the full gate.
+- **Verifiable releases:** keyless Sigstore signatures, SLSA provenance from an isolated workflow, GitHub
+  artifact attestations, an SBOM and an OpenVEX document per release, on releases that cannot be changed
+  afterwards; [VERIFY.md](VERIFY.md) shows how to check each, with tested Kyverno and policy-controller policies.
+- **Tested below the controller:** nginx's own test suite under AddressSanitizer and UndefinedBehaviorSanitizer
+  ([`images/nginx/tests/`](images/nginx/tests/)), the OpenResty Lua modules' own tests
+  ([`images/nginx/tests-lua/`](images/nginx/tests-lua/)) and ModSecurity's, with libmodsecurity's, under the
+  sanitizers, OWASP CRS's regression suite of 5,328 tests ([`distribution/crs-tests/`](distribution/crs-tests/)),
+  and Go fuzzing of the annotation validators.
+- **Tested as it is deployed:** the full e2e suite, a smoke test in kind on Kubernetes 1.34 to 1.37, a Helm
+  upgrade from the previous release under HTTP/1.1, HTTP/2 and WebSocket traffic in which no request may fail
+  ([`upgrade-under-traffic.sh`](distribution/smoke/upgrade-under-traffic.sh)), and a weekly performance
+  comparison with the latest release ([`distribution/perf/`](distribution/perf/)).
+- **Watched daily:** a vulnerability check of the sources and of the published images, including what an image
+  scanner cannot see in the nginx and ModSecurity code built from source
+  ([`cve-check.yml`](.github/workflows/cve-check.yml)); a weekly OS and GeoIP refresh, released through the same
+  gate ([`os-refresh.yml`](.github/workflows/os-refresh.yml)).
+- **Fixes from running it in production:** reloads confirmed by nginx, a rejected configuration reported as an
+  event on the Ingress that caused it, HTTP/2 (h2c) backends that can share an address with HTTP/1.1 ones, regex
+  paths validated before nginx sees them, and more: one commit each, listed in
+  [What is different from the base](#what-is-different-from-the-base).
+
 ## Releases
 
 Every release is built by [`release.yml`](.github/workflows/release.yml) on GitHub's runners from a commit of
