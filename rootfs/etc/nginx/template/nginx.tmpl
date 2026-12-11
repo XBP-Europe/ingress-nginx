@@ -532,7 +532,10 @@ http {
         balancer_by_lua_file /etc/nginx/lua/nginx/ngx_conf_balancer.lua;
 
         {{ if (gt $cfg.UpstreamKeepaliveConnections 0) }}
-        keepalive {{ $cfg.UpstreamKeepaliveConnections }};
+        # xbp patch 0012: "local" (nginx >= 1.29.7, its default) reuses a cached connection only in the
+        # location that opened it; shared, an HTTP/1.1 location could get another's h2c connection to the
+        # same backend address (proxy-http-version "2"), and the reverse: the request hung.
+        keepalive {{ $cfg.UpstreamKeepaliveConnections }} local;
         keepalive_time {{ $cfg.UpstreamKeepaliveTime }};
         keepalive_timeout  {{ $cfg.UpstreamKeepaliveTimeout }}s;
         keepalive_requests {{ $cfg.UpstreamKeepaliveRequests }};

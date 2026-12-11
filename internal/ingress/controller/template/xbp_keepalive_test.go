@@ -24,14 +24,16 @@ import (
 )
 
 // xbp patch 0012: the upstream_balancer block states its keepalive either way, since
-// nginx >= 1.29.7 keeps 32 connections per upstream when the directive is missing.
+// nginx >= 1.29.7 keeps 32 connections per upstream when the directive is missing; and
+// its cache is per location ("local"), so a location using HTTP/2 to a backend
+// (proxy-http-version "2") and one using HTTP/1.1 never share a connection.
 func TestUpstreamBalancerKeepalive(t *testing.T) {
 	block := regexp.MustCompile(`(?s)upstream upstream_balancer \{.*?\n\s*\}`)
 	for _, tc := range []struct {
 		connections int
 		want        string
 	}{
-		{320, "keepalive 320;"},
+		{320, "keepalive 320 local;"},
 		{0, "keepalive 0;"},
 	} {
 		dat := mustReadTemplateConfig(t)
