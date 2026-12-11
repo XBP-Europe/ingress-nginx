@@ -36,6 +36,23 @@ architectures, the smoke test, the e2e suite, the OWASP CRS regression suite, ng
 AddressSanitizer), with the run that did it. The chart attestation binds the release's chart, by digest, to
 the controller it was tested with.
 
+## Staging
+
+Before its gate runs, a release's images are pushed to `ghcr.io/xbp-europe/ingress-nginx/staging/…`, and its
+chart to `ghcr.io/xbp-europe/ingress-nginx/staging/charts/ingress-nginx`. These packages are public: GitHub
+gives a package that a public repository's workflow creates the repository's visibility. A staged image is
+signed by `release.yml` like a release, also when its gate then refuses it, so a valid signature alone does not
+make an image a release. A release is what passed its gate and was published:
+
+- the controller carries the gate attestation (above), which only a gate that passed adds;
+- the release record (the tag `xbp-rev/<N>`) and, from release 17, the signed manifest `release-<N>.json` on
+  the GitHub Release (below) name every digest of release N: controller, nginx base, certgen and chart;
+- its images are under `ghcr.io/xbp-europe/ingress-nginx/{controller,nginx,kube-webhook-certgen}` and its chart
+  under `oci://ghcr.io/xbp-europe/charts/ingress-nginx`, never under `staging/`.
+
+Deploy from the published paths only, and verify the controller's gate attestation; for the nginx base and
+certgen, which carry no gate attestation, check their digests against the release's manifest or record.
+
 ## GitHub artifact attestations (from release 17)
 
 Each index a release builds (controller, nginx base, and certgen when the release built it) also carries a
