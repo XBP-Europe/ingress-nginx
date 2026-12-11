@@ -31,9 +31,10 @@
 #     report in its log,
 #   - FLAVOR=pristine skips the patch stack, to compare with stock nginx,
 #   - SANITIZER=ubsan builds with UndefinedBehaviorSanitizer instead of
-#     AddressSanitizer (-fsanitize=undefined -fno-sanitize-recover=undefined:
-#     undefined behaviour aborts the process; Test::Nginx fails the file on
-#     the "UndefinedBehaviorSanitizer" summary line and on the crashed worker).
+#     AddressSanitizer (-fsanitize=undefined without the alignment check; a
+#     report is logged and the process continues, and Test::Nginx fails the
+#     file on its "runtime error:" line: nginx-tests-sanitizer-check.patch;
+#     the suppressions of stock nginx in ubsan.supp, built into the binary).
 
 set -o errexit
 set -o nounset
@@ -51,8 +52,11 @@ case "${FLAVOR}" in
 esac
 case "${SANITIZER}" in
   asan) SAN_FLAGS="-fsanitize=address" ;;
-  # two checks recoverable, for the suppressions of stock nginx in ubsan.supp; every other check aborts
-  ubsan) SAN_FLAGS="-fsanitize=undefined -fno-sanitize-recover=undefined -fsanitize-recover=nonnull-attribute,pointer-overflow" ;;
+  # every check reports and continues (a report fails the test file: nginx-tests-sanitizer-check.patch), so one
+  # report does not end the worker and hide the rest; without the alignment check: nginx reads and writes
+  # integers unaligned on purpose where the CPU allows it (NGX_HAVE_NONALIGNED on x86: ngx_str3_cmp,
+  # ngx_http_v2_write_uint32, ngx_quic_parse_uint32)
+  ubsan) SAN_FLAGS="-fsanitize=undefined -fno-sanitize=alignment -fsanitize-recover=undefined" ;;
   *) echo "SANITIZER must be asan or ubsan, not '${SANITIZER}'" >&2; exit 2 ;;
 esac
 
@@ -83,7 +87,8 @@ cd "nginx-${NGINX_VERSION}"
 applied=0
 if [[ "${FLAVOR}" == "patched" ]]; then
   # same order and -p rule as the patch loop in build.sh
-  for PATCH in $(ls "${ROOTFS}/patches"); do
+  for p in "${ROOTFS}"/patches/*; do
+    PATCH="${p##*/}"
     echo "Patch: ${PATCH}"
     if [[ "${PATCH}" == *.txt ]]; then
       patch -p0 < "${ROOTFS}/patches/${PATCH}"
@@ -94,6 +99,19 @@ if [[ "${FLAVOR}" == "patched" ]]; then
   done
 fi
 
+# The UBSan options built into the binary (__ubsan_default_options): UBSan reads
+# UBSAN_OPTIONS at its first report, and by then nginx has given its workers an
+# environment of their own (TZ and the env directives), so the stack traces and
+# the suppressions of run.sh's UBSAN_OPTIONS never applied in a worker.
+UBSAN_OPTS_OBJ=
+if [[ "${SANITIZER}" == ubsan ]]; then
+  UBSAN_OPTS_OBJ="${BUILD_DIR}/ubsan-options.o"
+  printf '%s\n' 'const char *__ubsan_default_options(void);' \
+    'const char *__ubsan_default_options(void) { return "print_stacktrace=1:suppressions=/src/tests/ubsan.supp"; }' \
+    > "${BUILD_DIR}/ubsan-options.c"
+  cc -c -o "${UBSAN_OPTS_OBJ}" "${BUILD_DIR}/ubsan-options.c"
+fi
+
 # -Wno-error: the patch stack drops -Werror (18_*no_Werror.patch); do the same
 # for the pristine build so both flavors compile with the same warnings.
 ./configure \
@@ -101,7 +119,7 @@ fi
   ${WITH_FLAGS} \
   ${WITHOUT_FLAGS} \
   --with-cc-opt="-g -O1 -fno-omit-frame-pointer ${SAN_FLAGS} -DNGX_DEBUG_PALLOC=1 -DNGX_DEBUG_MALLOC=1 -Wno-error" \
-  --with-ld-opt="${SAN_FLAGS}"
+  --with-ld-opt="${SAN_FLAGS}${UBSAN_OPTS_OBJ:+ ${UBSAN_OPTS_OBJ}}"
 
 make -j"$(nproc)"
 make install
