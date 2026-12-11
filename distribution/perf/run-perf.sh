@@ -207,10 +207,18 @@ new=[p["metadata"]["name"] for p in items if p["spec"]["containers"][0]["image"]
 print(new[0] if new and not old else "")' "$IMAGE")"; [ -n "$CPOD" ] && break; sleep 2; done
   [ -n "$CPOD" ] || { echo "no controller pod running $IMAGE" >&2; OVERALL=1; continue; }
   ingresses_yaml | k apply -f - >/dev/null || { echo "apply ingresses failed" >&2; OVERALL=1; continue; }
-  k -n ingress-nginx port-forward "pod/$CPOD" $PF_HTTPS:443 >/dev/null 2>&1 & PF=$!
+  k -n ingress-nginx port-forward "pod/$CPOD" $PF_HTTPS:443 > "$OUT/port-forward-$tag-r$round.log" 2>&1 & PF=$!
   last="p$(printf %02d "$PLAIN").perf.test"; ready=""
   for _ in $(seq 1 90); do [ "$(code "$HOST" "$APP_PATH")" = 200 ] && [ "$(code "$last")" = 200 ] && { ready=1; break; }; sleep 1; done
-  [ -n "$ready" ] || { echo "ingresses not served" >&2; kill $PF; OVERALL=1; continue; }
+  if [ -z "$ready" ]; then  # why not: the answers, port-forward, pods, Ingresses, the controller's log (kept in $OUT)
+    diag="$OUT/not-served-$tag-r$round.txt"
+    { echo "answers: $HOST$APP_PATH $(code "$HOST" "$APP_PATH"), $last $(code "$last")"
+      echo "port-forward: $(kill -0 $PF 2>/dev/null && echo running || echo exited)"; cat "$OUT/port-forward-$tag-r$round.log"
+      k get pods,svc,endpointslices,ingress -A -o wide; k -n ingress-nginx logs "$CPOD" -c controller --tail=60
+    } > "$diag" 2>&1
+    echo "ingresses not served:" >&2; tail -n 100 "$diag" | sed 's/^/  /' >&2
+    kill $PF; OVERALL=1; continue
+  fi
   sleep 8   # let the initial reloads finish
   echo "  $(k get ingress -n demo --no-headers | wc -l) ingresses served; last initial reload $(reload_ms) ms"
 
