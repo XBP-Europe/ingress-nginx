@@ -58,6 +58,8 @@ def read_headers(sock):
     while b"\r\n\r\n" not in buf:
         chunk = sock.recv(4096)
         if not chunk:
+            if not buf:
+                return None
             raise ConnectionError("connection closed in the headers")
         buf += chunk
     return buf.split(b"\r\n\r\n", 1)[0].decode("latin-1")
@@ -67,6 +69,8 @@ class Echo(socketserver.BaseRequestHandler):
     def handle(self):
         s = self.request
         head = read_headers(s)
+        if head is None:  # closed before a byte: the kubelet's TCP readiness probe
+            return
         key = next((l.split(":", 1)[1].strip() for l in head.split("\r\n") if l.lower().startswith("sec-websocket-key:")), None)
         if key is None:
             s.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nok\n")
@@ -103,6 +107,8 @@ def client(host, port, vhost, seconds, interval):
                 s.sendall((f"GET /ws HTTP/1.1\r\nHost: {vhost}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
                 head = read_headers(s)
+                if head is None:
+                    raise ConnectionError("connection closed before a response")
                 status = head.split("\r\n", 1)[0]
                 if " 101 " not in status + " ":
                     raise ConnectionError(f"no upgrade: {status}")
