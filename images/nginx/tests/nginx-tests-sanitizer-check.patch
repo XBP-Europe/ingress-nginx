@@ -1,0 +1,16 @@
+Test::Nginx's "no sanitizer errors" check matches lines with "Sanitizer", which an
+AddressSanitizer report has ("ERROR: AddressSanitizer"). An UndefinedBehaviorSanitizer
+report is "FILE:LINE:COL: runtime error: …", and its summary line is not always
+written: the check matches that line too (applied after nginx-tests-no-root.patch).
+
+--- a/lib/Test/Nginx.pm
++++ b/lib/Test/Nginx.pm
+@@ -90,7 +90,7 @@
+ 	if (Test::More->builder->expected_tests) {
+ 		local $Test::Nginx::TODO;
+ 		my $errors = $self->read_file('error.log');
+-		$errors = join "\n", $errors =~ /.+Sanitizer.+/gm;
++		$errors = join "\n", $errors =~ /.+Sanitizer.+|.+: runtime error: .+/gm;
+ 		Test::More::is($errors, '', 'no sanitizer errors');
+ 	}
+ 
