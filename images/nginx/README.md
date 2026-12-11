@@ -5,6 +5,7 @@ NGINX base image
 `tests/` runs nginx's own test suite, [nginx-tests](https://github.com/nginx/nginx-tests), against nginx built from the source and patch stack in `rootfs/`.
 The nginx version, its sha256, the patch loop and the core configure flags are read from `rootfs/build.sh`, so the tests follow the base image.
 The test binary leaves out the third-party modules and is built with AddressSanitizer, so a test file also fails when the sanitizer reports a memory error.
+ModSecurity is the exception: libmodsecurity (with its `make check`) and the ModSecurity-nginx connector are built with the same sanitizer, and `run.sh` runs the connector's own `modsecurity*.t` with the module loaded (`load_module`), as in the image.
 CI runs the suite on every pull request that touches `images/nginx/`.
 
 Run it locally with Docker:
