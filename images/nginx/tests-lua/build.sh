@@ -41,6 +41,10 @@ WITH_FLAGS=
 eval "$(sed -n '/^WITH_FLAGS="/,/"$/p' "${BUILD_SH}")"
 WITHOUT_FLAGS=$(grep -oE -- '--without-[a-z0-9_-]+' "${BUILD_SH}" | tr '\n' ' ')
 [[ "$(uname -m)" == "aarch64" ]] || WITH_FLAGS+=" --with-file-aio"
+# PCRE1 with JIT, as the controller's nginx (build.sh links Alpine's libpcre, ModSecurity's library; no PCRE2
+# in its builder). Said explicitly: test-nginx takes any nginx >= 1.25 without --without-pcre2 in `nginx -V`
+# for PCRE2 and expects PCRE2's messages ("pcre2 JIT compiled successfully", pcre2_compile() errors).
+[[ " ${WITHOUT_FLAGS} " == *" --without-pcre2 "* ]] || WITHOUT_FLAGS+=" --without-pcre2"
 
 BUILD_DIR=$(mktemp -d)
 cd "${BUILD_DIR}"
@@ -69,7 +73,8 @@ cp -r lua-resty-core/lib/* lua-resty-lrucache/lib/* lua-resty-lock/lib/* "${LUA_
 
 cd nginx
 applied=0
-for PATCH in $(ls "${ROOTFS}/patches"); do
+for p in "${ROOTFS}"/patches/*; do   # in name order, as build.sh's ls
+  PATCH="${p##*/}"
   [[ "${PATCH}" != 00_drop-alias-root.patch ]] || continue
   if [[ "${PATCH}" == *.txt ]]; then patch -s -p0 < "${ROOTFS}/patches/${PATCH}"; else patch -s -p1 < "${ROOTFS}/patches/${PATCH}"; fi
   applied=$((applied + 1))
@@ -92,6 +97,12 @@ make install > /dev/null
 mkdir -p /opt/lua-tests/http /opt/lua-tests/stream
 cp -r "${BUILD_DIR}/lua-nginx-module/t" /opt/lua-tests/http/t
 cp -r "${BUILD_DIR}/stream-lua-nginx-module/t" /opt/lua-tests/stream/t
+# and OpenResty's CI layout beside them: t/123-lua-path.t sets LUA_PATH to ../lua-resty-core/lib/?.lua and
+# ../lua-resty-lrucache/lib/?.lua only; without these nginx cannot load resty.core, and that bailout stopped
+# the rest of the suite
+mkdir -p /opt/lua-tests/lua-resty-core /opt/lua-tests/lua-resty-lrucache
+ln -s "${LUA_LIB}" /opt/lua-tests/lua-resty-core/lib
+ln -s "${LUA_LIB}" /opt/lua-tests/lua-resty-lrucache/lib
 
 printf 'nginx=%s patches=%s (without 00) luajit=%s lua-nginx-module=%s stream-lua=%s resty-core=%s lrucache=%s lock=%s\n' \
   "${NGINX_VERSION}" "${applied}" "${LUAJIT_VERSION}" "${LUA_NGX_VERSION}" "${LUA_STREAM_NGX_VERSION}" \
