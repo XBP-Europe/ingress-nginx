@@ -181,15 +181,16 @@ spec:
         verifyAttestationSignatures(image, attestations.gate, [attestors.release]) > 0)
       message: the controller has no gate attestation from XBP-Europe/ingress-nginx's release workflow
     - expression: >-
-        images.containers.all(image, !image.matches('^ghcr[.]io/xbp-europe/ingress-nginx/staging/'))
+        images.all(k, images[k].all(image, !image.matches('(?i)^ghcr[.]io(:443)?/xbp-europe/ingress-nginx/staging/')))
       message: an image from staging/ is not a release (VERIFY.md, Staging)
 ```
 
 Tested: release 16's controller, nginx base and certgen by digest, and its chart (Deployment and Jobs), are
 admitted; refused are the controller by tag without a digest, every image when the identity names another
 branch, and the controller when the policy asks for an attestation type it does not carry. The last
-validation, which refuses every image from `staging/` (a staged build is signed like a release, see Staging),
-came after these tests; it uses only what the first two use.
+validation, which refuses an image from `staging/` in every container list (containers, init containers and
+sidecars, ephemeral containers; a staged build is signed like a release, see Staging), came after these tests.
+The first two check `images.containers`, the containers the chart creates.
 
 ## In the cluster: Sigstore policy-controller
 
