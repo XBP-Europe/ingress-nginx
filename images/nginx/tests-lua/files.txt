@@ -53,8 +53,8 @@ http/164-say.t
 http/165-thread-cache.t
 http/170-ssl-session-reuse.t
 http/185-ngx-buf-double-free.t
-# http/188-balancer_keepalive_pool_max_retry.t  needs OpenResty's nginx patch balancer_pool_max_retry (not in our series)
-# http/189-http2-subreq-error-wakeup.t  needs OpenResty's nginx patch http2_subreq_error_wakeup (not in our series)
+http/188-balancer_keepalive_pool_max_retry.t
+http/189-http2-subreq-error-wakeup.t
 http/192-lua-block-conf-dump.t
 http/193-ssl-trusted-store.t
 http/195-balancer-keepalive-pool-size.t
