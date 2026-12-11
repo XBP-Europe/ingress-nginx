@@ -141,9 +141,10 @@ with each new Chainguard release (below), the nginx build's sources are reported
   reason in `/tmp/nginx/xbp-last-failed.conf` and `.txt`, next to the last good one
   (`/tmp/nginx/xbp-last-good.conf`). A `modsecurity-snippet` replaces the base `modsecurity.conf`: include
   it first.
-- **HTTP/2 to a backend** (`proxy-http-version: "2"`, h2c): every Ingress of one backend Service must use
-  the same version and switch in one change; they share nginx's keep-alive pool per backend address, and
-  mixed versions break each other. No websockets over h2c.
+- **HTTP/2 to a backend** (`proxy-http-version: "2"`, h2c): the Ingresses of one backend Service may use
+  different versions, each location reuses only its own keep-alive connections (`keepalive … local`, xbp
+  patch 0012). Releases without it shared one pool per backend address, where mixed versions broke each
+  other: there, switch every Ingress of the backend in one change. No websockets over h2c.
 - **Rate limits** (`limit-rps`, `limit-connections`) count per controller pod.
 - **GeoIP rules** must exempt private and pod addresses, and pages that show the result must credit DB-IP.
 - **A change is live** when every controller pod has logged `NGINX runs the new configuration`.

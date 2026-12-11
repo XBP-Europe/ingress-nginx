@@ -875,14 +875,49 @@ NG
   else
     printf '  INFO  %-44s %s\n' "regex path with a named group" "skipped: the controller lacks the named-group check (xbp patch 0016)"
   fi
+  # HTTP/2 and HTTP/1.1 to one backend address (two Ingresses, proxy-http-version "2" and the default): a
+  # shared keep-alive pool handed an h2c connection to an HTTP/1.1 request and the reverse, which hung or
+  # failed. With "keepalive … local" (xbp patch 0012) each location reuses only its own connections.
+  cat <<EOF | k apply -f - >/dev/null
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: mix-h2, namespace: demo, annotations: {nginx.ingress.kubernetes.io/proxy-http-version: "2"}}
+spec: {ingressClassName: nginx, rules: [{host: mix-h2.$HOST, http: {paths: [{path: /portal/, pathType: Prefix, backend: {service: {name: app, port: {number: 8080}}}}]}}]}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: mix-h1, namespace: demo}
+spec: {ingressClassName: nginx, rules: [{host: mix-h1.$HOST, http: {paths: [{path: /portal/, pathType: Prefix, backend: {service: {name: app, port: {number: 8080}}}}]}}]}
+EOF
+  mixp() { curl -sk -o /dev/null --max-time 10 --resolve "mix-$1.$HOST:$PF_HTTPS:127.0.0.1" -w '%{http_code} %header{x-backend-protocol}' "https://mix-$1.$HOST:$PF_HTTPS/portal/login.do"; }
+  mx=""; for _ in $(seq 1 $((60 * slow))); do [ "$(mixp h2)" = "200 HTTP/2.0" ] && [ "$(mixp h1)" = "200 HTTP/1.1" ] && { mx=1; break; }; sleep 1; done
+  if [ -n "$mx" ]; then
+    since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    # 2000 requests, 8 at a time, alternating: every worker's pool holds both kinds of connections
+    seq 1 2000 | xargs -P 8 -I{} sh -c 'case $(( {} % 2 )) in 0) h=h2 ;; *) h=h1 ;; esac
+      curl -sk -o /dev/null --max-time 10 --resolve "mix-$h.'"$HOST:$PF_HTTPS"':127.0.0.1" -w "$h %{http_code} %header{x-backend-protocol}\n" "https://mix-$h.'"$HOST:$PF_HTTPS"'/portal/login.do"' \
+      > "$WORK/mix-$tag.txt"
+    mixbad="$(awk '!(($1=="h2" && $2==200 && $3=="HTTP/2.0") || ($1=="h1" && $2==200 && $3=="HTTP/1.1"))' "$WORK/mix-$tag.txt" | wc -l)"
+    mixerr="$(k -n ingress-nginx logs "$CPOD" --since-time="$since" 2>/dev/null | grep -cE 'no connection data found for keepalive http2|upstream sent no valid HTTP|upstream sent too large http2 frame|upstream timed out' || true)"
+    mixdetail="$mixbad of $(wc -l < "$WORK/mix-$tag.txt") requests failed or crossed versions, $mixerr upstream errors"
+    if grep -qE '^\s*keepalive [0-9]+ local;' "$WORK/nginx-$tag.conf"; then
+      check "HTTP/2 + HTTP/1.1 Ingresses on one backend" "$([ "$mixbad" = 0 ] && [ "$mixerr" = 0 ] && echo ok)" "$mixdetail"
+    else
+      printf '  INFO  %-44s %s\n' "HTTP/2 + HTTP/1.1 on one backend (known bad)" "$mixdetail; the controller lacks keepalive local (xbp patch 0012)"
+    fi
+  else
+    check "HTTP/2 + HTTP/1.1 Ingresses on one backend" "" "mix-h2/mix-h1 not live: $(mixp h2) / $(mixp h1)"
+  fi
+  k -n demo delete ingress mix-h2 mix-h1 --ignore-not-found >/dev/null 2>&1
   if [ "${H2C:-0}" = 1 ]; then
-    # HTTP/2 from nginx to the backend (h2c). ingress-nginx keeps upstream connections alive in one pool per
-    # backend address, shared by every location on it, and nginx keeps HTTP/2 connection state on the
-    # connection (ngx_http_proxy_v2_module): an HTTP/1.1 connection handed to an HTTP/2 request fails with
-    # "no connection data found for keepalive http2 connection", the reverse with "upstream sent no valid
-    # HTTP/1.0 header". So every Ingress on the backend Service must switch together — in production
-    # switching app alone to HTTP/2 broke app-admin. Order here as in a rollout: both in one call, wait
-    # until the backend really sees HTTP/2 (a reload takes ~10 s with CRS), then check and load.
+    # HTTP/2 from nginx to the backend (h2c). Without "keepalive … local" (xbp patch 0012) ingress-nginx kept
+    # upstream connections alive in one pool per backend address, shared by every location on it, and nginx
+    # keeps HTTP/2 connection state on the connection (ngx_http_proxy_v2_module): an HTTP/1.1 connection
+    # handed to an HTTP/2 request failed with "no connection data found for keepalive http2 connection", the
+    # reverse with "upstream sent no valid HTTP/1.0 header", so every Ingress on the backend Service had to
+    # switch together — in production switching app alone to HTTP/2 broke app-admin. Order here as in a
+    # rollout: both in one call, wait until the backend really sees HTTP/2 (a reload takes ~10 s with CRS),
+    # then check and load; the mixed state last.
     bproto() { hdr "https://$HOST:$PF_HTTPS$1" | grep -i '^x-backend-protocol:' | tr -d ' ' | cut -d: -f2; }
     until_proto() { # path protocol -> seconds waited, or "timeout"
       local t0; t0=$(date +%s); while [ "$(bproto "$1")" != "$2" ]; do [ $(( $(date +%s) - t0 )) -gt 90 ] && { echo timeout; return; }; sleep 1; done
@@ -917,11 +952,16 @@ NG
     # with quick successive changes, independent of h2c — seen once).
     re='\[error\].*(upstream|http2|h2)|\[crit\]|\[alert\]|runtime error|exited on signal'
     check "h2c: no upstream/HTTP2 errors" "$([ "$(grep -cE "$re" <<<"$L")" = 0 ] && echo ok)" "$(grep -cE "$re" <<<"$L") error lines"
-    # The known-bad state for reference: only app-admin back on HTTP/1.1.
+    # Mixed: only app-admin back on HTTP/1.1 (broken before keepalive local)
     k -n demo annotate ingress app-admin nginx.ingress.kubernetes.io/proxy-http-version- >/dev/null
     w="$(until_proto /admin/ HTTP/1.1)"
-    since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; read -r n f l a <<<"$(load 600 6)"
-    printf '  INFO  %-44s %s\n' "h2c mixed (app 2, app-admin 1.1), known bad" "$f of $n requests failed, $(kaerr "$since") pool errors (switched after ${w} s)"
+    since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; read -r n f l a <<<"$(load 600 6)"; e="$(kaerr "$since")"
+    if grep -qE '^\s*keepalive [0-9]+ local;' "$WORK/nginx-$tag.conf"; then
+      check "h2c mixed (app 2, app-admin 1.1)" "$([ "$f" = 0 ] && [ "$e" = 0 ] && [ "$l" = $(( n / 2 )) ] && [ "$a" = 0 ] && echo ok)" \
+        "$f of $n failed, $e pool errors, over HTTP/2: $l login + $a admin (switched after ${w} s)"
+    else
+      printf '  INFO  %-44s %s\n' "h2c mixed (app 2, app-admin 1.1), known bad" "$f of $n requests failed, $e pool errors (switched after ${w} s); no keepalive local"
+    fi
     k -n demo annotate ingress app app-admin nginx.ingress.kubernetes.io/proxy-http-version- >/dev/null 2>&1  # apply would keep it
     until_proto /portal/login.do HTTP/1.1 >/dev/null
     ingress_yaml app | k apply -f - >/dev/null
