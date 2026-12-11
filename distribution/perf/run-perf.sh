@@ -173,15 +173,27 @@ for l in sys.stdin:
     elif "Backend successfully reloaded" in l and det is not None: ok = t
 if det is not None and ok is not None: print(round((ok - det) * 1000))'
 }
-run_load() { # scenario name, qps, url -> JSON summary line
-  local ip; ip="$(k -n ingress-nginx get svc ingress-nginx-controller -o jsonpath='{.spec.clusterIP}')"
-  k exec fortio -- fortio load -quiet -json - -https-insecure -resolve "$ip" -qps "$2" -c "$CONC" -t "$DURATION" "$3" 2>/dev/null |
-    python3 -c '
+run_load() { # scenario name, qps, url -> JSON summary line; fails without one (fortio's log: $OUT/load-…)
+  # a fortio pod per load, its JSON read from the pod's log: through `kubectl exec` fortio's output got lost
+  # (empty for every load after the first of a run, in CI)
+  local ip pod="load-$1-$RANDOM" phase="" log="$OUT/load-$1-$tag-r$round.log"
+  ip="$(k -n ingress-nginx get svc ingress-nginx-controller -o jsonpath='{.spec.clusterIP}')"
+  k run "$pod" --restart=Never --image="$FORTIO" --image-pull-policy=Never -- \
+    load -quiet -json - -https-insecure -resolve "$ip" -qps "$2" -c "$CONC" -t "$DURATION" "$3" >/dev/null || return 1
+  for _ in $(seq 1 600); do
+    phase="$(k get pod "$pod" -o jsonpath='{.status.phase}' 2>/dev/null)"
+    case "$phase" in Succeeded|Failed) break ;; esac
+    sleep 1
+  done
+  k logs "pod/$pod" > "$log" 2>&1; k delete pod "$pod" --wait=false >/dev/null 2>&1
+  [ "$phase" = Succeeded ] || return 1
+  python3 -c '
 import json, sys
-d = json.load(sys.stdin); h = d["DurationHistogram"]; p = {x["Percentile"]: x["Value"] for x in h.get("Percentiles", [])}
+t = open(sys.argv[2]).read(); d, _ = json.JSONDecoder().raw_decode(t[t.index("{"):])   # after any log lines
+h = d["DurationHistogram"]; p = {x["Percentile"]: x["Value"] for x in h.get("Percentiles", [])}
 rc = d.get("RetCodes", {}); ok = rc.get("200", 0) + rc.get(200, 0); total = h["Count"]
 print(json.dumps({"scenario": sys.argv[1], "qps": round(d["ActualQPS"], 1), "requests": total, "non200": total - ok,
-  "p50_ms": round(p.get(50, 0) * 1000, 2), "p90_ms": round(p.get(90, 0) * 1000, 2), "p99_ms": round(p.get(99, 0) * 1000, 2)}))' "$1"
+  "p50_ms": round(p.get(50, 0) * 1000, 2), "p90_ms": round(p.get(90, 0) * 1000, 2), "p99_ms": round(p.get(99, 0) * 1000, 2)}))' "$1" "$log"
 }
 
 # ------------------------------------------------------------ per image and round
@@ -241,9 +253,14 @@ print(new[0] if new and not old else "")' "$IMAGE")"; [ -n "$CPOD" ] && break; s
   scen=()
   for s in "crs-max 0 https://$HOST$APP_PATH?q=hello" "plain-max 0 https://p01.perf.test/" \
            "crs-fixed $QPS_FIXED https://$HOST$APP_PATH?q=hello" "plain-fixed $QPS_FIXED https://p01.perf.test/"; do
-    # shellcheck disable=SC2086
-    j="$(run_load $s)"; scen+=("$j")
-    echo "$j" | python3 -c 'import json,sys;d=json.load(sys.stdin);print("  %-12s %8.1f req/s  p50 %6.2f  p90 %6.2f  p99 %6.2f ms  non-200 %d" % (d["scenario"],d["qps"],d["p50_ms"],d["p90_ms"],d["p99_ms"],d["non200"]))'
+    read -r sname sqps surl <<<"$s"
+    if j="$(run_load "$sname" "$sqps" "$surl")" && [ -n "$j" ]; then
+      scen+=("$j")
+      echo "$j" | python3 -c 'import json,sys;d=json.load(sys.stdin);print("  %-12s %8.1f req/s  p50 %6.2f  p90 %6.2f  p99 %6.2f ms  non-200 %d" % (d["scenario"],d["qps"],d["p50_ms"],d["p90_ms"],d["p99_ms"],d["non200"]))'
+    else
+      echo "  $sname: no result; fortio's log:" >&2; tail -n 5 "$OUT/load-$sname-$tag-r$round.log" 2>/dev/null | sed 's/^/    /' >&2
+      OVERALL=1
+    fi
   done
   mem_load="$(mem_mib)"
   printf '  memory after load: %s MiB\n' "$mem_load"
@@ -288,6 +305,8 @@ row("memory after load, MiB", lambda rs: med([r["mem_after_load_mib"] for r in r
 print(f"\n{len(res)} runs; medians over rounds. Same kind node for all images — compare, do not read as capacity.")
 PY
 cat "$OUT/summary.md"
+runs="$(find "$OUT" -maxdepth 1 -name 'result-*.json' | wc -l)"   # no run may go missing from the medians
+[ "$runs" -eq $(( ROUNDS * $# )) ] || { echo "only $runs of $(( ROUNDS * $# )) runs have results" >&2; OVERALL=1; }
 
 if [ "${KEEP:-0}" != 1 ]; then step "delete cluster"; "$KIND" delete cluster --name "$CLUSTER" --kubeconfig "$KCFG" >/dev/null; fi
 [ "$(kubectl config current-context 2>/dev/null || true)" = "$USER_CTX" ] && echo "kubectl context unchanged: $USER_CTX"
