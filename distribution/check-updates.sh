@@ -500,6 +500,7 @@ echo "==> watched changes (a WARNING says what to check; remove the entry once a
 # line; merged or closed: a WARNING.
 WATCH_PRS="
 nginx/nginx#2101 X-Accel-Redirect with \"%\" on an empty URI: whether our patch series or the auth-url and X-Accel paths need it
+nginx/nginx#1679 the least_time decay shift clamped (issue #1675): drop the shift-exponent lines of images/nginx/tests/ubsan.supp once our nginx has it
 "
 # Pins that must not move past a version before something is checked: "<build.sh variable> <version> what".
 # At or below the version: an info line; past it: a WARNING.
