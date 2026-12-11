@@ -98,6 +98,26 @@ jobs:
           distribution/smoke/fetch-tools.sh "$RUNNER_TEMP/bin"
           PATH="$RUNNER_TEMP/bin:$PATH" KIND="$RUNNER_TEMP/bin/kind" distribution/smoke/kind-smoke.sh "$controller"
 
+  lua-modules:
+    # lua-nginx-module's and stream-lua-nginx-module's own tests (a curated set, Test::Nginx::Socket) against
+    # the commit's nginx and patch series under AddressSanitizer, with build.sh's Lua modules and libraries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lua module tests under AddressSanitizer
+        run: distribution/nginx-tests/run-lua-module-tests.sh
+      - name: results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lua-module-tests-results
+          path: distribution/nginx-tests/work
+          retention-days: 14
+          if-no-files-found: ignore
+
   crs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
