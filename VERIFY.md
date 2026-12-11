@@ -52,7 +52,8 @@ signature alone does not make an image a release. A release is what passed its g
   under `oci://ghcr.io/xbp-europe/charts/ingress-nginx`, never under `staging/`.
 
 Deploy from the published paths only, and verify the controller's gate attestation; for the nginx base and
-certgen, which carry no gate attestation, check their digests against the release's manifest or record.
+certgen, which carry no gate attestation, check their digests against the release's manifest or record. The
+admission policies below refuse every image from `staging/`.
 
 ## GitHub artifact attestations (from release 17)
 
@@ -179,11 +180,16 @@ spec:
         images.containers.filter(image, image.matches('^ghcr[.]io/xbp-europe/ingress-nginx/controller[:@]')).all(image,
         verifyAttestationSignatures(image, attestations.gate, [attestors.release]) > 0)
       message: the controller has no gate attestation from XBP-Europe/ingress-nginx's release workflow
+    - expression: >-
+        images.containers.all(image, !image.matches('^ghcr[.]io/xbp-europe/ingress-nginx/staging/'))
+      message: an image from staging/ is not a release (VERIFY.md, Staging)
 ```
 
 Tested: release 16's controller, nginx base and certgen by digest, and its chart (Deployment and Jobs), are
 admitted; refused are the controller by tag without a digest, every image when the identity names another
-branch, and the controller when the policy asks for an attestation type it does not carry.
+branch, and the controller when the policy asks for an attestation type it does not carry. The last
+validation, which refuses every image from `staging/` (a staged build is signed like a release, see Staging),
+came after these tests; it uses only what the first two use.
 
 ## In the cluster: Sigstore policy-controller
 
@@ -236,4 +242,5 @@ spec:
 
 Tested: release 16's controller (by digest, and by its release tag, which policy-controller resolves) and its
 chart are admitted with both policies; refused are the controller when the identity names another branch,
-and when the policy asks for an attestation type it does not carry.
+and when the policy asks for an attestation type it does not carry. Images from `staging/` match neither glob,
+so policy-controller refuses them; keep it that way when you widen a glob.
