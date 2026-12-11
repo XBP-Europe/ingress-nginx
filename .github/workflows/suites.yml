@@ -132,7 +132,7 @@ jobs:
 
   nginx-tests:
     # nginx's own tests against the commit's nginx and patch series, once built with AddressSanitizer and once
-    # with UndefinedBehaviorSanitizer (aborting on the first report)
+    # with UndefinedBehaviorSanitizer (a report fails its test file)
     strategy:
       fail-fast: false
       matrix:
