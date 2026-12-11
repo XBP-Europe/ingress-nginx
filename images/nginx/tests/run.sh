@@ -105,5 +105,14 @@ if prove -I "${SUITE}/lib" -j "${JOBS}" --statefile="${state}" --state=save "${f
   exit 0
 fi
 
-echo "re-running the failed files once, verbosely"
-prove -v -I "${SUITE}/lib" --statefile="${state}" --state=failed
+echo "re-running the failed files once, verbosely, each followed by its error.log without the [debug] lines"
+rerun=$(mktemp)
+rc=0
+TEST_NGINX_CATLOG=1 prove -v -I "${SUITE}/lib" --statefile="${state}" --state=failed > "${rerun}" 2>&1 || rc=$?
+grep -vE '^[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9:]{8} \[debug\] ' "${rerun}"
+# a bailout in the first run records no failed file: a rerun of no file must not pass
+if grep -q '^Files=0,' "${rerun}"; then
+  echo "the rerun ran no file: the first run stopped early" >&2
+  rc=1
+fi
+exit "${rc}"
