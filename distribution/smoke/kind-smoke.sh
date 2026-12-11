@@ -897,9 +897,19 @@ EOF
     seq 1 2000 | xargs -P 8 -I{} sh -c 'case $(( {} % 2 )) in 0) h=h2 ;; *) h=h1 ;; esac
       curl -sk -o /dev/null --max-time 10 --resolve "mix-$h.'"$HOST:$PF_HTTPS"':127.0.0.1" -w "$h %{http_code} %header{x-backend-protocol}\n" "https://mix-$h.'"$HOST:$PF_HTTPS"'/portal/login.do"' \
       > "$WORK/mix-$tag.txt"
-    mixbad="$(awk '!(($1=="h2" && $2==200 && $3=="HTTP/2.0") || ($1=="h1" && $2==200 && $3=="HTTP/1.1"))' "$WORK/mix-$tag.txt" | wc -l)"
+    # A request without any answer (curl's 000: the one port-forward carries all 8 streams and drops one now
+    # and then; 3 of 2000 once, the controller logging no upstream error) is asked again, alone, once. A wrong
+    # answer, an error status or a crossed version is never retried, and the upstream errors count either way.
+    awk '$2 != "000"' "$WORK/mix-$tag.txt" > "$WORK/mix-final-$tag.txt"
+    mixretry=0
+    while read -r h _; do
+      mixretry=$((mixretry + 1)); echo "$h $(mixp "$h")" >> "$WORK/mix-final-$tag.txt"
+    done < <(awk '$2 == "000"' "$WORK/mix-$tag.txt")
+    awk '!(($1=="h2" && $2==200 && $3=="HTTP/2.0") || ($1=="h1" && $2==200 && $3=="HTTP/1.1"))' "$WORK/mix-final-$tag.txt" > "$WORK/mix-bad-$tag.txt"
+    mixbad="$(wc -l < "$WORK/mix-bad-$tag.txt")"
     mixerr="$(k -n ingress-nginx logs "$CPOD" --since-time="$since" 2>/dev/null | grep -cE 'no connection data found for keepalive http2|upstream sent no valid HTTP|upstream sent too large http2 frame|upstream timed out' || true)"
-    mixdetail="$mixbad of $(wc -l < "$WORK/mix-$tag.txt") requests failed or crossed versions, $mixerr upstream errors"
+    mixdetail="$mixbad of $(wc -l < "$WORK/mix-final-$tag.txt") requests failed or crossed versions ($mixretry without an answer asked again), $mixerr upstream errors"
+    [ "$mixbad" = 0 ] || mixdetail="$mixdetail; $(sort "$WORK/mix-bad-$tag.txt" | uniq -c | sort -rn | head -3 | awk '{$1=$1}1' | paste -sd ';' -)"
     if grep -qE '^\s*keepalive [0-9]+ local;' "$WORK/nginx-$tag.conf"; then
       check "HTTP/2 + HTTP/1.1 Ingresses on one backend" "$([ "$mixbad" = 0 ] && [ "$mixerr" = 0 ] && echo ok)" "$mixdetail"
     else
