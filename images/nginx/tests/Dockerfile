@@ -55,8 +55,9 @@ RUN curl -fsSL -o /tmp/nginx-tests.tar.gz \
   && tar -xzf /tmp/nginx-tests.tar.gz -C /opt/nginx-tests --strip-components=1 \
   && rm /tmp/nginx-tests.tar.gz
 
-COPY tests/nginx-tests-no-root.patch /src/tests/
-RUN patch -d /opt/nginx-tests -p1 < /src/tests/nginx-tests-no-root.patch
+COPY tests/nginx-tests-no-root.patch tests/nginx-tests-sanitizer-check.patch /src/tests/
+RUN patch -d /opt/nginx-tests -p1 < /src/tests/nginx-tests-no-root.patch \
+  && patch -d /opt/nginx-tests -p1 < /src/tests/nginx-tests-sanitizer-check.patch
 
 COPY rootfs/build.sh /src/rootfs/build.sh
 COPY rootfs/patches /src/rootfs/patches

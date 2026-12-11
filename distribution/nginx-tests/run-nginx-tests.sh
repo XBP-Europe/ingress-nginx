@@ -18,8 +18,8 @@
 #                                  patches; the harness's own t/harness.t is left out (it expects 00 applied)
 #                       pristine   stock nginx of the same version, no series (the negative control)
 #   --suite COMMIT      nginx-tests commit instead of the harness's pin (full sha; e.g. newer tests)
-#   --sanitizer S       asan: AddressSanitizer; ubsan: UndefinedBehaviorSanitizer (-fsanitize=undefined,
-#                       aborting on the first report)                                          [asan]
+#   --sanitizer S       asan: AddressSanitizer; ubsan: UndefinedBehaviorSanitizer (-fsanitize=undefined
+#                       but alignment; a report fails its test file)                           [asan]
 #   --mode M            run the suite with M, repeatable (one image, one run per mode)       [plain]
 #                       plain      the configurations as written
 #                       aio        TEST_NGINX_GLOBALS_HTTP="aio on; directio 0; tcp_nopush on;" (file AIO, amd64)
