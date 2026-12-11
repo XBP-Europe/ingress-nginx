@@ -93,8 +93,9 @@ REPORT_DIR=""
 ALLOW_FINDINGS=0
 GEOIP=1
 SNAPSHOT_CHECK=1
-# Vulnerability scanner and SBOM generator, pinned by digest. TRIVY_CACHE (env) keeps its database.
-TRIVY_IMAGE=aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+# Vulnerability scanner and SBOM generator, pinned by digest. TRIVY_CACHE (env) keeps its database. From ghcr.io,
+# Aqua's copy of the Docker Hub image (same digest) with its signature (registry/verify-trivy.sh).
+TRIVY_IMAGE=ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
 # Call-graph check of the controller's Go code (golang.org/x/vuln, pinned module version).
 # renovate: datasource=go depName=golang.org/x/vuln
 GOVULNCHECK_VERSION=v1.8.0
@@ -161,14 +162,23 @@ docker info >/dev/null 2>&1 || die "cannot talk to the Docker daemon"
 # image's RUN step and every check in step 6 execute linux/$ARCH binaries.
 # By the platform's own manifest digest, not the index digest: the classic image store keeps one platform
 # per digest and will neither run a local arm64 copy as amd64 nor pull over it ("cannot overwrite digest").
-probe_ref="$({ docker buildx imagetools inspect --raw "$PLATFORM_PROBE_IMAGE" 2>/dev/null || true; } | python3 -c '
-import json, sys
-try: idx = json.load(sys.stdin)
+# The index from Docker Hub's mirror first when DOCKER_HUB_MIRROR is set (ci/docker-hub-mirror.sh; imagetools
+# does not pull through the Docker daemon and its mirror), else from Docker Hub; taken only when its bytes
+# are the pinned digest.
+probe_ref=""
+for src in ${DOCKER_HUB_MIRROR:+"$DOCKER_HUB_MIRROR/library/$PLATFORM_PROBE_IMAGE"} "$PLATFORM_PROBE_IMAGE"; do
+  probe_ref="$({ docker buildx imagetools inspect --raw "$src" 2>/dev/null || true; } | python3 -c '
+import hashlib, json, sys
+raw = sys.stdin.buffer.read()
+if "sha256:" + hashlib.sha256(raw).hexdigest() != sys.argv[2]: sys.exit()
+try: idx = json.loads(raw)
 except ValueError: sys.exit()
 for m in idx.get("manifests", []):
     p = m.get("platform", {})
     if p.get("os") == "linux" and p.get("architecture") == sys.argv[1] and p.get("variant", "v8") == "v8":
-        print(m["digest"]); break' "$ARCH")"
+        print(m["digest"]); break' "$ARCH" "${PLATFORM_PROBE_IMAGE##*@}")"
+  [ -z "$probe_ref" ] || break
+done
 [ -n "$probe_ref" ] || die "cannot resolve $PLATFORM_PROBE_IMAGE for $BUILD_PLATFORM (registry reachable?)"
 probe_arch="$(docker run --rm --platform "$BUILD_PLATFORM" "${PLATFORM_PROBE_IMAGE%@*}@$probe_ref" uname -m 2>/dev/null || true)"
 case "$ARCH:$probe_arch" in

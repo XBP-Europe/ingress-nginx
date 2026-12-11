@@ -55,6 +55,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Docker Hub through mirror.gcr.io
+        # Google's Docker Hub cache: no Docker Hub token, so no rate limit or login outage (the script says how)
+        run: distribution/ci/docker-hub-mirror.sh
       - name: fuzzing
         run: distribution/go-tests/run-go-fuzz.sh --fuzztime 5m
       - name: results
