@@ -98,6 +98,7 @@ data:
   default.conf: |
     server {
       listen 8080;
+      http2 on;    # h2c (prior knowledge) as well: the inputs' CRS host has proxy-http-version "2", as the smoke backend
       location / { return 200 "ok\n"; }
     }
 ---
