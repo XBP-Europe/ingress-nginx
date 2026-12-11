@@ -141,6 +141,11 @@ for mode in "${MODES[@]}"; do
     grep -E '^(nginx version|running [0-9]+ files|Files=|Result:)' "$log" || true
     echo "skipped files: $(grep -cE '^skip ' "$log" || true)"
     grep -E 'ERROR: AddressSanitizer|runtime error:|SUMMARY: UndefinedBehaviorSanitizer|^t?[^ ]*\.t +\.\. +(Failed|Dubious)|Failed tests:' "$log" | head -40 || true
+    # how workers ended, from the rerun's error logs: a sanitizer that halts exits with code 1, which nginx
+    # logs as a notice, not an alert ("no alerts" passes)
+    echo "worker exits in the rerun: $(grep -cE 'process [0-9]+ exited (with code [1-9]|on signal)' "$log" || true)"
+    grep -E 'process [0-9]+ exited (with code [1-9]|on signal)|Sanitizer' "$log" | sed -E 's/^[0-9/: ]+//; s/[0-9]+#[0-9]+/N#N/; s/process [0-9]+/process N/' |
+      sort | uniq -c | sort -rn | head -10 || true
   } | tee -a "$OUT/summary.txt"
 done
 [ "${KEEP:-0}" = 1 ] || docker rmi -f "$IMAGE" >/dev/null 2>&1 || true
