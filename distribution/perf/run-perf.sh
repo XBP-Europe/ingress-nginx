@@ -96,9 +96,13 @@ kind: ConfigMap
 metadata: {name: app-backend, namespace: demo}
 data:
   default.conf: |
-    server {
+    server {       # the CRS hosts: h2c (prior knowledge), as they have proxy-http-version "2" (production's)
       listen 8080;
-      http2 on;    # h2c (prior knowledge) as well: the inputs' CRS host has proxy-http-version "2", as the smoke backend
+      http2 on;
+      location / { return 200 "ok\n"; }
+    }
+    server {       # the plain hosts (HTTP/1.1), on an address of their own: one backend address must not
+      listen 8081; # serve both versions (distribution/README.md), nginx shares its keep-alive pool per address
       location / { return 200 "ok\n"; }
     }
 ---
@@ -115,14 +119,14 @@ spec:
       - name: nginx
         image: $BACKEND_IMAGE
         imagePullPolicy: IfNotPresent
-        ports: [{containerPort: 8080}]
+        ports: [{containerPort: 8080}, {containerPort: 8081}]
         volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}]
       volumes: [{name: conf, configMap: {name: app-backend}}]
 ---
 apiVersion: v1
 kind: Service
 metadata: {name: app, namespace: demo}
-spec: {selector: {app: app}, ports: [{port: 8080, targetPort: 8080}]}
+spec: {selector: {app: app}, ports: [{name: h2c, port: 8080, targetPort: 8080}, {name: http, port: 8081, targetPort: 8081}]}
 ---
 apiVersion: v1
 kind: Pod
@@ -145,15 +149,15 @@ ingresses_yaml() { # all ingresses: app + app-admin with the inputs' annotations
   python3 - "$OUT" "$HOST" "$PLAIN" "$@" <<'PY'
 import json, sys
 out, host, plain, extra = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4:]
-def ing(name, h, paths, ann=None, tls=False):
+def ing(name, h, paths, ann=None, tls=False, port=8081):   # 8080 for the CRS hosts (h2c), 8081 HTTP/1.1
     spec = {"ingressClassName": "nginx", "rules": [{"host": h, "http": {"paths": [{"path": p, "pathType": "Prefix",
-            "backend": {"service": {"name": "app", "port": {"number": 8080}}}} for p in paths]}}]}
+            "backend": {"service": {"name": "app", "port": {"number": port}}}} for p in paths]}}]}
     if tls: spec["tls"] = [{"hosts": [h], "secretName": "demo-tls"}]
     return {"apiVersion": "networking.k8s.io/v1", "kind": "Ingress",
             "metadata": {"name": name, "namespace": "demo", "annotations": ann or {}}, "spec": spec}
 items = []
 for n in ("app", "app-admin"):
-    d = json.load(open(f"{out}/ing-{n}.json")); items.append(ing(n, host, d["paths"], d["annotations"], True))
+    d = json.load(open(f"{out}/ing-{n}.json")); items.append(ing(n, host, d["paths"], d["annotations"], True, 8080))
 items += [ing(f"p{i:02d}", f"p{i:02d}.perf.test", ["/"]) for i in range(1, plain + 1)]
 items += [ing(e.split(".")[0], e, ["/"]) for e in extra]
 print(json.dumps({"apiVersion": "v1", "kind": "List", "items": items}))
@@ -189,7 +193,10 @@ run_load() { # scenario name, qps, url -> JSON summary line; fails without one (
   [ "$phase" = Succeeded ] || return 1
   python3 -c '
 import json, sys
-t = open(sys.argv[2]).read(); d, _ = json.JSONDecoder().raw_decode(t[t.index("{"):])   # after any log lines
+# the pod log holds stderr too, line by line between the result lines (log records, a text summary). The
+# result is indented JSON: a line "{", indented lines, a line "}"; stderr lines start in column 0.
+t = "\n".join(l for l in open(sys.argv[2]).read().splitlines() if l in ("{", "}") or l[:1] in (" ", "\t"))
+d = json.loads(t)
 h = d["DurationHistogram"]; p = {x["Percentile"]: x["Value"] for x in h.get("Percentiles", [])}
 rc = d.get("RetCodes", {}); ok = rc.get("200", 0) + rc.get(200, 0); total = h["Count"]
 print(json.dumps({"scenario": sys.argv[1], "qps": round(d["ActualQPS"], 1), "requests": total, "non200": total - ok,
