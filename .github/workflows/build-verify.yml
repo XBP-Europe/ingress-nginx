@@ -34,6 +34,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Docker Hub through mirror.gcr.io
+        # Google's Docker Hub cache: no Docker Hub token, so no rate limit or login outage (the script says how)
+        run: distribution/ci/docker-hub-mirror.sh
       - name: lint
         run: distribution/lint.sh
       - name: chart version rules
@@ -47,6 +50,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Docker Hub through mirror.gcr.io
+        # Google's Docker Hub cache: no Docker Hub token, so no rate limit or login outage (the script says how)
+        run: distribution/ci/docker-hub-mirror.sh
       - name: Go unit tests
         run: distribution/go-tests/run-go-tests.sh
       - name: Lua unit tests
@@ -103,6 +109,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Docker Hub through mirror.gcr.io
+        # Google's Docker Hub cache: no Docker Hub token, so no rate limit or login outage (the script says how)
+        run: distribution/ci/docker-hub-mirror.sh
       - name: registry layer tests
         run: distribution/registry/test-registry.sh
       - name: release staging tests
@@ -135,6 +144,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Docker Hub through mirror.gcr.io
+        # Google's Docker Hub cache: no Docker Hub token, so no rate limit or login outage (the script says how)
+        run: distribution/ci/docker-hub-mirror.sh
       - name: refresh guard tests
         run: distribution/refresh/test-guard.sh
       - name: log
@@ -162,6 +174,9 @@ jobs:
           # the build checks TAG against the nearest upstream controller-v* tag
           fetch-depth: 0
           persist-credentials: false
+      - name: Docker Hub through mirror.gcr.io
+        # Google's Docker Hub cache: no Docker Hub token, so no rate limit or login outage (the script says how)
+        run: distribution/ci/docker-hub-mirror.sh
       - name: free disk space
         # the nginx base build needs about 15 GB; hosted runners start with roughly 14 GB free
         run: |

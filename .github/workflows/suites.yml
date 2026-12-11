@@ -30,6 +30,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Docker Hub through mirror.gcr.io
+        # Google's Docker Hub cache: no Docker Hub token, so no rate limit or login outage (the script says how)
+        run: distribution/ci/docker-hub-mirror.sh
       - name: free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
@@ -83,6 +86,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Docker Hub through mirror.gcr.io
+        # Google's Docker Hub cache: no Docker Hub token, so no rate limit or login outage (the script says how)
+        run: distribution/ci/docker-hub-mirror.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.images == 'staged' && 'staged' || 'images-amd64' }}
@@ -109,6 +115,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Docker Hub through mirror.gcr.io
+        # Google's Docker Hub cache: no Docker Hub token, so no rate limit or login outage (the script says how)
+        run: distribution/ci/docker-hub-mirror.sh
       - name: Lua module tests under AddressSanitizer
         run: distribution/nginx-tests/run-lua-module-tests.sh
       - name: results
@@ -130,6 +139,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Docker Hub through mirror.gcr.io
+        # Google's Docker Hub cache: no Docker Hub token, so no rate limit or login outage (the script says how)
+        run: distribution/ci/docker-hub-mirror.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.images == 'staged' && 'staged' || 'images-amd64' }}
@@ -166,6 +178,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Docker Hub through mirror.gcr.io
+        # Google's Docker Hub cache: no Docker Hub token, so no rate limit or login outage (the script says how)
+        run: distribution/ci/docker-hub-mirror.sh
       - name: nginx tests under ${{ matrix.sanitizer }}
         # one binary, three runs as in nginx's own CI: plain, file AIO, thread-pool AIO with aio_write
         env:
@@ -194,6 +209,9 @@ jobs:
         with:
           fetch-depth: 0  # the chart build (build-chart.sh of HEAD) reads the tags
           persist-credentials: false
+      - name: Docker Hub through mirror.gcr.io
+        # Google's Docker Hub cache: no Docker Hub token, so no rate limit or login outage (the script says how)
+        run: distribution/ci/docker-hub-mirror.sh
       - name: free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL

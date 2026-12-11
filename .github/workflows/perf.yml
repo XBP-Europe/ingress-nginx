@@ -35,6 +35,9 @@ jobs:
         with:
           fetch-depth: 0  # the chart build (build-chart.sh of HEAD) reads the tags
           persist-credentials: false
+      - name: Docker Hub through mirror.gcr.io
+        # Google's Docker Hub cache: no Docker Hub token, so no rate limit or login outage (the script says how)
+        run: distribution/ci/docker-hub-mirror.sh
       - name: free disk space
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
