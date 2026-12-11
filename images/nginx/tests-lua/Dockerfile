@@ -31,6 +31,8 @@ RUN apt-get update \
     build-essential \
     ca-certificates \
     curl \
+    iproute2 \
+    libcap2-bin \
     libhttp-message-perl \
     libipc-run-perl \
     liblist-moreutils-perl \
@@ -64,7 +66,9 @@ RUN /src/tests-lua/build.sh
 COPY tests-lua/run.sh tests-lua/files.txt /src/tests-lua/
 COPY tests-lua/t /opt/lua-tests/xbp/t
 
-RUN useradd --create-home tester && chown -R tester /opt/lua-tests
+# ip with cap_net_admin: run.sh's prohibit route for 0.0.0.0/8, as tester (docker run --cap-add NET_ADMIN)
+RUN useradd --create-home tester && chown -R tester /opt/lua-tests \
+  && setcap cap_net_admin+ep "$(command -v ip)"
 USER tester
 
 ENTRYPOINT ["/src/tests-lua/run.sh"]

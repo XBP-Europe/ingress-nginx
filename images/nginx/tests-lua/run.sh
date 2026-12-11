@@ -36,6 +36,11 @@ JOBS=${JOBS:-$(( $(nproc) < 8 ? $(nproc) : 8 ))}
 # a random port and servroot per test process: Test::Nginx::Socket uses one t/servroot and port 1984 otherwise,
 # and parallel files remove each other's servroot and collide on the port
 export TEST_NGINX_RANDOMIZE=1
+# The balancer tests connect to 0.0.0.1 and expect connect() to fail at once ([crit], an old kernel's EINVAL).
+# Current kernels route 0.0.0.0/8, so the SYN goes to the default gateway and the test times out: a
+# prohibit route fails it at once (EACCES, which nginx also logs as [crit]). Connections to 0.0.0.0 itself
+# go to loopback before the route lookup.
+ip route add prohibit 0.0.0.0/8 2>/dev/null || echo "note: no prohibit route for 0.0.0.0/8 (needs NET_ADMIN); the 0.0.0.1 tests time out"
 cat /opt/nginx/build-info
 
 prove_in() { # SUITE PROVE-ARGS…: prove in the suite's root (/opt/lua-tests/SUITE, its tests in t/)

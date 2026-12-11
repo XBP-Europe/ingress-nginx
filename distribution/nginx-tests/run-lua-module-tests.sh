@@ -44,7 +44,8 @@ docker build --progress=plain -f "$CTX/tests-lua/Dockerfile" -t "$IMAGE" "$CTX" 
 built=$(date +%s)
 rm -rf "$CTX"
 set +e
-docker run --rm ${JOBS:+-e "JOBS=$JOBS"} "$IMAGE" "$@" > "$OUT/test.log" 2>&1
+# NET_ADMIN: run.sh makes 0.0.0.0/8 unreachable in the container (see there)
+docker run --rm --cap-add NET_ADMIN ${JOBS:+-e "JOBS=$JOBS"} "$IMAGE" "$@" > "$OUT/test.log" 2>&1
 rc=$?
 set -e
 [ "${KEEP:-0}" = 1 ] || docker rmi -f "$IMAGE" >/dev/null 2>&1 || true
