@@ -61,8 +61,12 @@ and how the change was tested.
 **nginx base image** (`images/nginx/rootfs/`):
 
 - nginx 1.31.11 instead of 1.27.1, with the Lua modules and libraries of OpenResty 1.31.9.1, and the
-  OpenResty nginx core patches the base uses regenerated for 1.31.11 (`images/nginx/rootfs/patches/`);
-  njs removed.
+  OpenResty nginx core patches the base uses regenerated for 1.31.11 (`images/nginx/rootfs/patches/`),
+  plus two more of OpenResty's 1.31.11 set that the Lua modules use: `balancer_pool_max_retry` (a failed
+  cached upstream connection no longer adds a try beyond `proxy-next-upstream-tries`) and
+  `http2_subreq_error_wakeup` (an HTTP/2 client that goes away during a Lua subrequest, such as the
+  external-auth one, no longer has nginx wake the parent request while the subrequest still runs:
+  undefined behaviour); njs removed.
 - lua-nginx-module, stream-lua and LuaJIT at reviewed master commits after OpenResty 1.31.9.1's, for the
   bugfixes since (`images/nginx/rootfs/build.sh`).
 - libmodsecurity 3.0.17 and OWASP CRS 4.31.0.
