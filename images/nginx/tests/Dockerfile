@@ -25,22 +25,31 @@ FROM ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce
 # HTTP/3, FastCGI, memcached and WebSocket tests instead of skipping them.
 RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    autoconf \
+    automake \
     build-essential \
     ca-certificates \
     curl \
+    git \
     libcache-memcached-fast-perl \
     libcache-memcached-perl \
     libcryptx-perl \
+    libcurl4-openssl-dev \
     libfcgi-perl \
     libio-socket-ssl-perl \
     libnet-ssleay-perl \
+    libmaxminddb-dev \
     libpcre3-dev \
     libprotocol-websocket-perl \
     libssl-dev \
+    libtool \
+    libxml2-dev \
+    libyajl-dev \
     memcached \
     openssl \
     patch \
     perl \
+    pkg-config \
     zlib1g-dev \
   && rm -rf /var/lib/apt/lists/*
 
@@ -67,6 +76,9 @@ COPY tests/build-nginx.sh /src/tests/build-nginx.sh
 ARG FLAVOR=patched
 # asan (the default: AddressSanitizer) or ubsan (UndefinedBehaviorSanitizer)
 ARG SANITIZER=asan
+# 1 (the default): libmodsecurity (make check) and ModSecurity-nginx as a dynamic module, its tests in run.sh
+ARG MODSECURITY=1
+ARG MODSECURITY_CHECK=1
 RUN /src/tests/build-nginx.sh
 
 COPY tests/run.sh tests/skip.txt tests/ubsan.supp /src/tests/
