@@ -127,6 +127,13 @@ if [[ "${MODSECURITY}" == 1 ]]; then
       ASAN_OPTIONS=detect_leaks=0 make -j"$(nproc)" check > "${PREFIX}-modsecurity-check.log" 2>&1 ||
         { tail -60 "${PREFIX}-modsecurity-check.log"; echo "libmodsecurity make check failed" >&2; exit 13; }
       grep -E '^# (TOTAL|PASS|FAIL|ERROR|XFAIL|SKIP):' "${PREFIX}-modsecurity-check.log" || true
+      # UBSan reports and goes on (-fsanitize-recover), so a test with a report still passes: a report anywhere
+      # fails the check (the test harness keeps each test's output in a .log of its own)
+      ub="$(grep -rh --include='*.log' 'runtime error:' . "${PREFIX}-modsecurity-check.log" 2>/dev/null |
+        sed -E 's/0x[0-9a-f]+/ADDR/g' | sort | uniq -c | sort -rn || true)"
+      if [[ -n "${ub}" ]]; then
+        echo "${ub}" | head -20; echo "libmodsecurity make check: undefined behaviour reported" >&2; exit 13
+      fi
     fi
   )
   curl -fsSL -o "${BUILD_DIR}/connector.tar.gz" "https://github.com/owasp-modsecurity/ModSecurity-nginx/archive/${conn_ver}.tar.gz"

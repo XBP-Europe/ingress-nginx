@@ -67,12 +67,21 @@ rm -rf "${probe}"
 
 if [[ $# -gt 0 ]]; then
   files=()
+  mods=0
   for f in "$@"; do
     case "${f}" in
       t/*) files+=("${FORK_TESTS}/${f#t/}") ;;
+      modsecurity*.t) files+=("/opt/modsecurity-tests/${f}"); mods=1 ;;   # the connector's own
       *) files+=("${f}") ;;
     esac
   done
+  # as modsecurity_tests(): the module loaded, no ODR report for its ngx_module_names
+  if [[ "${mods}" == 1 ]]; then
+    mod="${TEST_NGINX_BINARY%/sbin/nginx}/modules/ngx_http_modsecurity_module.so"
+    [[ -f "${mod}" ]] || { echo "no ModSecurity module in this image (MODSECURITY=0)" >&2; exit 2; }
+    export TEST_NGINX_GLOBALS="load_module ${mod}; ${TEST_NGINX_GLOBALS:-}"
+    export ASAN_OPTIONS="${ASAN_OPTIONS}:detect_odr_violation=0"
+  fi
   exec prove -v -I "${SUITE}/lib" "${files[@]}"
 fi
 
