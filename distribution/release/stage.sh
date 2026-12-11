@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Staging of a release build (plan §7 step 1): the multi-arch index of the platform manifests the builds pushed,
 # an SBOM and a provenance attestation on each platform manifest, the signature on the index, and the staged
-# record that names them. release.yml runs it against the private staging packages; test-stage.sh against a
+# record that names them. release.yml runs it against the staging packages; test-stage.sh against a
 # local registry. What it makes is exactly what distribution/registry/registry.sh verify requires.
 #
 #   stage.sh index REPO TAG DIGEST...           the index of the platform manifests DIGEST... (linux images of
