@@ -123,9 +123,18 @@ k -n demo rollout status deploy/app --timeout=120s >/dev/null
 k -n demo rollout status deploy/ws --timeout=180s >/dev/null
 svc="ingress-nginx-controller.ingress-nginx.svc.cluster.local"
 ready=0
-probe() { # HOST: fortio's own curl through the controller Service; its output in $OUT/probe-HOST.txt
-  k -n demo run "probe-$RANDOM" --rm -i --restart=Never --image="$FORTIO" --image-pull-policy=Never --quiet -- \
-    curl -H "Host: $1" "http://$svc/" > "$OUT/probe-$1.txt" 2>&1 || true
+probe() { # HOST: fortio's own curl through the controller Service, in a pod of its own; its log in $OUT/probe-HOST.txt
+  # (not `kubectl run -i`: what a quick command writes before kubectl attaches is lost, in CI the status line)
+  local pod="probe-$RANDOM" phase=""
+  k -n demo run "$pod" --restart=Never --image="$FORTIO" --image-pull-policy=Never -- \
+    curl -H "Host: $1" "http://$svc/" >/dev/null 2>&1 || return 1
+  for _ in $(seq 1 60); do
+    phase="$(k -n demo get pod "$pod" -o jsonpath='{.status.phase}' 2>/dev/null)"
+    case "$phase" in Succeeded|Failed) break ;; esac
+    sleep 1
+  done
+  k -n demo logs "pod/$pod" > "$OUT/probe-$1.txt" 2>&1 || true
+  k -n demo delete pod "$pod" --wait=false >/dev/null 2>&1 || true
   grep -q ' 200 OK' "$OUT/probe-$1.txt"
 }
 for _ in $(seq 1 30); do  # both Ingress hosts answer through the controller Service
