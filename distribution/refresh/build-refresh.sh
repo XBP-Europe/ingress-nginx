@@ -111,7 +111,11 @@ by="xbp-europe refresh of $base_digest: apk upgrade ($changes package changes), 
 python3 -I "$HERE/refresh.py" image "$W/base-manifest.json" "$W/base-config.json" "$W/layer.tar.gz" "$DIFFID" \
   "$labels" "$by" "$W" > "$W/digest"
 NEW="$(cat "$W/digest")"
-crane "${CRANE[@]}" copy "$BASE" "$REPO@$base_digest" >/dev/null 2>&1 || die "cannot copy the baseline into $REPO"
+# the baseline into $REPO from a local copy (OCI layout), not crane copy: a copy within one registry mounts the
+# blobs from the source repository, and ghcr.io refuses that into a package that does not exist yet (staging is
+# deleted after every release, release/delete-staging.sh; see build-ingress-nginx.sh push_image)
+crane "${CRANE[@]}" pull --format=oci "$BASE" "$W/baseline" >/dev/null 2>&1 &&
+  crane "${CRANE[@]}" push "$W/baseline" "$REPO@$base_digest" >/dev/null 2>&1 || die "cannot copy the baseline into $REPO"
 oras blob push "${ORAS[@]}" "$REPO@$LAYER" "$W/layer.tar.gz" >/dev/null || die "cannot push the layer"
 oras blob push "${ORAS[@]}" "$REPO@sha256:$(sha256sum "$W/config.json" | cut -d' ' -f1)" "$W/config.json" >/dev/null ||
   die "cannot push the config"
