@@ -43,7 +43,8 @@ done
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 M="$W/release-$N.json"
 "$HERE/changes.py" "${REMOTE:-origin}" "$N" > "$W/changes.json" || die "cannot work out the changes since the previous release"
-# a refresh's Trivy reports (KNOWN_REPORTS: the refresh-* artifacts of this run), for the notes' Known issues
+# a refresh's Trivy reports (KNOWN_REPORTS: the refresh-* artifacts of this run), for the notes' Known issues; a
+# recovery run has none (it builds nothing): its notes have no Known issues, and the daily check's issue lists them
 known=()
 if [ -n "${KNOWN_REPORTS:-}" ] && [ -d "$KNOWN_REPORTS" ]; then
   mapfile -t known < <(find "$KNOWN_REPORTS" -name trivy-report.json | sort)

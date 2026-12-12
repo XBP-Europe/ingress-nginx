@@ -1,8 +1,9 @@
 # Every commit of a pull request that changes what the controller, its nginx files or the chart do needs an
 # upgrade decision (CONTRIBUTING.md, "Upgrade notes"): an "Xbp-Compat:" trailer with what someone upgrading has
 # to do, or "Xbp-Compat: none". The release notes list these notes; without a decision a change would pass as
-# needing no action. A base update (update/**) brings upstream's commits: the release decides on the base
-# (distribution/release/compat-reviewed, "base <tag>"), and release.yml checks it before building.
+# needing no action. A base update (a branch update/** of this repository, base-update.sh) brings upstream's
+# commits: the release decides on the base (distribution/release/compat-reviewed, "base <tag>"), and release.yml
+# checks it before building. A branch of that name from a fork is checked like any other.
 name: upgrade-notes
 
 on:
@@ -13,7 +14,7 @@ permissions:
 
 jobs:
   decisions:
-    if: ${{ !startsWith(github.head_ref, 'update/') }}
+    if: ${{ !(startsWith(github.head_ref, 'update/') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
