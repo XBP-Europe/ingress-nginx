@@ -101,10 +101,19 @@ jobs:
       - name: smoke test in kind
         env:
           NODE_IMAGE: ${{ matrix.node }}
+          DIAG_DIR: ${{ runner.temp }}/smoke-diag   # the evidence of a failed check (kind-smoke.sh)
         run: |
           { read -r controller; read -r _; } < "$RUNNER_TEMP/images/images.txt"
           distribution/smoke/fetch-tools.sh "$RUNNER_TEMP/bin"
           PATH="$RUNNER_TEMP/bin:$PATH" KIND="$RUNNER_TEMP/bin/kind" distribution/smoke/kind-smoke.sh "$controller"
+      - name: the smoke test's evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-diag-k8s-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/smoke-diag
+          retention-days: 14
+          if-no-files-found: ignore
 
   lua-modules:
     # lua-nginx-module's and stream-lua-nginx-module's own tests (a curated set, Test::Nginx::Socket) against
