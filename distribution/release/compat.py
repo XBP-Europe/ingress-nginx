@@ -4,23 +4,31 @@ does needs one, so that the release notes' "Upgrade notes" (changes.py, release-
 release says "no change needs action" only when someone decided so for each change.
 
 A decision is an "Xbp-Compat:" trailer on the commit: the note someone upgrading has to act on, or "none".
-distribution/release/compat-reviewed holds the decisions made after a commit was merged without one, and the
-decisions on rebases onto a new upstream base:
+distribution/release/compat-reviewed holds the decisions made after a commit was merged (also to correct a
+trailer: its line wins), and the decisions on rebases onto a new upstream base (CONTRIBUTING.md, "Upgrade
+notes"):
 
   <commit> none|<note>        the full hash, or at least 12 characters of it
   base <tag> none|<note>      the upstream changes up to <tag> (controller-vX.Y.Z), after a rebase onto it
 
+A line keeps covering its commit after a base update rewrote the hash: a commit with the same author, author
+date and subject, or the same patch, is the same change (the listed commit is fetched by its full hash when the
+clone does not have it; once the server has collected it, the release names the commit and its line needs the
+new hash).
+
 The behaviour paths (BEHAVIOUR): the controller's code (internal/, cmd/, pkg/), the image's nginx files
-(rootfs/etc/nginx/: template, Lua) and the chart's templates and values; tests and test data are not.
+(rootfs/etc/nginx/: template, Lua), the chart's templates and values and our overlay of them
+(distribution/chart/); tests and test data are not.
 
   compat.py check BASE HEAD         the commits BASE..HEAD (a pull request) that need a decision and have none;
                                     compat-reviewed is read from HEAD
   compat.py release REMOTE COMMIT   the same for a release of COMMIT, since the latest published release whose
-                                    source commit is COMMIT or an ancestor; after a rebase (none is), since the
-                                    latest published release by patch: the commits on top of COMMIT's upstream
-                                    base whose patch is not on top of that release's, plus the base itself
+                                    source commit is COMMIT or an ancestor; after a base update (none is), since
+                                    the latest published release: the commits on top of COMMIT's upstream base
+                                    that are not on top of that release's base (same author, date and subject,
+                                    or the same patch), plus the base itself when it changed
 
-Exit 0 nothing missing, 1 some decisions missing (listed) or an error, 2 usage.
+Exit 0 nothing missing, 1 some decisions missing (listed on stderr) or an error, 2 usage.
 """
 import json
 import os
@@ -30,7 +38,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REVIEWED = "distribution/release/compat-reviewed"
-BEHAVIOUR = re.compile(r"^(internal|cmd|pkg)/|^rootfs/etc/nginx/|^charts/ingress-nginx/(templates/|values\.yaml$)")
+BEHAVIOUR = re.compile(r"^(internal|cmd|pkg)/|^rootfs/etc/nginx/|^charts/ingress-nginx/(templates/|values\.yaml$)|"
+                       r"^distribution/chart/(templates/|values\.yaml$)")
 NOT_BEHAVIOUR = re.compile(r"_test\.go$|(^|/)testdata/|(^|/)tests?/")
 UPSTREAM_TAG = "controller-v[0-9]*"  # upstream's controller tags; ours carry "-xbp.N"
 
@@ -60,41 +69,84 @@ def trailers(commit):
     return [t.strip() for t in out.strip("\n").split("\x1f") if t.strip()]
 
 
-def load_reviewed(rev):
-    """(commits, bases) of compat-reviewed at rev: {hash prefix: note or "none"}, {tag: note or "none"}."""
-    try:
-        text = git("show", f"{rev}:{REVIEWED}")
-    except Error:
-        return {}, {}
-    commits, bases = {}, {}
-    for n, line in enumerate(text.splitlines(), 1):
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        parts = line.split(None, 2)
-        if parts[0] == "base" and len(parts) == 3:
-            bases[parts[1]] = parts[2].strip()
-        elif re.fullmatch(r"[0-9a-f]{12,40}", parts[0]) and len(parts) >= 2:
-            commits[parts[0]] = line.split(None, 1)[1].strip()
-        else:
-            raise Error(f"{REVIEWED}:{n}: not '<commit> none|<note>' or 'base <tag> none|<note>': {line}")
-    return commits, bases
+def identity(commit):
+    """What a rebase or cherry-pick keeps: the author, the author date and the subject."""
+    return git("log", "-1", "--format=%ae%x00%at%x00%s", commit).strip("\n")
 
 
-def reviewed_note(commit, commits):
-    for prefix, note in commits.items():
-        if commit.startswith(prefix):
-            return note
-    return None
+def patch_id(commit):
+    """The stable patch id of one commit, or None (no diff)."""
+    log = subprocess.run(["git", "show", "--format=commit %H", "-p", commit], capture_output=True, check=True).stdout
+    out = subprocess.run(["git", "patch-id", "--stable"], input=log, capture_output=True, check=True).stdout.decode()
+    return out.split()[0] if out.strip() else None
 
 
-def decisions(commit, commits):
-    """The commit's decisions (trailers, else its compat-reviewed entry); [] when it has none."""
-    t = trailers(commit)
-    if t:
-        return t
-    note = reviewed_note(commit, commits)
-    return [note] if note else []
+def has_commit(h):
+    return subprocess.run(["git", "cat-file", "-e", f"{h}^{{commit}}"], capture_output=True).returncode == 0
+
+
+class Reviewed:
+    """compat-reviewed at a revision: commit lines (matched by hash prefix, or after a rewrite by identity or
+    patch) and base lines."""
+
+    def __init__(self, rev, remote=None):
+        self.commits, self.bases, self._keys = {}, {}, None
+        self.remote = remote
+        try:
+            text = git("show", f"{rev}:{REVIEWED}")
+        except Error:
+            self.present = False
+            return
+        self.present = True
+        for n, line in enumerate(text.splitlines(), 1):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split(None, 2)
+            if parts[0] == "base" and len(parts) == 3:
+                self.bases[parts[1]] = parts[2].strip()
+            elif re.fullmatch(r"[0-9a-f]{12,40}", parts[0]) and len(parts) >= 2:
+                self.commits[parts[0]] = line.split(None, 1)[1].strip()
+            else:
+                raise Error(f"{REVIEWED}:{n}: not '<commit> none|<note>' or 'base <tag> none|<note>': {line}")
+
+    def _resolve(self):
+        """{identity: note} and {patch id: note} of the listed commits this clone has or can fetch."""
+        if self._keys is None:
+            by_id, by_patch = {}, {}
+            for h, note in self.commits.items():
+                if not has_commit(h) and self.remote and len(h) == 40:
+                    subprocess.run(["git", "fetch", "-q", "--no-tags", self.remote, h], capture_output=True)
+                if has_commit(h):
+                    by_id[identity(h)] = note
+                    p = patch_id(h)
+                    if p:
+                        by_patch[p] = note
+            self._keys = (by_id, by_patch)
+        return self._keys
+
+    def note(self, commit):
+        for prefix, note in self.commits.items():
+            if commit.startswith(prefix):
+                return note
+        if not self.commits:
+            return None
+        by_id, by_patch = self._resolve()
+        if identity(commit) in by_id:
+            return by_id[identity(commit)]
+        p = patch_id(commit)
+        return by_patch.get(p) if p else None
+
+
+def load_reviewed(rev, remote=None):
+    return Reviewed(rev, remote)
+
+
+def decisions(commit, reviewed):
+    """The commit's decisions: its compat-reviewed line (which wins, to correct a trailer), else its trailers;
+    [] when it has none."""
+    note = reviewed.note(commit)
+    return [note] if note else trailers(commit)
 
 
 def notes_of(decs):
@@ -102,25 +154,18 @@ def notes_of(decs):
 
 
 def upstream_base(commit):
-    """The upstream tag commit is built on (the nearest controller-vX.Y.Z without a "-" suffix), or None."""
+    """The upstream tag commit is built on (the nearest controller-vX.Y.Z without a suffix), or None."""
     r = subprocess.run(["git", "describe", "--tags", "--abbrev=0", "--match", UPSTREAM_TAG, "--exclude",
                         "controller-v*-*", commit], capture_output=True, text=True)
     return r.stdout.strip() or None
 
 
-def patch_ids(rng):
-    """{patch id: commit} of the non-merge commits of rng; commits without a diff have none."""
-    log = subprocess.run(["git", "log", "--no-merges", "-p", "--format=commit %H", rng], capture_output=True,
-                         check=True).stdout
-    out = subprocess.run(["git", "patch-id", "--stable"], input=log, capture_output=True, check=True).stdout
-    return {line.split()[0]: line.split()[1] for line in out.decode().splitlines() if line.strip()}
-
-
 def range_commits(prev_src, src):
     """The commits a release of src brings since a release of prev_src: (commits, rebase or None).
 
-    Same base: prev_src..src. After a rebase onto another upstream tag: the commits on top of src's base whose
-    patch is not on top of prev_src's base, and rebase = {"from": tag, "to": tag}."""
+    prev_src an ancestor: prev_src..src. Otherwise (a base update rewrote the history): the commits on top of src's
+    upstream base that are not on top of prev_src's, by identity (author, author date, subject: a rebase keeps it,
+    a conflict fix does not change it) or by patch; rebase = {"from": tag, "to": tag} when the base changed."""
     if prev_src == src or is_ancestor(prev_src, src):
         return git("rev-list", "--no-merges", "--reverse", f"{prev_src}..{src}").split(), None
     old, new = upstream_base(prev_src), upstream_base(src)
@@ -128,22 +173,21 @@ def range_commits(prev_src, src):
         raise Error(f"release source {src[:12]} does not descend from {prev_src[:12]}, and the upstream base of "
                     f"{'both' if not old and not new else src[:12] if not new else prev_src[:12]} is unknown "
                     f"(no {UPSTREAM_TAG} tag)")
-    before = set(patch_ids(f"{old}..{prev_src}"))
+    before = git("rev-list", "--no-merges", f"{old}..{prev_src}").split()
+    ids, patches = {identity(c) for c in before}, {patch_id(c) for c in before} - {None}
     mine = git("rev-list", "--no-merges", "--reverse", f"{new}..{src}").split()
-    now = patch_ids(f"{new}..{src}")
-    kept = {c for pid, c in now.items() if pid in before}
-    return [c for c in mine if c not in kept], {"from": old, "to": new}
+    fresh = [c for c in mine if identity(c) not in ids and patch_id(c) not in patches]
+    return fresh, ({"from": old, "to": new} if old != new else None)
 
 
-def missing(commits, rev, rebase=None):
+def missing(commits, reviewed, rebase=None):
     """The commits (with their behaviour files) and the base that need a decision and have none."""
-    reviewed, bases = load_reviewed(rev)
     out = []
     for c in commits:
         files = behaviour_files(c)
         if files and not decisions(c, reviewed):
             out.append({"commit": c, "subject": git("log", "-1", "--format=%s", c).strip(), "files": files})
-    if rebase and rebase["from"] != rebase["to"] and rebase["to"] not in bases:
+    if rebase and rebase["to"] not in reviewed.bases:
         out.append({"base": rebase["to"], "from": rebase["from"]})
     return out
 
@@ -164,8 +208,8 @@ def published(remote, below=None):
 
 
 def previous_release(releases, src):
-    """The release src is compared with: the highest whose source is src or an ancestor; else (a rebase) the
-    highest of all; None for the first release. {"n", "source_commit", "rebased"}."""
+    """The release src is compared with: the highest whose source is src or an ancestor; else (a base update)
+    the highest of all; None for the first release. {"n", "source_commit", "rebased"}."""
     for m, s in releases:
         if s == src or is_ancestor(s, src):
             return {"n": m, "source_commit": s, "rebased": False}
@@ -175,18 +219,18 @@ def previous_release(releases, src):
     return None
 
 
-def report(miss):
+def report(miss, file=sys.stderr):
     for x in miss:
         if "base" in x:
             print(f"MISSING the upstream base {x['base']} (rebased from {x['from']}): review its upstream changes and "
-                  f"record 'base {x['base']} none|<note>' in {REVIEWED}")
+                  f"record 'base {x['base']} none|<note>' in {REVIEWED}", file=file)
         else:
             print(f"MISSING {x['commit'][:12]} {x['subject']}: changes {', '.join(x['files'][:4])}"
-                  f"{' …' if len(x['files']) > 4 else ''}")
+                  f"{' …' if len(x['files']) > 4 else ''}", file=file)
     if miss:
         print(f"Give each an upgrade decision: an 'Xbp-Compat: <what someone upgrading must do>' or "
               f"'Xbp-Compat: none' trailer (git commit --amend before merging), or after the merge a line in "
-              f"{REVIEWED} (CONTRIBUTING.md, \"Upgrade notes\").")
+              f"{REVIEWED} (CONTRIBUTING.md, \"Upgrade notes\").", file=file)
 
 
 def main(argv):
@@ -194,7 +238,7 @@ def main(argv):
         if len(argv) == 4 and argv[1] == "check":
             base, head = argv[2], argv[3]
             commits = git("rev-list", "--no-merges", "--reverse", f"{base}..{head}").split()
-            miss = missing(commits, head)
+            miss = missing(commits, load_reviewed(head))
             print(f"{len(commits)} commits, {sum(1 for c in commits if behaviour_files(c))} change behaviour, "
                   f"{len(miss)} without an upgrade decision")
         elif len(argv) == 4 and argv[1] == "release":
@@ -204,7 +248,7 @@ def main(argv):
                 print("no published release: nothing to compare with")
                 return 0
             commits, rebase = range_commits(prev["source_commit"], src)
-            miss = missing(commits, src, rebase)
+            miss = missing(commits, load_reviewed(src, remote), rebase)
             how = f", rebased from {rebase['from']} onto {rebase['to']}" if rebase else ""
             print(f"since release {prev['n']} ({prev['source_commit'][:12]}{how}): {len(commits)} commits, "
                   f"{len(miss)} without an upgrade decision")
