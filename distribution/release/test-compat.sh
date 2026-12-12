@@ -149,6 +149,65 @@ check "18's notes: the rebase with the upstream compare link" expect-ok grep -qF
 check "18's notes: the base's upgrade note, not 'the same source'" expect-ok sh -c "
   grep -qF -- '- upstream now refuses y: remove it first' '$T/notes18.md' && ! grep -qF 'The same source' '$T/notes18.md'"
 
+# ---- decisions that survive a base update (the review of public #101)
+git checkout -q main
+UNREL="$(commit internal/unrel.go "fix(controller): merged after 16")"
+printf '%s none\n' "$UNREL" >> distribution/release/compat-reviewed
+git add -A; git commit -qm "its decision after the merge"; git push -q "$R" main
+check "main after 16: the unreleased commit is covered by its compat-reviewed line" expect-ok "$CO" release "$R" HEAD
+# upstream rewrites the line next to the one release 16's "a change" appended to: its cherry-pick conflicts
+git checkout -q -b up2 "$U1"
+printf 'base changed upstream\n' > internal/a.go; git commit -qam "upstream: reword a.go"; git tag controller-v1.0.2
+git checkout -q -b update/v1.0.2 controller-v1.0.2
+for c in $(git rev-list --reverse --no-merges "$U0..main"); do
+  if ! git cherry-pick "$c" >/dev/null 2>&1; then   # resolved: the commit's file with upstream's first line
+    git show "$c:internal/a.go" | sed '1s/.*/base changed upstream/' > internal/a.go
+    git add -A; GIT_EDITOR=true git cherry-pick --continue >/dev/null
+  fi
+done
+NOP="$(git log --format=%H --grep='^fix(controller): a change$' -1)"
+check "  (the conflict fix gives 'a change' another patch id)" expect-ok python3 -I -c "
+import sys; sys.path.insert(0, '$HERE'); import compat
+sys.exit(0 if compat.patch_id('$NO') != compat.patch_id('$NOP') else 1)"
+check "after the base update onto controller-v1.0.2: only the base needs a decision" expect-fail "$CO" release "$R" HEAD
+check "  … not the conflict-fixed 'a change' (released), not 'merged after 16' (its line names the old hash)" expect-ok sh -c "
+  grep -c '^MISSING' '$T/last' | grep -qx 1 && grep -qF 'MISSING the upstream base controller-v1.0.2' '$T/last'"
+printf 'base controller-v1.0.2 none\n' >> distribution/release/compat-reviewed; git commit -qam "the base's decision"
+check "with the base's line the release passes" expect-ok "$CO" release "$R" HEAD
+# the same in a fresh clone after main was replaced: the listed commit is fetched by its hash
+git push -q -f "$R" HEAD:main; git push -q "$R" controller-v1.0.0 controller-v1.0.1 controller-v1.0.2
+git -C "$R" config uploadpack.allowAnySHA1InWant true
+git clone -q --no-local "file://$R" "$T/fresh"   # through the transport, as CI: no unreachable objects
+check "a fresh clone without the old commit fetches it by hash and passes" expect-ok sh -c "cd '$T/fresh' && '$CO' release origin HEAD"
+# once the server has collected the old commit, the line covers nothing: the release names it
+git -C "$R" reflog expire --expire=now --all; git -C "$R" gc -q --prune=now
+rm -rf "$T/fresh"; git clone -q --no-local "file://$R" "$T/fresh"   # through the transport, as CI: no unreachable objects
+check "  … and once the server collected the old commit, the line covers nothing" expect-fail sh -c "cd '$T/fresh' && '$CO' release origin HEAD"
+check "  … 'merged after 16' listed" expect-ok out_has "fix(controller): merged after 16"
+rm -rf "$T/fresh"
+# a rewrite on the same base (no new upstream tag): not called a rebase, no base decision
+git checkout -q -b same "$U0"
+for c in $(git rev-list --reverse --no-merges "$U0..main"); do git cherry-pick "$c" >/dev/null; done
+check "a rewrite on controller-v1.0.0 itself: no base decision, not 'rebased'" expect-ok "$CO" release "$R" HEAD
+check "  … since release 16, not rebased" expect-ok sh -c "grep -qF 'since release 16' '$T/last' && ! grep -qF 'rebased' '$T/last'"
+# a compat-reviewed line wins over a trailer (to correct a wrong "none")
+git checkout -q main
+WRONG="$(commit internal/w.go "fix(controller): wrongly none" "Xbp-Compat: none")"
+printf '%s the w setting is now required\n' "$WRONG" >> distribution/release/compat-reviewed; git commit -qam "correct it"
+check "a compat-reviewed line wins over the commit's trailer" expect-ok python3 -I -c "
+import sys; sys.path.insert(0, '$HERE'); import compat
+sys.exit(0 if compat.decisions('$WRONG', compat.load_reviewed('HEAD')) == ['the w setting is now required'] else 1)"
+check "our chart overlay is behaviour, its README is not" expect-ok python3 -I -c "
+import sys; sys.path.insert(0, '$HERE'); import compat
+b = compat.BEHAVIOUR.search
+sys.exit(0 if b('distribution/chart/values.yaml') and b('distribution/chart/templates/p.yaml') and not b('distribution/chart/README.md') else 1)"
+# a release whose source has no compat-reviewed (made before the decisions existed, re-published): not held to them
+git checkout -q -b legacy "$P1"
+git rm -q distribution/release/compat-reviewed; git commit -qm "before the decisions"
+L="$(commit internal/legacy.go "fix(controller): old style")"; git push -q "$R" legacy
+LN="$(release "$L")"
+check "changes.py of a release whose source has no compat-reviewed: not held to the decisions" expect-ok "$CH" "$R" "$LN"
+
 # ---- this repository: every behaviour change since its latest release has a decision (the PR check)
 check "this repository's compat-reviewed parses" expect-ok python3 -I -c "
 import sys; sys.path.insert(0, '$HERE'); import compat, os
