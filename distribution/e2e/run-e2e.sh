@@ -26,7 +26,7 @@
 #     nodes cannot pull from a private registry
 #   - ginkgo runs without --fail-fast, and a failed suite still stores and fetches its JUnit report.
 # With DOCKER_HUB_MIRROR (CI: ci/docker-hub-mirror.sh), the nodes' containerd pulls Docker Hub images from that
-# mirror first: a suite pod runs moul/grpcbin, untagged, which kubelet pulls from the registry on every start.
+# mirror first: every image of the suite is pinned by digest (moul/grpcbin too), so a mirror cannot change one.
 # The cluster's DNS answers the suite's external names itself (see below), so no test depends on DNS outside
 # the cluster.
 # Own kubeconfig: the current kubectl context is never touched, and the suite runs with HOME an empty

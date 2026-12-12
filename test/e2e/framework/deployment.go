@@ -49,6 +49,10 @@ var HTTPBunImage = os.Getenv("HTTPBUN_IMAGE")
 // EchoImage is the default image to be used by the echo service
 const EchoImage = "registry.k8s.io/ingress-nginx/e2e-test-echo:v1.2.9@sha256:9920d084b452b38ee663005a455aa7ed12c15afa512741ea9596e206a189bdf0" //#nosec G101
 
+// GRPCBinImage is moul/grpcbin:latest on 2026-12-12, by digest and without the tag: kubelet then pulls it
+// once (IfNotPresent, not Always as for latest), and a moved tag cannot change it.
+const GRPCBinImage = "moul/grpcbin@sha256:bd8f2ffdd02d0849fad2d1c754eff4402c867e7a3e0552b8992f4590f5687d20" //#nosec G101
+
 // TODO: change all Deployment functions to use these options
 // in order to reduce complexity and have a unified API across the
 // framework
@@ -433,7 +437,7 @@ func (f *Framework) NewGRPCBinDeployment() {
 					Containers: []corev1.Container{
 						{
 							Name:  name,
-							Image: "moul/grpcbin",
+							Image: GRPCBinImage,
 							Env:   []corev1.EnvVar{},
 							Ports: []corev1.ContainerPort{
 								{

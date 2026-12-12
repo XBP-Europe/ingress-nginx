@@ -60,7 +60,7 @@ func (f *Framework) NewNewGRPCBinDelayDeploymentWithReplicas(replicas int32) {
 					Containers: []corev1.Container{
 						{
 							Name:  name,
-							Image: "ghcr.io/anddd7/grpcbin:v1.0.6",
+							Image: "ghcr.io/anddd7/grpcbin:v1.0.6@sha256:9b8885d2999fd9bb01a90df4984e29575b1b8cc0de30219bd2a839b05bfc1de4",
 							Env:   []corev1.EnvVar{},
 							Ports: []corev1.ContainerPort{
 								{
