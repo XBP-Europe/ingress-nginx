@@ -25,6 +25,11 @@
 #                                               control: the webhook accepts it; removed again at once)
 #   COLLISION_CHECK=force ./kind-smoke.sh IMAGE count the upstream-name-collision checks on an image without
 #                                               xbp patch 0010 too
+#   DIAG_DIR=DIR ./kind-smoke.sh IMAGE          when a check fails, keep the evidence in DIR/<tag>/: the failed
+#                                               checks with their times, the controller's logs (also from before
+#                                               the recovery checks replace its container and pod), nginx.conf,
+#                                               the Ingresses, pods and events, and the checks' request lists.
+#                                               Synthetic inputs only: no Secrets and no kubeconfig.
 #
 # Needs docker, kind (smoke/bin/kind, from fetch-tools.sh, or KIND=…), kubectl, helm, openssl, curl, python3.
 #
@@ -295,7 +300,15 @@ print(new[0] if new and not old else "")' "$IMAGE"; }
   echo "  routes ready after $(( $(date +%s) - t0 ))s${routed:-: NOT all routed (app $a, app-admin $b)}"
   pass=0; fail=0
   conf_diff=""
-  check() { if [ "$2" = ok ]; then pass=$((pass+1)); printf '  PASS  %-44s %s\n' "$1" "$3"; else fail=$((fail+1)); printf '  FAIL  %-44s %s\n' "$1" "$3"; fi; }
+  : > "$WORK/fails-$tag.txt"; rm -f "$WORK/controller-$tag-"*.log   # an earlier run's (KEEP=1, local)
+  check() { if [ "$2" = ok ]; then pass=$((pass+1)); printf '  PASS  %-44s %s\n' "$1" "$3"; else fail=$((fail+1)); printf '  FAIL  %-44s %s\n' "$1" "$3"
+            printf '%s  %s: %s\n' "$(date -u +%H:%M:%S)" "$1" "$3" >> "$WORK/fails-$tag.txt"; fi; }
+  # the controller's log of this run, the current container's and the one before a restart (DIAG_DIR)
+  keep_logs() { # label
+    k -n ingress-nginx logs "$CPOD" -c controller --since-time="$RUN_START" > "$WORK/controller-$tag-$1.log" 2>&1 || true
+    k -n ingress-nginx logs "$CPOD" -c controller --previous > "$WORK/controller-$tag-$1-previous.log" 2>/dev/null ||
+      rm -f "$WORK/controller-$tag-$1-previous.log"
+  }
   hdr() { curl -sk -D - -o /dev/null --max-time 10 $S "$@" 2>/dev/null | tr -d '\r'; }
 
   # Config snapshot, taken before the checks below change annotations.
@@ -1040,6 +1053,7 @@ PYR
     done
     check "recovery: change after the restart goes live" "$([ "$rc" = 200 ] && [ "${cf:-0}" -ge 1 ] && echo ok)" "new host $rc, reload confirmations $cf"
     k -n demo delete ingress smoke-rec >/dev/null 2>&1
+    keep_logs before-pod-deleted   # the pod's log goes with it
     old="$CPOD"; k -n ingress-nginx delete pod "$old" --wait=false >/dev/null
     back $((240 * slow)); after="$(conf)"
     check "recovery: controller pod deleted" "$([ "$w" != timeout ] && [ "$CPOD" != "$old" ] && [ "$(same "$after")" = yes ] && echo ok)" \
@@ -1055,6 +1069,16 @@ PYR
     fi
   fi
   kill $PF 2>/dev/null; wait $PF 2>/dev/null
+  if [ "$fail" != 0 ] && [ -n "${DIAG_DIR:-}" ]; then
+    D="$DIAG_DIR/$tag"; mkdir -p "$D"
+    keep_logs end
+    find "$WORK" -maxdepth 1 -type f -name "*-$tag*" ! -name '*.key' ! -name '*.pem' -exec cp {} "$D/" \;   # failed checks, logs, request lists
+    k -n ingress-nginx exec "$CPOD" -c controller -- cat /etc/nginx/nginx.conf > "$D/nginx.conf" 2>&1 || true
+    k get ingress -A -o yaml > "$D/ingresses.yaml" 2>&1 || true
+    { k get pods -A -o wide; echo; k -n ingress-nginx describe pods; } > "$D/pods.txt" 2>&1 || true
+    k get events -A --sort-by=.lastTimestamp > "$D/events.txt" 2>&1 || true
+    echo "  evidence of the failed checks: $D ($(find "$D" -type f | wc -l) files)"
+  fi
   [ -z "$conf_diff" ] || { echo "  nginx.conf diff (snapshot → $tag):"; echo "$conf_diff" | sed 's/^/    /'; }
   echo "  result for $tag: $pass passed, $fail failed"
   [ "$fail" = 0 ] || OVERALL=1
