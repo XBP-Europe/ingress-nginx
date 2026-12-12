@@ -395,6 +395,7 @@ ADV_OTHER_PRODUCTS="
 owasp-modsecurity/ModSecurity mod_security2
 "
 REVIEWED_COMMITS="
+openresty/lua-nginx-module f4183362baaa not taken: \"stricter security guards\" adds a NULL check of the request pointer to the FFI entry points of the ssl and proxy_ssl hooks; a call with a request behaves as before, lua-resty-core checks for a request before every such call, and only Lua that calls the C functions itself could pass none; it comes with the next lua-nginx-module release — 2026-12-12
 "
 echo "==> fixes the vulnerability feeds miss: repository advisories, OpenResty masters"
 # repository -> the version we build: a build.sh tag (a commit pin counts as its <VAR>_TAG), else the tag of the
