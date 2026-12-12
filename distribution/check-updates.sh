@@ -557,6 +557,21 @@ hub_tags() { # docker hub repo, current tag -> recent stable tags of the same fo
     python3 -c 'import json,sys;[print(t["name"]) for t in json.load(sys.stdin).get("results",[])]' 2>/dev/null |
     grep -E "$re" | sort -V
 }
+ghcr_tags() { # ghcr.io repository (without the host), current tag -> its stable tags of the same form, anonymously
+  local re='^[0-9]+\.[0-9]+\.[0-9]+$'; [[ "$2" == v* ]] && re='^v[0-9]+\.[0-9]+\.[0-9]+$'
+  python3 -I - "$1" 2>/dev/null <<'PY' | grep -E "$re" | sort -V
+import json, re, sys, urllib.request
+repo = sys.argv[1]
+with urllib.request.urlopen(f"https://ghcr.io/token?scope=repository:{repo}:pull", timeout=30) as r:
+    auth = {"Authorization": "Bearer " + json.load(r)["token"]}
+url, pages = f"https://ghcr.io/v2/{repo}/tags/list?n=1000", 0
+while url and pages < 50:   # the OCI tag list, page by page (Link: <...>; rel="next")
+    with urllib.request.urlopen(urllib.request.Request(url, headers=auth), timeout=30) as r:
+        print("\n".join(json.load(r).get("tags") or []))
+        m = re.search(r'<([^>]+)>;\s*rel="next"', r.headers.get("Link", ""))
+    url, pages = ("https://ghcr.io" + m.group(1)) if m else None, pages + 1
+PY
+}
 # The name starts with a letter or digit: in "${NODE_IMAGE:-kindest/node:…@sha256:…}" (smoke/kind-smoke.sh) the
 # default's "-" is no part of it.
 { git -C "$REPO" grep -hoE '[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}' "$COMMIT" -- \
@@ -567,11 +582,16 @@ hub_tags() { # docker hub repo, current tag -> recent stable tags of the same fo
   elif [ "$now" != "$pinned" ]; then warn "$img was rebuilt: pinned ${pinned:7:12}, the tag is now at ${now:7:12}"
   else echo "  $img: digest current"; fi
   repo="${img%:*}"; tag="${img##*:}"
-  case "$repo" in *.*/*) continue ;; */*) ;; *) repo="library/$repo" ;; esac   # Docker Hub only
+  case "$repo" in   # Docker Hub and ghcr.io (Trivy, zizmor, luacheck, albedo); other registries only the digest
+    ghcr.io/*) lookup=ghcr_tags; repo="${repo#ghcr.io/}" ;;
+    *.*/*) continue ;;
+    */*) lookup=hub_tags ;;
+    *) lookup=hub_tags; repo="library/$repo" ;;
+  esac
   [[ "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+ ]] || continue
   # A patch release of the pinned line is a warning; a new minor/major line only a note (helm 4, Go
   # 1.27: we decide when to move).
-  base_tag="${tag%%-*}"; tags="$(hub_tags "$repo" "$base_tag")"
+  base_tag="${tag%%-*}"; tags="$("$lookup" "$repo" "$base_tag")"
   patch="$(echo "$tags" | grep -F "${base_tag%.*}." | tail -1)"; line="$(echo "$tags" | tail -1)"
   if newer "$base_tag" "$patch"; then warn "${img%:*} $patch is out (we pin $base_tag)"; fi
   if [ "$line" != "$patch" ] && newer "$base_tag" "$line"; then echo "  ${img%:*}: newer line $line (we pin $base_tag; no update needed)"; fi
