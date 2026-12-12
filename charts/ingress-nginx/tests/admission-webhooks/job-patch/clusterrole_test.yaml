@@ -9,3 +9,29 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
+
+  - it: should limit the ClusterRole to the chart's own ValidatingWebhookConfiguration
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: rules
+          value:
+            - apiGroups:
+                - admissionregistration.k8s.io
+              resources:
+                - validatingwebhookconfigurations
+              resourceNames:
+                - RELEASE-NAME-ingress-nginx-admission
+              verbs:
+                - get
+                - update
+
+  - it: should name the webhook the patch job patches if `controller.admissionWebhooks.name` is set
+    set:
+      controller.admissionWebhooks.name: custom
+    asserts:
+      - equal:
+          path: rules[0].resourceNames
+          value:
+            - RELEASE-NAME-ingress-nginx-custom
