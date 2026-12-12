@@ -33,8 +33,10 @@ if jq -e 'any(.[]; .draft | not)' <<<"$found" >/dev/null; then
   echo "the GitHub Release $TAG is published: left as it is"
   exit 0
 fi
+deleted="[]"   # the list can show these for a moment longer: never taken for the new draft below
 for id in $(jq -r '.[].id' <<<"$found"); do
   gh api -X DELETE "repos/$R/releases/$id" >/dev/null || die "cannot delete the draft $id of $TAG"
+  deleted="$(jq -c --argjson i "$id" '. + [$i]' <<<"$deleted")"
   echo "deleted the draft $id of $TAG an earlier run left"
 done
 
@@ -61,16 +63,21 @@ fi
 gh release create "$TAG" -R "$R" --draft --verify-tag --title "$TAG" --notes-file "$W/notes.md" \
   "$M" "$M.sigstore.json" "$V" >/dev/null || die "cannot create the draft of $TAG"
 # the list of releases shows a new draft only after a moment (release 17: not yet in the call right after the
-# creation, there seconds later): asked again for up to 30 s; a failed call (5xx, rate limit) is one more attempt
-id=""
+# creation, there seconds later), and a draft deleted above for a moment longer; so do its assets: asked again
+# for up to 30 s, a deleted draft never taken; a failed call (5xx, rate limit) is one more attempt
+want="release-$N.json release-$N.json.sigstore.json vex-$N.json"
+id=""; assets=""
 for _ in $(seq 1 10); do
-  id="$(releases | jq -r '[.[] | select(.draft)] | if length == 1 then .[0].id else empty end' || true)"
-  [[ ! "$id" =~ ^[0-9]+$ ]] || break
+  id="$(releases | jq -r --argjson d "$deleted" '[.[] | select(.draft and (.id as $i | $d | index([$i]) | not))]
+    | if length == 1 then .[0].id else empty end' || true)"
+  if [[ "$id" =~ ^[0-9]+$ ]]; then
+    assets="$(gh api "repos/$R/releases/$id/assets" -q '[.[].name] | sort | join(" ")' || true)"
+    [ "$assets" != "$want" ] || break
+  fi
   sleep 3
 done
 [[ "$id" =~ ^[0-9]+$ ]] || die "not one draft of $TAG after creating it"
-assets="$(gh api "repos/$R/releases/$id/assets" -q '[.[].name] | sort | join(" ")')"
-[ "$assets" = "release-$N.json release-$N.json.sigstore.json vex-$N.json" ] || die "the draft of $TAG has the assets '$assets'"
+[ "$assets" = "$want" ] || die "the draft $id of $TAG has the assets '$assets'"
 gh api -X PATCH "repos/$R/releases/$id" -F draft=false >/dev/null || die "cannot publish the draft of $TAG"
 echo "published the GitHub Release $TAG: $(gh api "repos/$R/releases/$id" -q '"draft \(.draft), immutable \(.immutable)"')"
 exit
