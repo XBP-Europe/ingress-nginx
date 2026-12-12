@@ -43,7 +43,13 @@ done
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 M="$W/release-$N.json"
 "$HERE/changes.py" "${REMOTE:-origin}" "$N" > "$W/changes.json" || die "cannot work out the changes since the previous release"
-"$HERE/release-notes.py" "$RECORD" "$N" "$CHART_VERSION" "$CHART_DIGEST" "$PUBLIC" "$CHARTS" "$W/changes.json" > "$W/notes.md"
+# a refresh's Trivy reports (KNOWN_REPORTS: the refresh-* artifacts of this run), for the notes' Known issues
+known=()
+if [ -n "${KNOWN_REPORTS:-}" ] && [ -d "$KNOWN_REPORTS" ]; then
+  mapfile -t known < <(find "$KNOWN_REPORTS" -name trivy-report.json | sort)
+fi
+"$HERE/release-notes.py" "$RECORD" "$N" "$CHART_VERSION" "$CHART_DIGEST" "$PUBLIC" "$CHARTS" "$W/changes.json" \
+  "${known[@]}" > "$W/notes.md"
 "$HERE/manifest.py" "$RECORD" "$N" "$TAG" "$CHART_VERSION" "$CHART_DIGEST" "$PUBLIC" "$CHARTS" > "$M"
 cosign sign-blob --yes --bundle "$M.sigstore.json" "$M" >/dev/null 2>&1 || die "cannot sign $M"
 cosign verify-blob --bundle "$M.sigstore.json" --certificate-identity "$SIGNER" \
