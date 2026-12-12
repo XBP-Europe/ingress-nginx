@@ -102,6 +102,32 @@ check "the notes without CHANGES have neither section" sh -c "
   python3 -I '$NOTES' '$T/rec-notes.json' 17 4.15.7017 '$z' ghcr.io/x/ingress-nginx ghcr.io/x/charts |
   grep -qE '^## (Compatibility|Security fixes)' && exit 1 || exit 0"
 
+# a refresh's Trivy reports: the fixable HIGH/CRITICAL findings outside the OS packages are Known issues, once
+for a in amd64 arm64; do
+  python3 -I - > "$T/trivy-$a.json" <<'PY2'
+import json
+go = {"Target": "nginx-ingress-controller", "Class": "lang-pkgs", "Type": "gobinary", "Vulnerabilities": [
+    {"VulnerabilityID": "CVE-2026-85280", "PkgName": "github.com/go-openapi/swag/yamlutils", "InstalledVersion": "v0.25.5",
+     "FixedVersion": "0.27.1", "Severity": "HIGH"},
+    {"VulnerabilityID": "CVE-2026-1", "PkgName": "golang.org/x/text", "InstalledVersion": "v0.1.0", "FixedVersion": "0.2.0",
+     "Severity": "LOW"},
+    {"VulnerabilityID": "CVE-2026-2", "PkgName": "golang.org/x/net", "InstalledVersion": "v0.1.0", "Severity": "CRITICAL"}]}
+os_ = {"Target": "alpine 3.24", "Class": "os-pkgs", "Vulnerabilities": [
+    {"VulnerabilityID": "CVE-2026-3", "PkgName": "zlib", "InstalledVersion": "1.3", "FixedVersion": "1.3.1", "Severity": "HIGH"}]}
+print(json.dumps({"Results": [go, os_]}))
+PY2
+done
+python3 -I "$NOTES" "$T/rec-notes.json" 17 4.15.7017 "$z" ghcr.io/x/ingress-nginx ghcr.io/x/charts "$T/c17.json" \
+  "$T/trivy-amd64.json" "$T/trivy-arm64.json" > "$T/notes-known.md"
+check "a refresh's notes: the Go finding as a Known issue, once across platforms" sh -c "
+  grep -c 'CVE-2026-85280' '$T/notes-known.md' | grep -qx 1 &&
+  grep -qF -- '- HIGH CVE-2026-85280: github.com/go-openapi/swag/yamlutils v0.25.5, fixed in 0.27.1 (nginx-ingress-controller)' '$T/notes-known.md'"
+check "  … not the OS package finding, the LOW one or the unfixed one" sh -c "
+  ! grep -qE 'CVE-2026-(1|2|3)[^0-9]' '$T/notes-known.md'"
+check "  … before the Gate; the notes without reports have no Known issues" sh -c "
+  python3 -I -c 'import sys; s = open(sys.argv[1]).read(); sys.exit(0 if s.index(\"## Known issues\") < s.index(\"## Gate\") else 1)' '$T/notes-known.md' &&
+  ! grep -q '## Known issues' '$T/notes17.md'"
+
 [ "$(release "$B" refresh publish)" = 18 ]
 "$CH" "$R" 18 > "$T/c18.json"
 check "18, a refresh of 17's source: previous 17, no commits" jqe "$T/c18.json" 'd["previous"]["n"] == 17 and d["commits"] == 0'
