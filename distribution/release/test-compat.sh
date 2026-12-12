@@ -180,6 +180,22 @@ git commit -qam "the first base's note"; git push -q "$R" HEAD:refs/heads/update
 "$CH" "$R" "$(release "$(git rev-parse HEAD)")" > "$T/c-two.json"
 check "two base updates between releases: the intermediate base's note is an upgrade note" expect-ok jqe "$T/c-two.json" '
   [u["note"] for u in d["upgrade_notes"]] == ["the first base update needs z"] and d["previous"]["rebase"]["to"] == "controller-v1.0.2"'
+# a base on another upstream release branch: controller-v1.1.0 does not descend from controller-v1.0.0 (a root
+# commit with the same tree), with controller-v1.0.99 on its way; both notes stay, oldest first
+git checkout -q --orphan up11 "$U0"; git commit -qm "upstream: the 1.1 line"
+commit internal/up11.go "upstream: on 1.1" >/dev/null; git tag controller-v1.0.99
+commit internal/up11b.go "upstream: 1.1.0" >/dev/null; git tag controller-v1.1.0
+git checkout -q -b update/v1.1.0 controller-v1.1.0
+for c in $(git rev-list --reverse --no-merges "$U0..main"); do git cherry-pick "$c" >/dev/null; done
+printf 'base controller-v1.1.0 moving to 1.1 needs w\nbase controller-v1.0.99 the 1.1 line needs v\n' >> distribution/release/compat-reviewed
+git add -A; git commit -qm "the 1.1 decisions"; git push -q "$R" HEAD:refs/heads/update/v1.1.0
+check "  (controller-v1.1.0 does not descend from controller-v1.0.0)" expect-fail git merge-base --is-ancestor controller-v1.0.0 controller-v1.1.0
+"$CH" "$R" "$(release "$(git rev-parse HEAD)")" > "$T/c-11.json"
+check "a base on another upstream branch: its own note and the one in between, oldest first" expect-ok jqe "$T/c-11.json" '
+  (d["previous"]["rebase"] == {"from": "controller-v1.0.0", "to": "controller-v1.1.0"} and
+   [u["note"] for u in d["upgrade_notes"]] == ["the 1.1 line needs v", "moving to 1.1 needs w"])'
+git checkout -q update/v1.0.2
+
 # the same in a fresh clone after main was replaced: the listed commit is fetched by its hash
 git push -q -f "$R" HEAD:main; git push -q "$R" controller-v1.0.0 controller-v1.0.1 controller-v1.0.2
 git -C "$R" config uploadpack.allowAnySHA1InWant true

@@ -103,15 +103,16 @@ def main(argv):
                     h, subject, body = rec.split("\x00", 2)
                     for sid in sorted(set(SECURITY_ID.findall(body))):
                         security.setdefault(sid, []).append({"commit": h, "subject": subject})
-            # every base line from after the old base up to the new one: two base updates between releases keep
-            # the first one's note (oldest first)
+            # the new base's line and every base line in between, oldest first: two base updates between releases
+            # keep the first one's note. In between: reachable from the new base, not from the old one (also when the
+            # new tag is on another upstream release branch, controller-v1.15.x to v1.16.0)
             passed = []
             for tag, note in reviewed.bases.items():
                 if note.lower() == "none" or tag == rebase["from"]:
                     continue
                 r = subprocess.run(["git", "rev-parse", "-q", "--verify", tag + "^{commit}"], capture_output=True, text=True)
                 h = r.stdout.strip()
-                if h and compat.is_ancestor(rebase["from"], h) and compat.is_ancestor(h, rebase["to"]):
+                if h and (tag == rebase["to"] or (compat.is_ancestor(h, rebase["to"]) and not compat.is_ancestor(h, rebase["from"]))):
                     passed.append((int(git("log", "-1", "--format=%ct", h)), tag, h, note))
             for _, tag, h, note in sorted(passed):
                 upgrade.append({"commit": h, "subject": f"upstream {tag}", "note": note})
