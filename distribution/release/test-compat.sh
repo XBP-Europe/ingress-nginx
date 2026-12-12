@@ -196,6 +196,25 @@ check "a base on another upstream branch: its own note and the one in between, o
    [u["note"] for u in d["upgrade_notes"]] == ["the 1.1 line needs v", "moving to 1.1 needs w"])'
 git checkout -q update/v1.0.2
 
+# two base updates between releases, the second onto another upstream branch: controller-v1.0.2 (with the line of
+# controller-v1.0.1 recorded on the way), then controller-v1.1.0; both notes stay, oldest first
+git checkout -q -b update/v1.1.0-again controller-v1.1.0
+for c in $(git rev-list --reverse --no-merges "controller-v1.0.2..update/v1.0.2"); do
+  if ! git cherry-pick "$c" >/dev/null 2>&1; then
+    for f in $(git diff --name-only --diff-filter=U); do git checkout -q --theirs -- "$f"; done
+    git add -A; GIT_EDITOR=true git cherry-pick --continue >/dev/null
+  fi
+done
+printf 'base controller-v1.1.0 moving to 1.1 needs w\n' >> distribution/release/compat-reviewed
+git commit -qam "the 1.1 decision"; git push -q "$R" HEAD:refs/heads/update/v1.1.0-again
+"$CH" "$R" "$(release "$(git rev-parse HEAD)")" > "$T/c-11b.json"
+check "two base updates, the second onto another upstream branch: both notes, oldest first" expect-ok jqe "$T/c-11b.json" '
+  [u["note"] for u in d["upgrade_notes"]] == ["the first base update needs z", "moving to 1.1 needs w"]'
+printf 'base controller-v9.9.9 a typo\n' >> distribution/release/compat-reviewed; git commit -qam "a base line for no tag"
+git push -q "$R" HEAD:refs/heads/update/v1.1.0-again
+check "a base line naming a tag the repository does not have is an error" expect-fail "$CH" "$R" "$(release "$(git rev-parse HEAD)")"
+git checkout -q update/v1.0.2
+
 # the same in a fresh clone after main was replaced: the listed commit is fetched by its hash
 git push -q -f "$R" HEAD:main; git push -q "$R" controller-v1.0.0 controller-v1.0.1 controller-v1.0.2
 git -C "$R" config uploadpack.allowAnySHA1InWant true

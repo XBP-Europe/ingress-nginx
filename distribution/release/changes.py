@@ -96,24 +96,28 @@ def main(argv):
             upgrade += [{"commit": h, "subject": subject, "note": t} for t in compat.notes_of(compat.decisions(h, reviewed))]
         if rebase:
             # the upstream commits of the new base: the ids they name, and the base's reviewed note
-            up = git("log", "--no-merges", "--format=%H%x00%s%x00%B%x1e", f"{rebase['from']}..{rebase['to']}")
+            # the upstream commits the new base brings: not those whose patch the old base has (a backport, when the
+            # new base is on another upstream release branch)
+            up = git("log", "--no-merges", "--cherry-pick", "--right-only", "--format=%H%x00%s%x00%B%x1e",
+                     f"{rebase['from']}...{rebase['to']}")
             for rec in up.split("\x1e"):
                 rec = rec.strip("\n")
                 if rec:
                     h, subject, body = rec.split("\x00", 2)
                     for sid in sorted(set(SECURITY_ID.findall(body))):
                         security.setdefault(sid, []).append({"commit": h, "subject": subject})
-            # the new base's line and every base line in between, oldest first: two base updates between releases
-            # keep the first one's note. In between: reachable from the new base, not from the old one (also when the
-            # new tag is on another upstream release branch, controller-v1.15.x to v1.16.0)
+            # the base lines recorded since the previous release (the path main took: two base updates between
+            # releases keep the first one's note, whatever upstream branch either tag is on), oldest first
+            then = compat.load_reviewed(previous["source_commit"]).bases
             passed = []
             for tag, note in reviewed.bases.items():
-                if note.lower() == "none" or tag == rebase["from"]:
+                if note.lower() == "none" or then.get(tag) == note:
                     continue
                 r = subprocess.run(["git", "rev-parse", "-q", "--verify", tag + "^{commit}"], capture_output=True, text=True)
                 h = r.stdout.strip()
-                if h and (tag == rebase["to"] or (compat.is_ancestor(h, rebase["to"]) and not compat.is_ancestor(h, rebase["from"]))):
-                    passed.append((int(git("log", "-1", "--format=%ct", h)), tag, h, note))
+                if not h:
+                    sys.exit(f"{compat.REVIEWED} names the base {tag}, a tag this repository does not have")
+                passed.append((int(git("log", "-1", "--format=%ct", h)), tag, h, note))
             for _, tag, h, note in sorted(passed):
                 upgrade.append({"commit": h, "subject": f"upstream {tag}", "note": note})
 
