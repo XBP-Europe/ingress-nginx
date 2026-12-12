@@ -32,5 +32,6 @@ fixes #
 - [ ] My change requires a change to the documentation.
 - [ ] I have updated the documentation accordingly.
 - [ ] I have read [CONTRIBUTING.md](https://github.com/XBP-Europe/ingress-nginx/blob/main/CONTRIBUTING.md), and every commit is signed off (`git commit -s`, DCO).
+- [ ] Every commit that changes behaviour has an upgrade decision: `Xbp-Compat: <what to do>` or `Xbp-Compat: none` (CONTRIBUTING.md).
 - [ ] I have added unit and/or e2e tests to cover my changes.
 - [ ] All new and existing tests passed.
