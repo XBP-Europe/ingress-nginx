@@ -92,6 +92,12 @@ D16="$("$CH" push "$REL" "$H/staging/charts" 2>>"$LOG")"
 case_ "the pushed chart is that digest" expect-ok sh -c "[ \"\$(crane digest --insecure '$H/staging/charts/ingress-nginx:$("$CH" version HEAD 16)')\" = '$D16' ]"
 case_ "16 sorts above the published 15" expect-ok "$CH" check-order "$("$CH" version HEAD 16)" "$H/charts/ingress-nginx"
 case_ "14 does not" expect-fail "$CH" check-order "$("$CH" version HEAD 14)" "$H/charts/ingress-nginx"
+# a signature's tag where the registry has no referrers API (ghcr.io; release 17's first chart check met it)
+crane tag --insecure "$H/charts/ingress-nginx:$("$CH" version HEAD 15)" "sha256-$(printf '%064d' 0)" >> "$LOG" 2>&1
+crane tag --insecure "$H/charts/ingress-nginx:$("$CH" version HEAD 15)" "sha256-$(printf '%064d' 0).sig" >> "$LOG" 2>&1
+case_ "a signature's sha256-<digest> tag is no version" expect-ok "$CH" check-order "$("$CH" version HEAD 16)" "$H/charts/ingress-nginx"
+crane tag --insecure "$H/charts/ingress-nginx:$("$CH" version HEAD 15)" latest >> "$LOG" 2>&1
+case_ "any other tag that is no version is refused" expect-fail "$CH" check-order "$("$CH" version HEAD 16)" "$H/charts/ingress-nginx"
 
 "$GATE" chart-predicate 16 record.json "$H/staging/charts/ingress-nginx" "$("$CH" version HEAD 16)" "$D16" "$CTRL" "$CERT" > chart.json 2>>"$LOG"
 case_ "a chart predicate is attested on its record's index only" expect-fail "$GATE" chart-attest "$S" "$BI" chart.json
