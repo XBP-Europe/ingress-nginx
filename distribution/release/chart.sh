@@ -16,7 +16,10 @@
 #   chart.sh check-render DEV_DIR REL_DIR  the release chart renders as the dev chart of the same commit (the
 #                                          one the image gate tested) but for version, appVersion and images
 #   chart.sh check-order VERSION REPO      VERSION sorts above every version of its line in the chart
-#                                          repository REPO (its tags; none yet: the first release)
+#                                          repository REPO (its tags; none yet: the first release). Not
+#                                          versions: the tags sha256-<digest>[.<suffix>] that cosign and
+#                                          oras create for signatures where a registry has no referrers API
+#                                          (ghcr.io); every other tag must be a version
 #   chart.sh push CHART_DIR OCI_PREFIX     helm package, then helm push to OCI_PREFIX (the chart lands at
 #                                          OCI_PREFIX/<name>); prints the pushed chart's digest
 #
@@ -108,6 +111,7 @@ check_order() { # VERSION REPO
   else
     die "cannot list the published versions of $2: $out"
   fi
+  tags="$(grep -vE '^sha256-[0-9a-f]{64}(\.[a-z]+)?$' <<<"$tags" || true)"
   # shellcheck disable=SC2086  # one argument per published version
   python3 -I "$REPO/distribution/chart/chart-version.py" check-order "$1" $tags
 }
