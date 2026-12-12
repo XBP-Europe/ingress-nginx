@@ -23,18 +23,37 @@ name the commit's author (name and email). A check on every pull request enforce
 - One logical change per commit. The message says what changed and why, and how you tested it; the subject
   follows the history (`fix(controller): …`, `build(nginx): …`).
 - Go code is formatted with `gofmt`; tests sit beside the code (`*_test.go`). Add a test for a fix.
-- Every commit that changes what the controller, its nginx files or the chart do (`internal/`, `cmd/`, `pkg/`,
-  `rootfs/etc/nginx/`, the chart's templates and values; tests aside) gets an upgrade decision, an
-  `Xbp-Compat:` trailer: what someone upgrading has to do (a changed default, a removed setting, a new
-  requirement, something now refused), or `Xbp-Compat: none`. The release notes list the notes under
-  "Compatibility", and say that nothing needs action only when every change has a decision; the
-  `upgrade-notes` check enforces it on every pull request, and the release again. A commit merged without one
-  gets its decision in `distribution/release/compat-reviewed`, as does a rebase onto a new upstream base. Name the CVE
+- Every commit that changes behaviour gets an upgrade decision (see "Upgrade notes" below). Name the CVE
   or GHSA ids a fix addresses in the message: the notes list them under "Security fixes". The ids it fixes go
   into an `Xbp-Fixes:` trailer as well: the release's OpenVEX document says "fixed" for those only (an id the
   message only cites, such as another project's CVE of the same kind, is not a fix of ours).
 - Fill in the pull request template.
 - Workflow runs of first-time contributors start after a maintainer approves them.
+
+## Upgrade notes
+
+Every commit that changes what the controller, its nginx files or the chart do (`internal/`, `cmd/`, `pkg/`,
+`rootfs/etc/nginx/`, the chart's templates and values, our chart overlay `distribution/chart/`; tests and test
+data aside) carries an upgrade decision in an `Xbp-Compat:` trailer:
+
+- `Xbp-Compat: <what someone upgrading has to do>`: a changed default, a removed setting, a new requirement,
+  something now refused or skipped. The release notes list it under "Compatibility".
+- `Xbp-Compat: none`: nothing to act on.
+
+The notes say that no change needs action only when every change has a decision. The `upgrade-notes` check
+enforces it on every pull request, a release again before it builds anything, and the notes generator once more.
+
+A commit merged without a decision, or with a wrong one, gets its decision in
+`distribution/release/compat-reviewed`, one line each (the line wins over the trailer):
+
+```
+<commit> none|<note>         the full hash, or at least 12 characters of it
+base <tag> none|<note>       the upstream changes up to <tag> (controller-vX.Y.Z), after a base update onto it
+```
+
+A line keeps covering its commit after a base update rewrote the hash (same author, author date and subject,
+or the same patch), as long as the old commit can still be fetched; otherwise the release names the commit, and
+its line needs the new hash. A base update needs a `base` line for its new upstream tag before the next release.
 
 ## Security issues
 

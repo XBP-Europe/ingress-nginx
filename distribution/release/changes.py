@@ -10,9 +10,10 @@ highest number whose source commit is the source commit of N or one of its ances
 release. Between the two source commits:
 
   - security: every CVE-YYYY-NNNN and GHSA-xxxx-xxxx-xxxx id in a commit message, with the commits naming it;
-  - upgrade notes: the commits' "Xbp-Compat:" trailers (a change someone upgrading has to act on; "none":
-    nothing to act on), else their line in distribution/release/compat-reviewed; every commit that changes
-    behaviour (compat.py) must have one of the two, or changes.py fails;
+  - upgrade notes: the commits' line in distribution/release/compat-reviewed (it wins, to correct a trailer),
+    else their "Xbp-Compat:" trailers (a change someone upgrading has to act on; "none": nothing to act on);
+    every commit that changes behaviour (compat.py) must have one of the two, or changes.py fails, unless the
+    release's source has no compat-reviewed (a release made before the decisions existed, re-published);
   - fixed: the ids the commits fix: their "Xbp-Fixes:" trailers, and for commits made before that trailer
     existed, distribution/vex/fixed-before-trailers of the source commit ("<commit> <id>..."); ids a commit
     only names are in security, not here (release/openvex.py makes "fixed" statements of these);
@@ -69,8 +70,9 @@ def main(argv):
     if previous is not None and previous["source_commit"] != src:
         try:
             hashes, rebase = compat.range_commits(previous["source_commit"], src)
-            reviewed, bases = compat.load_reviewed(src)
-            miss = compat.missing(hashes, src, rebase)
+            reviewed = compat.load_reviewed(src, remote)
+            # a source from before the decisions existed (release 17 and older; a recovery) is not held to them
+            miss = compat.missing(hashes, reviewed, rebase) if reviewed.present else []
         except compat.Error as e:
             sys.exit(str(e))
         if miss:
@@ -101,7 +103,7 @@ def main(argv):
                     h, subject, body = rec.split("\x00", 2)
                     for sid in sorted(set(SECURITY_ID.findall(body))):
                         security.setdefault(sid, []).append({"commit": h, "subject": subject})
-            note = bases.get(rebase["to"], "")
+            note = reviewed.bases.get(rebase["to"], "")
             if note and note.lower() != "none":
                 upgrade.append({"commit": git("rev-parse", rebase["to"] + "^{commit}").strip(),
                                 "subject": f"upstream {rebase['to']}", "note": note})
