@@ -61,10 +61,10 @@ fi
 gh release create "$TAG" -R "$R" --draft --verify-tag --title "$TAG" --notes-file "$W/notes.md" \
   "$M" "$M.sigstore.json" "$V" >/dev/null || die "cannot create the draft of $TAG"
 # the list of releases shows a new draft only after a moment (release 17: not yet in the call right after the
-# creation, there seconds later): asked again for up to 30 s
+# creation, there seconds later): asked again for up to 30 s; a failed call (5xx, rate limit) is one more attempt
 id=""
 for _ in $(seq 1 10); do
-  id="$(releases | jq -r '[.[] | select(.draft)] | if length == 1 then .[0].id else empty end')"
+  id="$(releases | jq -r '[.[] | select(.draft)] | if length == 1 then .[0].id else empty end' || true)"
   [[ ! "$id" =~ ^[0-9]+$ ]] || break
   sleep 3
 done
