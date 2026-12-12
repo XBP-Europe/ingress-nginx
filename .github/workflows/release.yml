@@ -80,10 +80,28 @@ jobs:
             *) echo "::error::release.yml releases main or a release-v* branch, not $GITHUB_REF"; exit 1 ;;
           esac
 
+  upgrade-notes:
+    # every change since the latest published release that alters what the controller, its nginx files or the
+    # chart do has an upgrade decision (an Xbp-Compat trailer or distribution/release/compat-reviewed), so the
+    # notes' Upgrade notes are complete: checked before anything is built (compat.py; changes.py checks again)
+    needs: ref
+    if: inputs.mode != 'refresh' && inputs.revision == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: an upgrade decision for every behaviour change
+        run: distribution/release/compat.py release origin "$GITHUB_SHA"
+
   certgen-plan:
     # certgen is built only when its inputs changed: a new -p<hash> tag (build-certgen.sh --print-ref); a tag
     # that is published already is reused (plan §7 step 1)
-    needs: ref
+    needs: [ref, upgrade-notes]
     if: inputs.mode != 'refresh' && inputs.mode != 'chart-only' && inputs.revision == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -547,7 +565,7 @@ jobs:
     # mode chart-only (plan §6): a new chart for the latest release's published images, unchanged; they get
     # the new number on their digests. The commit must be of the same controller version and change the chart
     # inputs; the gate is the smoke test of the new chart with those images.
-    needs: ref
+    needs: [ref, upgrade-notes]
     if: inputs.mode == 'chart-only' && inputs.revision == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -1034,7 +1052,7 @@ jobs:
           distribution/release/delete-staging.sh origin "$STAGING" | tee -a "$GITHUB_STEP_SUMMARY"
 
   track-failure:
-    needs: [ref, certgen-plan, build, stage, refresh-plan, refresh-build, refresh-stage, refresh-guard, chartonly-stage,
+    needs: [ref, upgrade-notes, certgen-plan, build, stage, refresh-plan, refresh-build, refresh-stage, refresh-guard, chartonly-stage,
             smoke, suites, provenance, gate, reserve, recover, chart, publish, staging-cleanup]
     # not for a dispatch on another branch, which ran nothing
     if: (failure() || cancelled()) && needs.ref.result == 'success'

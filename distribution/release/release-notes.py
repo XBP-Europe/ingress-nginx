@@ -91,13 +91,18 @@ def changes_sections(ch, repo):
     if k8s:
         out.append(f"Tested in kind on Kubernetes {', '.join(k8s[:-1]) + ' and ' + k8s[-1] if len(k8s) > 1 else k8s[0]}; "
                    "the chart needs Helm 3.")
+    rebase = (prev or {}).get("rebase")
+    if rebase:
+        out += ["", f"Rebased since release {prev['n']}, from {rebase['from']} onto {rebase['to']}: the upstream changes are "
+                    f"[{rebase['from']}...{rebase['to']}]({repo}/compare/{rebase['from']}...{rebase['to']}); this release's own "
+                    "changes are those whose patch is new."]
     notes = ch.get("upgrade_notes") or []
     if notes:
         out += ["", f"Upgrade notes {since}:".replace("  ", " "), ""]
         out += [f"- {x['note']} ([`{x['commit'][:12]}`]({repo}/commit/{x['commit']}))" for x in notes]
     elif prev is None:
         out += ["", "The first release of this distribution: no earlier release to compare with."]
-    elif ch.get("commits", 0) == 0:
+    elif ch.get("commits", 0) == 0 and not rebase:
         out += ["", f"The same source as release {prev['n']}: nothing to act on when upgrading from it."]
     else:
         out += ["", f"No change {since} needs action when upgrading."]
@@ -110,7 +115,7 @@ def changes_sections(ch, repo):
             out.append(f"- {s['id']}: {refs}")
     elif prev is None:
         out.append("The first release: see the commit messages for what it fixes.")
-    elif ch.get("commits", 0) == 0:
+    elif ch.get("commits", 0) == 0 and not rebase:
         out.append(f"No source change {since}; an OS refresh fixes what its Alpine package updates fix.")
     else:
         out.append(f"None named in the commits {since}.")

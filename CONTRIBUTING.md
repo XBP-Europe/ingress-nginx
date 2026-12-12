@@ -23,8 +23,13 @@ name the commit's author (name and email). A check on every pull request enforce
 - One logical change per commit. The message says what changed and why, and how you tested it; the subject
   follows the history (`fix(controller): …`, `build(nginx): …`).
 - Go code is formatted with `gofmt`; tests sit beside the code (`*_test.go`). Add a test for a fix.
-- A change someone upgrading has to act on (a changed default, a removed setting, a new requirement) gets an
-  `Xbp-Compat:` trailer saying what to do; the release notes list these under "Compatibility". Name the CVE
+- Every commit that changes what the controller, its nginx files or the chart do (`internal/`, `cmd/`, `pkg/`,
+  `rootfs/etc/nginx/`, the chart's templates and values; tests aside) gets an upgrade decision, an
+  `Xbp-Compat:` trailer: what someone upgrading has to do (a changed default, a removed setting, a new
+  requirement, something now refused), or `Xbp-Compat: none`. The release notes list the notes under
+  "Compatibility", and say that nothing needs action only when every change has a decision; the
+  `upgrade-notes` check enforces it on every pull request, and the release again. A commit merged without one
+  gets its decision in `distribution/release/compat-reviewed`, as does a rebase onto a new upstream base. Name the CVE
   or GHSA ids a fix addresses in the message: the notes list them under "Security fixes". The ids it fixes go
   into an `Xbp-Fixes:` trailer as well: the release's OpenVEX document says "fixed" for those only (an id the
   message only cites, such as another project's CVE of the same kind, is not a fix of ours).

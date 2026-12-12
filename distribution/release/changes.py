@@ -10,15 +10,20 @@ highest number whose source commit is the source commit of N or one of its ances
 release. Between the two source commits:
 
   - security: every CVE-YYYY-NNNN and GHSA-xxxx-xxxx-xxxx id in a commit message, with the commits naming it;
-  - upgrade notes: the commits' "Xbp-Compat:" trailers (a change someone upgrading has to act on);
+  - upgrade notes: the commits' "Xbp-Compat:" trailers (a change someone upgrading has to act on; "none":
+    nothing to act on), else their line in distribution/release/compat-reviewed; every commit that changes
+    behaviour (compat.py) must have one of the two, or changes.py fails;
   - fixed: the ids the commits fix: their "Xbp-Fixes:" trailers, and for commits made before that trailer
     existed, distribution/vex/fixed-before-trailers of the source commit ("<commit> <id>..."); ids a commit
     only names are in security, not here (release/openvex.py makes "fixed" statements of these);
   - kubernetes: the minor versions of the kind node images (kindest/node:vX.Y) the source commit's workflows
     and smoke test run on.
 
-An OS/GeoIP refresh or a chart-only release has the same source commit as its previous release: no commits.
-The first release has no previous release ("previous": null) and lists no commits.
+An OS/GeoIP refresh has the same source commit as its previous release: no commits. After a rebase onto
+another upstream tag no published release is an ancestor: the previous release is then the latest published
+one, "previous" names the rebase ({"from": tag, "to": tag}), the commits are those whose patch is new (compat.py
+range_commits), security ids come from the upstream commits too, and the base's compat-reviewed note is an upgrade
+note. The first release has no previous release ("previous": null) and lists no commits.
 Exit 0 ok, 1 an error (no record of N, no git history), 2 usage.
 """
 import json
@@ -28,6 +33,8 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import compat  # noqa: E402
 SECURITY_ID = re.compile(r"\b(CVE-\d{4}-\d{4,}|GHSA(?:-[23456789cfghjmpqrvwx]{4}){3})\b")
 NODE = re.compile(r"kindest/node:v(\d+)\.(\d+)\.\d+")
 
@@ -41,10 +48,6 @@ def revision(*args):
                           text=True).stdout
 
 
-def is_ancestor(a, b):
-    return subprocess.run(["git", "merge-base", "--is-ancestor", a, b], capture_output=True).returncode == 0
-
-
 def main(argv):
     if len(argv) != 3 or not argv[2].isdigit():
         print(__doc__, file=sys.stderr)
@@ -55,35 +58,53 @@ def main(argv):
     except subprocess.CalledProcessError as e:
         sys.exit(f"no record of release {n}: {e.stderr.strip()}")
     src = record["source_commit"]
-    tags = git("ls-remote", "--refs", "--tags", remote, "refs/tags/xbp-rev/*")
-    earlier = sorted((int(m) for m in re.findall(r"refs/tags/xbp-rev/(\d+)$", tags, re.M) if int(m) < n), reverse=True)
-    previous = None
-    for m in earlier:
-        if revision("state", remote, str(m)).strip() != "published":
-            continue
-        prev_src = json.loads(revision("record", remote, str(m)))["source_commit"]
-        if prev_src == src or is_ancestor(prev_src, src):
-            previous = {"n": m, "source_commit": prev_src}
-            break
+    try:
+        prev = compat.previous_release(compat.published(remote, below=n), src)
+    except subprocess.CalledProcessError as e:
+        sys.exit(f"cannot read the earlier releases: {e.stderr.strip() if e.stderr else e}")
+    previous = {"n": prev["n"], "source_commit": prev["source_commit"]} if prev else None
 
-    commits, security, compat, fixed = [], {}, [], {}
+    commits, security, upgrade, fixed = [], {}, [], {}
     # the first release has no previous one: its notes do not list the whole history
     if previous is not None and previous["source_commit"] != src:
-        rng = f"{previous['source_commit']}..{src}"
-        # one record per commit: hash, subject, Xbp-Compat and Xbp-Fixes trailers, body (NUL- and RS-separated)
-        out = git("log", "--no-merges", "--format=%H%x00%s%x00%(trailers:key=Xbp-Compat,valueonly,separator=%x1f)"
-                  "%x00%(trailers:key=Xbp-Fixes,valueonly,separator=%x1f)%x00%B%x1e", rng)
+        try:
+            hashes, rebase = compat.range_commits(previous["source_commit"], src)
+            reviewed, bases = compat.load_reviewed(src)
+            miss = compat.missing(hashes, src, rebase)
+        except compat.Error as e:
+            sys.exit(str(e))
+        if miss:
+            compat.report(miss)
+            sys.exit(f"{len(miss)} change(s) since release {previous['n']} without an upgrade decision")
+        if rebase:
+            previous["rebase"] = rebase
+        # one record per commit: hash, subject, Xbp-Fixes trailers, body (NUL- and RS-separated)
+        fmt = "--format=%H%x00%s%x00%(trailers:key=Xbp-Fixes,valueonly,separator=%x1f)%x00%B%x1e"
+        out = git("log", "--no-walk=unsorted", fmt, *hashes) if hashes else ""
         for rec in out.split("\x1e"):
             rec = rec.strip("\n")
             if not rec:
                 continue
-            h, subject, trailers, fixes, body = rec.split("\x00", 4)
+            h, subject, fixes, body = rec.split("\x00", 3)
             for fid in SECURITY_ID.findall(fixes):
                 fixed.setdefault(fid, []).append(h)
             commits.append({"commit": h, "subject": subject})
             for sid in sorted(set(SECURITY_ID.findall(body))):
                 security.setdefault(sid, []).append({"commit": h, "subject": subject})
-            compat += [{"commit": h, "subject": subject, "note": t.strip()} for t in trailers.split("\x1f") if t.strip()]
+            upgrade += [{"commit": h, "subject": subject, "note": t} for t in compat.notes_of(compat.decisions(h, reviewed))]
+        if rebase:
+            # the upstream commits of the new base: the ids they name, and the base's reviewed note
+            up = git("log", "--no-merges", "--format=%H%x00%s%x00%B%x1e", f"{rebase['from']}..{rebase['to']}")
+            for rec in up.split("\x1e"):
+                rec = rec.strip("\n")
+                if rec:
+                    h, subject, body = rec.split("\x00", 2)
+                    for sid in sorted(set(SECURITY_ID.findall(body))):
+                        security.setdefault(sid, []).append({"commit": h, "subject": subject})
+            note = bases.get(rebase["to"], "")
+            if note and note.lower() != "none":
+                upgrade.append({"commit": git("rev-parse", rebase["to"] + "^{commit}").strip(),
+                                "subject": f"upstream {rebase['to']}", "note": note})
 
         try:   # fixes made before the Xbp-Fixes trailer
             before = git("show", f"{src}:distribution/vex/fixed-before-trailers")
@@ -112,7 +133,7 @@ def main(argv):
         "previous": previous,
         "commits": len(commits),
         "security": [{"id": k, "commits": v} for k, v in sorted(security.items())],
-        "upgrade_notes": compat,
+        "upgrade_notes": upgrade,
         "fixed": [{"id": k, "commits": v} for k, v in sorted(fixed.items())],
         "kubernetes": [f"{a}.{b}" for a, b in sorted(versions)],
     }, indent=2))
