@@ -174,6 +174,12 @@ check "  … not the conflict-fixed 'a change' (released), not 'merged after 16'
   grep -c '^MISSING' '$T/last' | grep -qx 1 && grep -qF 'MISSING the upstream base controller-v1.0.2' '$T/last'"
 printf 'base controller-v1.0.2 none\n' >> distribution/release/compat-reviewed; git commit -qam "the base's decision"
 check "with the base's line the release passes" expect-ok "$CO" release "$R" HEAD
+# two base updates since release 16 (controller-v1.0.1, then controller-v1.0.2): the first one's note stays
+printf 'base controller-v1.0.1 the first base update needs z\n' >> distribution/release/compat-reviewed
+git commit -qam "the first base's note"; git push -q "$R" HEAD:refs/heads/update/v1.0.2
+"$CH" "$R" "$(release "$(git rev-parse HEAD)")" > "$T/c-two.json"
+check "two base updates between releases: the intermediate base's note is an upgrade note" expect-ok jqe "$T/c-two.json" '
+  [u["note"] for u in d["upgrade_notes"]] == ["the first base update needs z"] and d["previous"]["rebase"]["to"] == "controller-v1.0.2"'
 # the same in a fresh clone after main was replaced: the listed commit is fetched by its hash
 git push -q -f "$R" HEAD:main; git push -q "$R" controller-v1.0.0 controller-v1.0.1 controller-v1.0.2
 git -C "$R" config uploadpack.allowAnySHA1InWant true

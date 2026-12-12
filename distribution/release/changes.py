@@ -103,10 +103,18 @@ def main(argv):
                     h, subject, body = rec.split("\x00", 2)
                     for sid in sorted(set(SECURITY_ID.findall(body))):
                         security.setdefault(sid, []).append({"commit": h, "subject": subject})
-            note = reviewed.bases.get(rebase["to"], "")
-            if note and note.lower() != "none":
-                upgrade.append({"commit": git("rev-parse", rebase["to"] + "^{commit}").strip(),
-                                "subject": f"upstream {rebase['to']}", "note": note})
+            # every base line from after the old base up to the new one: two base updates between releases keep
+            # the first one's note (oldest first)
+            passed = []
+            for tag, note in reviewed.bases.items():
+                if note.lower() == "none" or tag == rebase["from"]:
+                    continue
+                r = subprocess.run(["git", "rev-parse", "-q", "--verify", tag + "^{commit}"], capture_output=True, text=True)
+                h = r.stdout.strip()
+                if h and compat.is_ancestor(rebase["from"], h) and compat.is_ancestor(h, rebase["to"]):
+                    passed.append((int(git("log", "-1", "--format=%ct", h)), tag, h, note))
+            for _, tag, h, note in sorted(passed):
+                upgrade.append({"commit": h, "subject": f"upstream {tag}", "note": note})
 
         try:   # fixes made before the Xbp-Fixes trailer
             before = git("show", f"{src}:distribution/vex/fixed-before-trailers")
