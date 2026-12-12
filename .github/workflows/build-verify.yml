@@ -77,6 +77,10 @@ jobs:
         # the previous release, the security ids and upgrade notes since it, in throwaway git repositories
         if: ${{ !cancelled() }}
         run: distribution/release/test-changes.sh
+      - name: upgrade-note decision tests
+        # every behaviour change has an upgrade decision: pull requests, releases, rebases (compat.py)
+        if: ${{ !cancelled() }}
+        run: distribution/release/test-compat.sh
       - name: watchdog tests
         # the daily watchdog of the private ghcr.io pipeline, against a stub GitHub API (curl)
         if: ${{ !cancelled() }}
