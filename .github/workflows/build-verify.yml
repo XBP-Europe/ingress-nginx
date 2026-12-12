@@ -195,12 +195,21 @@ jobs:
         if: matrix.arch == 'amd64' || inputs.nightly
         env:
           ARCH: ${{ matrix.arch }}
+          DIAG_DIR: ${{ runner.temp }}/smoke-diag   # the evidence of a failed check (kind-smoke.sh)
         run: |
           # the build tags arm64 images with an -arm64 suffix (distribution/README.md, Tags)
           suffix=""; [ "$ARCH" = amd64 ] || suffix="-$ARCH"
           image="localhost/ingress-nginx/controller:$(cat TAG)-dev.g$(git rev-parse HEAD | cut -c1-8)$suffix"
           distribution/smoke/fetch-tools.sh "$RUNNER_TEMP/bin"
           PATH="$RUNNER_TEMP/bin:$PATH" KIND="$RUNNER_TEMP/bin/kind" distribution/smoke/kind-smoke.sh "$image"
+      - name: the smoke test's evidence
+        if: failure() && (matrix.arch == 'amd64' || inputs.nightly)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-diag-${{ matrix.arch }}
+          path: ${{ runner.temp }}/smoke-diag
+          retention-days: 14
+          if-no-files-found: ignore
       - name: keep the images for the nightly jobs
         if: inputs.nightly && matrix.arch == 'amd64'
         run: |
