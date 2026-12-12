@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """The GitHub Release notes of release N (plan §7 step 5), from its release record and published chart.
 
-  release-notes.py RECORD N CHART_VERSION CHART_DIGEST PUBLIC CHARTS [CHANGES] > notes.md
+  release-notes.py RECORD N CHART_VERSION CHART_DIGEST PUBLIC CHARTS [CHANGES [TRIVY_REPORT...]] > notes.md
 
 PUBLIC is the image packages' path (ghcr.io/xbp-europe/ingress-nginx), CHARTS the chart repository's
 (ghcr.io/xbp-europe/charts). CHANGES (changes.py) adds the sections "Compatibility" (the Kubernetes versions
 tested, the upgrade notes) and "Security fixes" (the CVE and GHSA ids the commits since the previous release
-name). Reads GITHUB_SERVER_URL and GITHUB_REPOSITORY. Exit 0 ok, 2 usage.
+name). TRIVY_REPORTs (a refresh's, one per platform: verify-refresh.sh) add "Known issues": the fixable HIGH and
+CRITICAL findings outside the OS packages, in the binaries a refresh keeps (a build's gate fails on any). Reads
+GITHUB_SERVER_URL and GITHUB_REPOSITORY. Exit 0 ok, 2 usage.
 """
 import json
 import os
@@ -14,12 +16,13 @@ import sys
 
 
 def main(argv):
-    if len(argv) not in (7, 8):
+    if len(argv) < 7:
         print(__doc__, file=sys.stderr)
         return 2
     r = json.load(open(argv[1], encoding="utf-8"))
     n, chart_version, chart_digest, public, charts = argv[2:7]
-    changes = json.load(open(argv[7], encoding="utf-8")) if len(argv) == 8 else None
+    changes = json.load(open(argv[7], encoding="utf-8")) if len(argv) >= 8 else None
+    known = known_findings(argv[8:])
     repo = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{os.environ.get('GITHUB_REPOSITORY', 'XBP-Europe/ingress-nginx')}"
     v, c = r["controller_version"], r["source_commit"]
     ver = r.get("versions", {})
@@ -50,6 +53,7 @@ def main(argv):
             ""]
     if changes is not None:
         out += changes_sections(changes, repo)
+    out += known_section(known)
     out += ["## Gate", ""]
     out += [f"- {name}: passed" for name in r.get("gate_checks", [])]
     out += ["", f"Run: {r['gate_run_url']}; gate attestation `{r['gate_attestation_digest']}` on the controller index.", "",
@@ -80,6 +84,33 @@ def main(argv):
             f"trivy image --vex oci {public}/controller@{r['index_digest']}", "```"]
     print("\n".join(out))
     return 0
+
+
+def known_findings(reports):
+    """The fixable HIGH/CRITICAL findings outside the OS packages of Trivy reports, once each across platforms."""
+    found = {}
+    for path in reports:
+        for res in json.load(open(path, encoding="utf-8")).get("Results") or []:
+            if res.get("Class") == "os-pkgs":
+                continue
+            for v in res.get("Vulnerabilities") or []:
+                if v.get("Severity") in ("HIGH", "CRITICAL") and v.get("FixedVersion"):
+                    key = (v["VulnerabilityID"], v["PkgName"], v.get("InstalledVersion", ""))
+                    found.setdefault(key, {"id": v["VulnerabilityID"], "severity": v["Severity"], "pkg": v["PkgName"],
+                                           "installed": v.get("InstalledVersion", ""), "fixed": v["FixedVersion"],
+                                           "targets": set()})["targets"].add(res.get("Target", "?"))
+    return [found[k] for k in sorted(found)]
+
+
+def known_section(known):
+    if not known:
+        return []
+    out = ["## Known issues", "",
+           "Found in the binaries this OS refresh keeps unchanged; the next build fixes them (an OS refresh cannot):", ""]
+    for k in known:
+        out.append(f"- {k['severity']} {k['id']}: {k['pkg']} {k['installed']}, fixed in {k['fixed']} "
+                   f"({', '.join(sorted(k['targets']))})")
+    return out + [""]
 
 
 def changes_sections(ch, repo):
