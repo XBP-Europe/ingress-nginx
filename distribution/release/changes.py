@@ -77,7 +77,9 @@ def main(argv):
             sys.exit(str(e))
         if miss:
             compat.report(miss)
-            sys.exit(f"{len(miss)} change(s) since release {previous['n']} without an upgrade decision")
+            n, bad = compat.undecided(miss), len(miss) - compat.undecided(miss)
+            sys.exit("; ".join(([f"{n} change(s) since release {previous['n']} without an upgrade decision"] if n else [])
+                               + ([f"{bad} base line(s) in {compat.REVIEWED} naming an unknown tag"] if bad else [])))
         if rebase:
             previous["rebase"] = rebase
         # one record per commit: hash, subject, Xbp-Fixes trailers, body (NUL- and RS-separated)
@@ -113,8 +115,7 @@ def main(argv):
             for tag, note in reviewed.bases.items():
                 if note.lower() == "none" or then.get(tag) == note:
                     continue
-                r = subprocess.run(["git", "rev-parse", "-q", "--verify", tag + "^{commit}"], capture_output=True, text=True)
-                h = r.stdout.strip()
+                h = compat.tag_commit(tag)   # the gates (compat.py) refuse such a line before the build
                 if not h:
                     sys.exit(f"{compat.REVIEWED} names the base {tag}, a tag this repository does not have")
                 passed.append((int(git("log", "-1", "--format=%ct", h)), tag, h, note))
