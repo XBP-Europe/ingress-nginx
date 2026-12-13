@@ -213,6 +213,9 @@ end
 setmetatable(_M, {__index = {
   get_implementation = get_implementation,
   sync_backend = sync_backend,
+  -- xbp: for the tests of the external-name copies (test/tcp_udp_balancer_test.lua)
+  sync_backends = sync_backends,
+  get_balancer_by_upstream_name = function(name) return balancers[name] end,
 }})
 
 return _M
