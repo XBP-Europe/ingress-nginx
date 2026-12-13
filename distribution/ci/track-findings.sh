@@ -4,12 +4,13 @@
 # - findings, no open issue: open one with them;
 # - findings that differ from the open issue's: replace its list, comment what was added and removed, and
 #   drop the label `acknowledged`, so that the watchdog (the private ghcr.io pipeline) alerts on the new ones;
-# - the same findings: nothing (no daily comment);
+# - the same findings (as a set: listed for several lines, a finding counts once): nothing (no daily comment);
 # - no findings and an open issue: comment and close it.
 #
 #   GH_TOKEN=… distribution/ci/track-findings.sh FINDINGS     in a job with `issues: write`
 #   DRY_RUN=1 distribution/ci/track-findings.sh FINDINGS      print what it would do (reads the issues only)
 set -euo pipefail
+export LC_ALL=C   # sort and comm in one byte order, whatever the caller's locale
 die() { echo "ERROR: $*" >&2; exit 1; }
 F="${1:?usage: track-findings.sh FINDINGS}"; [ -f "$F" ] || die "no file $F"
 : "${GITHUB_REPOSITORY:?}" "${GITHUB_RUN_ID:?}"
@@ -47,8 +48,10 @@ fi
 
 gh issue view "$number" -R "$repo" --json body,labels > "$T/issue.json"
 jq -r .body "$T/issue.json" | sed -n '/^<!-- findings -->$/,/^<!-- \/findings -->$/p' | sed '1d;$d' |
-  grep '^- ' | sort > "$T/old" || true
-grep '^- ' "$F" | sort > "$T/new" || true
+  grep '^- ' | sort -u > "$T/old" || true
+# as a set: a finding of several lines (main and a release branch at different commits) is one finding, so
+# that a branch moving to another's commit changes nothing
+grep '^- ' "$F" | sort -u > "$T/new" || true
 if cmp -s "$T/old" "$T/new"; then echo "#$number lists the same findings: nothing to do"; exit 0; fi
 {
   echo "The findings changed ([run $GITHUB_RUN_ID]($url))."
