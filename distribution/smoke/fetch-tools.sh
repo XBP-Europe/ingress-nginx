@@ -21,7 +21,7 @@ fetch() { # name url sha256 [tar member]
 # renovate: datasource=github-releases depName=kubernetes-sigs/kind
 KIND_VERSION=v0.33.0
 # renovate: datasource=github-releases depName=kubernetes/kubernetes
-KUBECTL_VERSION=v1.35.9
+KUBECTL_VERSION=v1.37.3
 # renovate: datasource=github-releases depName=helm/helm
 HELM_VERSION=v3.22.1
 # the projects' own checksum files (kind's also GitHub's asset digests), per architecture
