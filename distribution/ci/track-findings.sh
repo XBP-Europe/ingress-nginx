@@ -4,7 +4,11 @@
 # - findings, no open issue: open one with them;
 # - findings that differ from the open issue's: replace its list, comment what was added and removed, and
 #   drop the label `acknowledged`, so that the watchdog (the private ghcr.io pipeline) alerts on the new ones;
-# - the same findings (as a set: listed for several lines, a finding counts once): nothing (no daily comment);
+# - the same findings: nothing (no daily comment), or only the list replaced when it reads differently (a
+#   branch at another commit, two branches now at one commit).
+# A finding is the pair of a section's name and a line in it: a maintained line (the heading's branches, each
+# its own, without the commit), a published image (its tag, without the digest), the release numbers or code
+# scanning; so a branch catching up with another changes nothing, a finding on one more branch or image does.
 # - no findings and an open issue: comment and close it.
 #
 #   GH_TOKEN=… distribution/ci/track-findings.sh FINDINGS     in a job with `issues: write`
@@ -26,7 +30,7 @@ number="$(gh issue list -R "$repo" --state open --search "\"$title\" in:title" -
 findings="$(cat "$F")"
 body() {
   printf '%s\n\n<!-- findings -->\n%s\n<!-- /findings -->\n\n%s\n' \
-    "The daily check (distribution/ci/cve-check.sh) found the following on the maintained lines, their published images and in code scanning (last change: [run $GITHUB_RUN_ID]($url)). Assess each: update the pin (through the usual pull request), fix a code-scanning alert or dismiss it with its reason in the Security tab, or decide it does not apply. The daily check keeps this list current and closes the issue when nothing is left; the watchdog alerts while it is open without the label \`acknowledged\`." \
+    "The daily check (distribution/ci/cve-check.sh) found the following on the maintained lines, their published images and in code scanning (updated by [run $GITHUB_RUN_ID]($url)). Assess each: update the pin (through the usual pull request), fix a code-scanning alert or dismiss it with its reason in the Security tab, or decide it does not apply. The daily check keeps this list current and closes the issue when nothing is left; the watchdog alerts while it is open without the label \`acknowledged\`." \
     "$findings" "Opened and updated by \`cve-check.yml\` (distribution/ci/track-findings.sh)."
 }
 
@@ -46,17 +50,30 @@ if [ -z "$number" ]; then
   exit 0
 fi
 
+pairs() { # findings Markdown -> "section<TAB>finding", sorted, each once
+  awk '
+    BEGIN { n = 1; names[1] = "" }
+    /^### / { h = substr($0, 5); sub(/ \(.*\)$/, "", h); n = split(h, names, ", "); next }
+    /^- / { for (i = 1; i <= n; i++) print names[i] "\t" substr($0, 3) }
+  ' | sort -u
+}
+show() { awk -F'\t' '{ print "- " ($1 == "" ? "" : $1 ": ") $2 }'; }
 gh issue view "$number" -R "$repo" --json body,labels > "$T/issue.json"
-jq -r .body "$T/issue.json" | sed -n '/^<!-- findings -->$/,/^<!-- \/findings -->$/p' | sed '1d;$d' |
-  grep '^- ' | sort -u > "$T/old" || true
-# as a set: a finding of several lines (main and a release branch at different commits) is one finding, so
-# that a branch moving to another's commit changes nothing
-grep '^- ' "$F" | sort -u > "$T/new" || true
-if cmp -s "$T/old" "$T/new"; then echo "#$number lists the same findings: nothing to do"; exit 0; fi
+jq -r .body "$T/issue.json" | sed -n '/^<!-- findings -->$/,/^<!-- \/findings -->$/p' | sed '1d;$d' > "$T/list"
+pairs < "$T/list" > "$T/old"
+pairs < "$F" > "$T/new"
+if cmp -s "$T/old" "$T/new"; then
+  if [ "$(cat "$T/list")" = "$findings" ]; then echo "#$number lists the same findings: nothing to do"; exit 0; fi
+  echo "#$number lists the same findings, under other headings: replacing its list (no comment, label kept)"
+  dry && exit 0
+  body > "$T/body"
+  gh issue edit "$number" -R "$repo" --body-file "$T/body"
+  exit 0
+fi
 {
   echo "The findings changed ([run $GITHUB_RUN_ID]($url))."
-  if comm -13 "$T/old" "$T/new" | grep -q .; then printf '\nNew:\n'; comm -13 "$T/old" "$T/new"; fi
-  if comm -23 "$T/old" "$T/new" | grep -q .; then printf '\nGone:\n'; comm -23 "$T/old" "$T/new"; fi
+  if comm -13 "$T/old" "$T/new" | grep -q .; then printf '\nNew:\n'; comm -13 "$T/old" "$T/new" | show; fi
+  if comm -23 "$T/old" "$T/new" | grep -q .; then printf '\nGone:\n'; comm -23 "$T/old" "$T/new" | show; fi
 } > "$T/comment"
 echo "#$number: findings changed"; cat "$T/comment"
 dry && exit 0
