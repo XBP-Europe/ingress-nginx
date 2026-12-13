@@ -70,7 +70,7 @@ def main(argv):
     if previous is not None and previous["source_commit"] != src:
         try:
             hashes, rebase = compat.range_commits(previous["source_commit"], src)
-            reviewed = compat.load_reviewed(src, remote)
+            reviewed = compat.load_reviewed(src, remote, compat.rewritten(previous["source_commit"], src))
             # a source from before the decisions existed (release 17 and older; a recovery) is not held to them
             miss = compat.missing(hashes, reviewed, rebase) if reviewed.present else []
         except compat.Error as e:
