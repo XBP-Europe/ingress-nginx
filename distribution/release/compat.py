@@ -14,8 +14,10 @@ notes"):
 A line keeps covering its commit after a base update rewrote the hash: a commit with the same author, author
 date and subject, or the same patch, is the same change (the listed commit is fetched by its full hash when the
 clone does not have it; once the server has collected it, the release names the commit and its line needs the
-new hash). Only a listed commit that is no longer in the history is matched so: while it is, a commit repeating
-its patch (a reapply after a revert, a second cherry-pick) is another change and needs its own decision.
+new hash). Rewritten hashes only come in a release across the rewrite (its previous release's source is not an
+ancestor), so only there, and only to a listed commit that is no longer in the history, is a commit matched so;
+otherwise (a pull request, any other release) a commit repeating a listed commit's patch (a reapply after a
+revert, a second cherry-pick) is another change and needs its own decision.
 
 The behaviour paths (BEHAVIOUR): the controller's code (internal/, cmd/, pkg/), the image's nginx files
 (rootfs/etc/nginx/: template, Lua), the chart's templates and values and our overlay of them
@@ -98,12 +100,12 @@ def tag_commit(tag):
 
 
 class Reviewed:
-    """compat-reviewed at a revision: commit lines (matched by hash prefix, or after a rewrite by identity or
+    """compat-reviewed at a revision: commit lines (matched by hash prefix, or across a rewrite by identity or
     patch) and base lines."""
 
-    def __init__(self, rev, remote=None):
+    def __init__(self, rev, remote=None, rewritten=False):
         self.commits, self.bases, self._keys = {}, {}, None
-        self.rev, self.remote = rev, remote
+        self.rev, self.remote, self.rewritten = rev, remote, rewritten
         try:
             text = git("show", f"{rev}:{REVIEWED}")
         except Error:
@@ -147,7 +149,7 @@ class Reviewed:
         for prefix, note in self.commits.items():
             if commit.startswith(prefix):
                 return note
-        if not self.commits:
+        if not self.commits or not self.rewritten:
             return None
         by_id, by_patch = self._resolve()
         if identity(commit) in by_id:
@@ -156,8 +158,14 @@ class Reviewed:
         return by_patch.get(p) if p else None
 
 
-def load_reviewed(rev, remote=None):
-    return Reviewed(rev, remote)
+def load_reviewed(rev, remote=None, rewritten=False):
+    """rewritten: the commits are those of a release across a rewrite (rewritten(), range_commits)."""
+    return Reviewed(rev, remote, rewritten)
+
+
+def rewritten(prev_src, src):
+    """Whether a release of src since a release of prev_src crosses a rewrite of the history (a base update)."""
+    return not (prev_src == src or is_ancestor(prev_src, src))
 
 
 def decisions(commit, reviewed):
@@ -184,7 +192,7 @@ def range_commits(prev_src, src):
     prev_src an ancestor: prev_src..src. Otherwise (a base update rewrote the history): the commits on top of src's
     upstream base that are not on top of prev_src's, by identity (author, author date, subject: a rebase keeps it,
     a conflict fix does not change it) or by patch; rebase = {"from": tag, "to": tag} when the base changed."""
-    if prev_src == src or is_ancestor(prev_src, src):
+    if not rewritten(prev_src, src):
         return git("rev-list", "--no-merges", "--reverse", f"{prev_src}..{src}").split(), None
     old, new = upstream_base(prev_src), upstream_base(src)
     if not old or not new:
@@ -281,7 +289,7 @@ def main(argv):
                 print("no published release: nothing to compare with")
                 return 0
             commits, rebase = range_commits(prev["source_commit"], src)
-            miss = missing(commits, load_reviewed(src, remote), rebase)
+            miss = missing(commits, load_reviewed(src, remote, rewritten(prev["source_commit"], src)), rebase)
             how = f", rebased from {rebase['from']} onto {rebase['to']}" if rebase else ""
             print(f"since release {prev['n']} ({prev['source_commit'][:12]}{how}): {len(commits)} commits, "
                   f"{undecided(miss)} without an upgrade decision{unknown(miss)}")
