@@ -77,7 +77,7 @@ local function is_backend_with_external_name(backend)
   return serv_type == "ExternalName"
 end
 
-local function sync_backend(backend)
+local function sync_backend(backend, copy)
   if not backend.endpoints or #backend.endpoints == 0 then
     return
   end
@@ -103,6 +103,12 @@ local function sync_backend(backend)
 
   if is_backend_with_external_name(backend) then
     backend = resolve_external_names(backend)
+    -- xbp: the sync of a copy (copy) that waited for the DNS server while a newer sync replaced
+    -- or dropped it (ngx.timer.every starts a sync every second, whether or not the last one has
+    -- finished): its answer is the former name's, and the newer sync's endpoints stay
+    if copy and backends_with_external_name[copy.name] ~= copy then
+      return
+    end
   end
 
   backend.endpoints = format_ipv6_endpoints(backend.endpoints)
@@ -117,7 +123,7 @@ local function sync_backends()
   if current_timestamp - backends_last_synced_at < BACKENDS_FORCE_SYNC_INTERVAL
       and raw_backends_last_synced_at <= backends_last_synced_at then
     for _, backend_with_external_name in pairs(backends_with_external_name) do
-      sync_backend(backend_with_external_name)
+      sync_backend(backend_with_external_name, backend_with_external_name)
     end
     return
   end
@@ -142,9 +148,9 @@ local function sync_backends()
       local backend_with_external_name = util.deepcopy(new_backend)
       backends_with_external_name[backend_with_external_name.name] = backend_with_external_name
     else
-      -- xbp patch 0019, for the stream balancer: a backend that is no longer of type ExternalName (its service
-      -- changed its type, or was deleted) drops its former external name, which the syncs without new data
-      -- would otherwise keep resolving into the balancer
+      -- xbp patch 0019, for the stream balancer: a backend that is no longer of type ExternalName
+      -- (its service changed its type, or was deleted) drops its former external name, which the
+      -- syncs without new data would otherwise keep resolving into the balancer
       backends_with_external_name[new_backend.name] = nil
     end
   end

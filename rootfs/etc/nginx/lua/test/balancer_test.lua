@@ -615,6 +615,30 @@ describe("Balancer", function()
         balancer.sync_backends_with_external_name()
         assert.are.equal("10.0.0.5:8080", balancer.get_balancer_by_upstream_name(name):balance())
       end)
+
+      it("does not get the old name back from a sync that waited for DNS", function()
+        -- a sync of the copy waits for the DNS server while a newer sync applies the new service type
+        local race = "external-name-race-80"
+        set_backends({ {
+          name = race, port = "80", service = { spec = { ["type"] = "ExternalName" } },
+          endpoints = { { address = "external-name-race.example", port = "80", maxFails = 0, failTimeout = 0 } },
+        } }, 3)
+        balancer.sync_backends()   -- the copy
+        local newer = false
+        helpers.mock_resty_dns_query_during({ { name = "external-name-race.example", address = "192.0.2.2", ttl = 3600 } },
+          function()
+            set_backends({ {
+              name = race, port = "80", service = { spec = { ["type"] = "ClusterIP" } },
+              endpoints = { { address = "10.0.0.6", port = "8080", maxFails = 0, failTimeout = 0 } },
+            } }, 4)
+            balancer.sync_backends()   -- the newer sync, with the new data
+            newer = true
+          end)
+        balancer.sync_backends_with_external_name()   -- the copy, whose DNS query runs the newer sync
+        helpers.unmock_resty_dns()
+        assert.is_true(newer)
+        assert.are.equal("10.0.0.6:8080", balancer.get_balancer_by_upstream_name(race):balance())
+      end)
     end)
 
   end)
