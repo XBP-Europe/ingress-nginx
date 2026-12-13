@@ -168,13 +168,19 @@ mismatch **without** a version bump means an archive changed under its URL: inve
 The rebase replaces both maintained branches, so it lands without a pull request (whose checks would run on a
 merge with the branch it replaces, not on the commit that lands):
 
-1. An org owner pushes the new base tag and the rebased series as the candidate branch `update/<base>`:
+1. On the rebased series, `distribution/release/compat.py rebase origin <old main> HEAD --write` puts the new
+   hashes of our rewritten commits into `distribution/release/compat-reviewed`; commit that with a sign-off. It
+   also lists our commits whose change the rebase altered and those it dropped or folded into another, with the
+   first release that has each: the release after the base update lists none of them, so the `base` line for the
+   new tag says what they mean for someone upgrading (CONTRIBUTING.md, "Upgrade notes").
+2. An org owner pushes the new base tag and the rebased series as the candidate branch `update/<base>`:
    `git push origin refs/tags/controller-v<base> <rebased>:refs/heads/update/v<base>`. The push runs
    `build-verify.yml` on exactly that commit.
-2. Review `git range-diff <old base>..<old main> controller-v<base>..update/v<base>`.
-3. `distribution/base-update.sh check <candidate> <old main>` (read-only), then `… land <candidate> <old main>`:
+3. Review `git range-diff <old base>..<old main> controller-v<base>..update/v<base>`.
+4. `distribution/base-update.sh check <candidate> <old main>` (read-only), then `… land <candidate> <old main>`:
    it refuses unless both branches are still at the old commit, every required check is green on the
-   candidate and every commit since the base tag has the public committer and its author's sign-off; then it
-   moves `release-v1.15` and `main` in one atomic `--force-with-lease` push under a temporary org-admin
-   bypass of the branch rulesets, removed whatever the push does.
-4. Delete `update/v<base>`; rebase open pull requests onto the new `main`.
+   candidate, every commit since the base tag has the public committer and its author's sign-off, and
+   `compat-reviewed` names no old hash (step 1); then it moves `release-v1.15` and `main` in one atomic
+   `--force-with-lease` push under a temporary org-admin bypass of the branch rulesets, removed whatever the
+   push does.
+5. Delete `update/v<base>`; rebase open pull requests onto the new `main`.
