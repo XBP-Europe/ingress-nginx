@@ -4,9 +4,10 @@ grants each permission a job of X asks for. GitHub checks that before a run star
 run at startup, before any job (os-refresh.yml calling release.yml without attestations: write, 2026-12-13),
 and nothing else (actionlint, a pull request's run of the caller) sees it.
 
-A job of X asks for its own permissions; without them, X's top-level ones (also when it calls a workflow
-itself: they are its token); without either, what the workflow it calls asks for (it inherits the caller's
-token). read-all and write-all cover every scope. A caller that declares no permissions at all runs with the
+X asks for its top-level permissions when it declares them (GitHub checks them against the caller's too,
+also when every job has its own), and each job of X for its own; without them, X's top-level ones (also when it
+calls a workflow itself: they are its token); without either, what the workflow it calls asks for (it inherits
+the caller's token). read-all and write-all cover every scope. A caller that declares no permissions at all runs with the
 repository's default token: it is listed, to declare them.
 
   workflow-permissions.py DIR      DIR: the workflows as JSON, one <file>.json per .github/workflows/<file>
@@ -63,7 +64,8 @@ def main(argv):
             return asks[name]
         if name in seen or name not in wf:
             raise SystemExit(f"ERROR: workflow {name}: {'a call cycle' if name in seen else 'not found'}")
-        top, out = perms(wf[name].get("permissions")), {}
+        top = perms(wf[name].get("permissions"))
+        out = dict(top or {})
         for job in (wf[name].get("jobs") or {}).values():
             own = perms(job.get("permissions"))
             if own is None:
