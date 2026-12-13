@@ -8,7 +8,8 @@
 #   - 19 on a branch from 16's source: previous 16 (17 and 18 are not its ancestors), its own commit only;
 #   - 21 after 20, which was reserved but never published: previous 19, not 20;
 #   - chart-only.sh (release.yml, mode chart-only): the chart, docs, tests and CI tooling may change since the
-#     images' release; a file that reaches the images, or a commit that does not descend from it, refuses.
+#     images' release; a file that reaches the images (anything under rootfs/, a change reverted since), a
+#     commit that does not descend from it, or a failing git log refuses.
 #
 #   distribution/release/test-changes.sh          needs git, python3; nothing outside a temporary directory
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
@@ -152,20 +153,28 @@ CO="$HERE/chart-only.sh"
 check "chart-only: 16 to 17 changed a VEX file and nothing else: allowed" "$CO" "$A" "$B"
 git checkout -q -b co "$B"; mkdir -p charts/ingress-nginx/templates distribution/chart docs rootfs/etc/nginx/lua/test internal
 echo 1 > charts/ingress-nginx/values.yaml; echo 1 > distribution/chart/overlay.yaml; echo 1 > docs/x.md
-echo 1 > rootfs/etc/nginx/lua/test/x_test.lua; echo 1 > internal/a_test.go; echo 1 > distribution/smoke/kind-smoke.sh
+echo 1 > internal/a_test.go; echo 1 > distribution/smoke/kind-smoke.sh
 git add -A; git commit -qm "chart, docs and tests"; CC="$(git rev-parse HEAD)"
-check "chart-only: the chart, its overlay, docs, tests and the smoke test: allowed" "$CO" "$B" "$CC"
-echo 1 > internal/a.go; git add -A; git commit -qm "code"; git revert --no-edit HEAD >/dev/null
-check "chart-only: code changed and reverted since: allowed (the images' inputs are the same)" "$CO" "$B" HEAD
-echo 2 > internal/a.go; echo 1 > rootfs/etc/nginx/lua/x.lua; echo 1 > go.mod; git add -A; git commit -qm "code again"
-check "chart-only: code, Lua and go.mod changed since: refused, each file named" sh -c "
+check "chart-only: the chart, its overlay, docs, a Go test and the smoke test: allowed" "$CO" "$B" "$CC"
+git checkout -q -b co-lua; echo 1 > rootfs/etc/nginx/lua/test/x_test.lua; echo 1 > rootfs/README.md; git add -A
+git commit -qm "a Lua test and a README in the image's context"
+check "chart-only: a Lua test and a README under rootfs/ (copied into the image): refused" sh -c "
+  ! '$CO' '$B' HEAD 2> '$T/co.err' && grep -qx '  rootfs/etc/nginx/lua/test/x_test.lua' '$T/co.err' &&
+  grep -qx '  rootfs/README.md' '$T/co.err'"
+git checkout -q co
+echo 1 > internal/a.go; git add -A; git commit -qm "code" -m "Xbp-Fixes: CVE-2026-50003"; git revert --no-edit HEAD >/dev/null
+check "chart-only: code changed and reverted since: refused (the notes would list the change and its fix)" sh -c "
+  ! '$CO' '$B' HEAD 2> '$T/co.err' && grep -qx '  internal/a.go' '$T/co.err' && grep -qF '1 file(s) since' '$T/co.err'"
+mkdir -p rootfs/etc/nginx/lua; echo 2 > internal/a.go; echo 1 > rootfs/etc/nginx/lua/x.lua; echo 1 > go.mod
+git add -A; git commit -qm "code again"
+check "chart-only: code, Lua and go.mod changed since: refused, each file named once" sh -c "
   ! '$CO' '$B' HEAD 2> '$T/co.err' && grep -qx '  internal/a.go' '$T/co.err' && grep -qx '  rootfs/etc/nginx/lua/x.lua' '$T/co.err' &&
   grep -qx '  go.mod' '$T/co.err' && grep -qF '3 file(s) since' '$T/co.err' && ! grep -q 'charts/' '$T/co.err'"
 check "chart-only: a commit that does not descend from the images' release: refused" sh -c "
   ! '$CO' '$S' '$CC' 2> '$T/co.err' && grep -qF 'does not descend from' '$T/co.err'"
-mkdir -p "$T/shim"; printf '#!/bin/sh\n[ "$1" = diff ] && exit 128\nexec %s "$@"\n' "$(command -v git)" > "$T/shim/git"
+mkdir -p "$T/shim"; printf '#!/bin/sh\n[ "$1" = log ] && exit 128\nexec %s "$@"\n' "$(command -v git)" > "$T/shim/git"
 chmod +x "$T/shim/git"
-check "chart-only: a git diff that fails refuses" sh -c "! PATH='$T/shim':\$PATH '$CO' '$B' '$CC' 2> '$T/co.err' && grep -qF 'git diff' '$T/co.err'"
+check "chart-only: a git log that fails refuses" sh -c "! PATH='$T/shim':\$PATH '$CO' '$B' '$CC' 2> '$T/co.err' && grep -qF 'git log' '$T/co.err'"
 check "chart-only: usage" sh -c "'$CO' '$B' > /dev/null 2>&1; [ \$? = 2 ]"
 git checkout -q side
 
