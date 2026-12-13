@@ -25,7 +25,7 @@ number="$(gh issue list -R "$repo" --state open --search "\"$title\" in:title" -
 findings="$(cat "$F")"
 body() {
   printf '%s\n\n<!-- findings -->\n%s\n<!-- /findings -->\n\n%s\n' \
-    "distribution/check-updates.sh found the following on the maintained lines (last change: [run $GITHUB_RUN_ID]($url)). Assess each: update the pin (through the usual pull request), or decide it does not apply. The daily check keeps this list current and closes the issue when nothing is left; the watchdog alerts while it is open without the label \`acknowledged\`." \
+    "The daily check (distribution/ci/cve-check.sh) found the following on the maintained lines, their published images and in code scanning (last change: [run $GITHUB_RUN_ID]($url)). Assess each: update the pin (through the usual pull request), fix a code-scanning alert or dismiss it with its reason in the Security tab, or decide it does not apply. The daily check keeps this list current and closes the issue when nothing is left; the watchdog alerts while it is open without the label \`acknowledged\`." \
     "$findings" "Opened and updated by \`cve-check.yml\` (distribution/ci/track-findings.sh)."
 }
 
