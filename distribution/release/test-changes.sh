@@ -6,7 +6,12 @@
 #     Kubernetes versions of the kind node images; the notes' Compatibility and Security fixes sections;
 #   - 18, a refresh of 17's source: no commits;
 #   - 19 on a branch from 16's source: previous 16 (17 and 18 are not its ancestors), its own commit only;
-#   - 21 after 20, which was reserved but never published: previous 19, not 20.
+#   - 21 after 20, which was reserved but never published: previous 19, not 20;
+#   - 22, a chart-only release of 18's images (17's build, refreshed): only the commits that change the chart,
+#     only the ids of those that change nothing else, nothing fixed (its OpenVEX has no fixed statement); 23, the
+#     next build: the other commits since 17 too, with their fixes and ids, not the chart-only commit again;
+#     24, a refresh of 23: nothing; 25, chart-only again (24's images), then 26, a build of 25's own commit: the
+#     code commit 25 did not ship.
 #
 #   distribution/release/test-changes.sh          needs git, python3; nothing outside a temporary directory
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
@@ -34,24 +39,27 @@ printf '# the last private revision\n15\n' > distribution/REVISION_FLOOR
 printf 'image: kindest/node:v1.35.8@sha256:%064d\n' 0 > .github/workflows/suites.yml
 printf 'NODE_IMAGE="${NODE_IMAGE:-kindest/node:v1.37.0@sha256:%064d}"\n' 0 > distribution/smoke/kind-smoke.sh
 git add -A; git commit -qm base; git push -q "$R" main
-record() { # COMMIT KIND -> a release record file
+# shellcheck disable=SC2317  # called through command substitution
+digest() { python3 -I -c 'import hashlib, sys; print("sha256:" + hashlib.sha256(sys.argv[1].encode()).hexdigest())' "$1"; }
+record() { # COMMIT KIND [INDEX_DIGEST] -> a release record file; a build's and a refresh's image digest are their
+  # own ("COMMIT KIND"), a refresh refreshes the build of its commit, a chart-only release names the images it ships
   local f; f="$(mktemp -p "$T" rec-XXXXXX.json)"
-  python3 -I - "$1" "$2" > "$f" <<'PY'
+  python3 -I - "$1" "$2" "${3:-$(digest "$1 $2")}" "$(digest "$1 build")" > "$f" <<'PY'
 import json, sys
 d = "sha256:" + "a" * 64
 r = {"kind": sys.argv[2], "source_commit": sys.argv[1], "controller_version": "v1.15.19",
-     "index_digest": d, "platform_digests": {"amd64": d, "arm64": d}, "chart_input_hash": "0123abcd",
+     "index_digest": sys.argv[3], "platform_digests": {"amd64": d, "arm64": d}, "chart_input_hash": "0123abcd",
      "certgen": {"index_digest": d, "published_by_this_release": False},
      "gate_run_url": "https://github.com/example/runs/1", "gate_attestation_digest": d}
 if sys.argv[2] == "refresh":
-    r.update({"refresh_of": d, "guard_verdict": "pass", "dbip": {"release": "2026-12", "sha256": "c" * 64},
+    r.update({"refresh_of": sys.argv[4], "guard_verdict": "pass", "dbip": {"release": "2026-12", "sha256": "c" * 64},
               "apk_set_digests": {"amd64": d, "arm64": d}})
 print(json.dumps(r))
 PY
   echo "$f"
 }
-release() { # COMMIT KIND [publish]: reserve the next N for COMMIT (and publish it); prints N
-  local n; n="$("$REV" reserve "$R" "$1" "$(record "$1" "$2")")"
+release() { # COMMIT KIND [publish [INDEX_DIGEST]]: reserve the next N for COMMIT (and publish it); prints N
+  local n; n="$("$REV" reserve "$R" "$1" "$(record "$1" "$2" "${4:-}")")"
   [ "${3:-}" != publish ] || "$REV" published "$R" "$n" >/dev/null
   echo "$n"
 }
@@ -145,6 +153,63 @@ git commit -q --allow-empty -m "fix: twenty-one"; C21="$(git rev-parse HEAD)"; g
 "$CH" "$R" 21 > "$T/c21.json"
 check "21 after the unpublished 20: previous 19, two commits" jqe "$T/c21.json" 'd["previous"]["n"] == 19 and d["commits"] == 2'
 
+# a chart-only release and the builds after it, on main after 17 (18 refreshed its images)
+git checkout -q main; mkdir -p internal charts/ingress-nginx distribution/chart
+echo 1 > internal/code.go; git add internal
+git commit -q -m "fix(controller): code" -m "Fixes CVE-2026-50001." -m "Xbp-Fixes: CVE-2026-50001
+Xbp-Compat: the controller now refuses X"
+CODE="$(git rev-parse HEAD)"
+echo 1 > charts/ingress-nginx/values.yaml; git add charts
+git commit -q -m "feat(chart): a value" -m "Hardens it, see GHSA-2222-3333-4444." -m "Xbp-Compat: the chart's value is now 1"
+VALUE="$(git rev-parse HEAD)"
+echo 1 > distribution/chart/multiplier; echo 2 > internal/code.go; git add -A
+git commit -q -m "fix: chart and code" -m "Xbp-Fixes: CVE-2026-50002"
+BOTH="$(git rev-parse HEAD)"; git push -q "$R" main
+[ "$(release "$BOTH" chart-only publish "$(digest "$B refresh")")" = 22 ]
+"$CH" "$R" 22 > "$T/c22.json"
+check "22, chart-only of 18's images: previous 18, the images 17's build's, unchanged" jqe "$T/c22.json" '
+  d["previous"]["n"] == 18 and d["images"]["of"]["n"] == 17 and d["images"]["since"]["n"] == 17'
+check "22: only the two commits that change the chart" jqe "$T/c22.json" 'd["commits"] == 2'
+check "22: the chart's note, nothing fixed, only the chart-only commit's id" jqe "$T/c22.json" '(
+  [u["note"] for u in d["upgrade_notes"]] == ["the chart'"'"'s value is now 1"] and d["fixed"] == []
+  and [s["id"] for s in d["security"]] == ["GHSA-2222-3333-4444"])'
+python3 -I "$NOTES" "$T/rec-notes.json" 22 4.15.7022 "$z" ghcr.io/x/ingress-nginx ghcr.io/x/charts "$T/c22.json" > "$T/notes22.md"
+check "22's notes: the images are 17's, the other commits come with the next build" grep -qF \
+  "The controller images are those of release 17, unchanged: the changes listed are the chart's; the other commits since release 18 come with the next build." "$T/notes22.md"
+
+git commit -q --allow-empty -m "fix: later"; LATER="$(git rev-parse HEAD)"; git push -q "$R" main
+[ "$(release "$LATER" build publish)" = 23 ]
+"$CH" "$R" 23 > "$T/c23.json"
+check "23, the next build: previous 22, its images new since 17's build" jqe "$T/c23.json" '
+  d["previous"]["n"] == 22 and d["images"]["of"]["n"] == 23 and d["images"]["since"]["n"] == 17'
+check "23: the code and mixed commits 22 did not ship and its own, not the chart-only one" jqe "$T/c23.json" "
+  d['commits'] == 3 and [u['commit'] for u in d['upgrade_notes']] == ['$CODE']"
+check "23: the fixes and ids of the commits its images bring" jqe "$T/c23.json" '(
+  {f["id"]: len(f["commits"]) for f in d["fixed"]} == {"CVE-2026-50001": 1, "CVE-2026-50002": 1}
+  and [s["id"] for s in d["security"]] == ["CVE-2026-50001", "CVE-2026-50002"])'
+python3 -I "$NOTES" "$T/rec-notes.json" 23 4.15.7023 "$z" ghcr.io/x/ingress-nginx ghcr.io/x/charts "$T/c23.json" > "$T/notes23.md"
+check "23's notes: which images 22 shipped, since when each part is listed" grep -qF \
+  "Release 22 shipped the controller images of release 17: the changes listed are the chart's since release 22 and the images' since release 17." "$T/notes23.md"
+
+[ "$(release "$LATER" refresh publish)" = 24 ]
+"$CH" "$R" 24 > "$T/c24.json"
+check "24, a refresh of 23: no commits, no images part" jqe "$T/c24.json" 'd["previous"]["n"] == 23 and d["commits"] == 0 and "images" not in d'
+
+echo 3 > internal/code.go; git add internal; git commit -q -m "fix: again" -m "Xbp-Compat: the controller now refuses Y"
+AGAIN="$(git rev-parse HEAD)"
+echo 2 > charts/ingress-nginx/values.yaml; git add charts; git commit -q -m "feat(chart): again" -m "Xbp-Compat: the value is now 2"
+CHART2="$(git rev-parse HEAD)"; git push -q "$R" main
+[ "$(release "$CHART2" chart-only publish "$(digest "$LATER refresh")")" = 25 ]
+"$CH" "$R" 25 > "$T/c25.json"
+check "25, chart-only of 24's images (23's build, refreshed): its chart commit only" jqe "$T/c25.json" "(
+  d['images']['of']['n'] == 23 and d['images']['since']['n'] == 23 and d['commits'] == 1
+  and [u['commit'] for u in d['upgrade_notes']] == ['$CHART2'])"
+[ "$(release "$CHART2" build publish)" = 26 ]
+"$CH" "$R" 26 > "$T/c26.json"
+check "26, a build of 25's commit: previous 25, the code commit 25 did not ship" jqe "$T/c26.json" "(
+  d['previous']['n'] == 25 and d['images']['since']['n'] == 23 and d['commits'] == 1
+  and [u['commit'] for u in d['upgrade_notes']] == ['$AGAIN'])"
+
 # the OpenVEX document of 17 (openvex.py) from the changes, the accepted findings and their justifications
 cat > "$T/cu.sh" <<'CU'
 OSV_ACCEPTED="
@@ -164,6 +229,9 @@ check "OpenVEX: two not_affected with justification and reason, two fixed, on ev
   and d["timestamp"] == "2026-12-11T14:40:00Z" and d["@context"] == "https://openvex.dev/ns/v0.2.0")'
 check "OpenVEX: an accepted finding without a justification is refused" sh -c "
   head -1 '$T/just' > '$T/just1' && ! python3 -I '$HERE/openvex.py' '$T/rec-notes.json' 17 '$T/c17.json' ghcr.io/x/ingress-nginx '$T/cu.sh' '$T/just1' >/dev/null 2>&1"
+
+SOURCE_DATE_EPOCH=1797000000 python3 -I "$HERE/openvex.py" "$T/rec-notes.json" 22 "$T/c22.json" ghcr.io/x/ingress-nginx "$T/cu.sh" "$T/just" > "$T/vex22.json"
+check "OpenVEX of 22, chart-only: no fixed statement" jqe "$T/vex22.json" '[s for s in d["statements"] if s["status"] == "fixed"] == []'
 
 check "this repository: every finding the daily check accepts has an OpenVEX justification" sh -c "
   python3 -I '$HERE/openvex.py' '$T/rec-notes.json' 17 '$T/c17.json' ghcr.io/x/ingress-nginx >/dev/null"

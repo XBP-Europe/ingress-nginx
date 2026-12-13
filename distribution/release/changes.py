@@ -20,6 +20,14 @@ release. Between the two source commits:
   - kubernetes: the minor versions of the kind node images (kindest/node:vX.Y) the source commit's workflows
     and smoke test run on.
 
+A chart-only release ships an earlier build's controller images with the chart of its own source commit: it
+lists only the commits that change the chart inputs (charts/ingress-nginx, distribution/chart; chart.sh
+input-hash), names only the security ids of those that change nothing else, and fixes nothing in the images. The
+next release that brings new images lists the other commits since the build whose images the previous release
+shipped too (their ids and "fixed" ids among them), and "images" names both builds ({"of": {"n", "source_commit"},
+"since": {...}}; only when they are not the two releases' own sources).
+The upgrade decisions are checked on the commits since the previous release, as the release gate checks them.
+
 An OS/GeoIP refresh has the same source commit as its previous release: no commits. After a rebase onto
 another upstream tag no published release is an ancestor: the previous release is then the latest published
 one, "previous" names the rebase ({"from": tag, "to": tag}), the commits are those whose patch is new (compat.py
@@ -38,6 +46,7 @@ sys.path.insert(0, HERE)
 import compat  # noqa: E402
 SECURITY_ID = re.compile(r"\b(CVE-\d{4}-\d{4,}|GHSA(?:-[23456789cfghjmpqrvwx]{4}){3})\b")
 NODE = re.compile(r"kindest/node:v(\d+)\.(\d+)\.\d+")
+CHART_INPUTS = ("charts/ingress-nginx/", "distribution/chart/")   # chart.sh input-hash
 
 
 def git(*args):
@@ -47,6 +56,30 @@ def git(*args):
 def revision(*args):
     return subprocess.run([os.path.join(HERE, "revision.sh"), *args], check=True, capture_output=True,
                           text=True).stdout
+
+
+def image_build(n, record, releases):
+    """(M, source commit) of the build that made the controller image of release n (record): n itself for a
+    build; a refresh's is the build it refreshes (refresh_of), a chart-only release's that of the release whose
+    images it ships (index_digest), back to a build through the published releases below n (releases: [(M,
+    record)], highest first). None when none of them has that image."""
+    for _ in range(len(releases) + 1):
+        kind = record.get("kind", "build")
+        if kind == "build":
+            return n, record["source_commit"]
+        digest = record.get("refresh_of") if kind == "refresh" else record.get("index_digest")
+        n, record = next(((m, r) for m, r in releases if m < n and r.get("kind") != "chart-only"
+                          and r.get("index_digest") == digest), (None, None))
+        if record is None:
+            return None
+    return None
+
+
+def chart_change(commit):
+    """(the commit changes a chart input, it changes nothing else)"""
+    files = [f for f in git("diff-tree", "--no-commit-id", "--name-only", "-r", "--root", commit).splitlines() if f]
+    chart = [f for f in files if f.startswith(CHART_INPUTS)]
+    return bool(chart), bool(chart) and len(chart) == len(files)
 
 
 def main(argv):
@@ -60,14 +93,29 @@ def main(argv):
         sys.exit(f"no record of release {n}: {e.stderr.strip()}")
     src = record["source_commit"]
     try:
-        prev = compat.previous_release(compat.published(remote, below=n), src)
+        releases = compat.published_records(remote, below=n)
+        prev = compat.previous_release([(m, r["source_commit"]) for m, r in releases], src)
     except subprocess.CalledProcessError as e:
         sys.exit(f"cannot read the earlier releases: {e.stderr.strip() if e.stderr else e}")
     previous = {"n": prev["n"], "source_commit": prev["source_commit"]} if prev else None
 
+    # the builds whose images this release and the previous one ship: other than their own sources after a
+    # chart-only release (and in one)
+    images = None
+    if previous is not None:
+        of = image_build(n, record, releases)
+        since = image_build(previous["n"], dict(releases)[previous["n"]], releases)
+        if of is None or since is None:
+            print(f"changes.py: no published build has the images of release {n if of is None else previous['n']}: "
+                  "its own source stands for them", file=sys.stderr)
+            of, since = of or (n, src), since or (previous["n"], previous["source_commit"])
+        if ((since[1], of[1]) != (previous["source_commit"], src)
+                and not (since[1] == of[1] and previous["source_commit"] == src)):
+            images = {"of": {"n": of[0], "source_commit": of[1]}, "since": {"n": since[0], "source_commit": since[1]}}
+
     commits, security, upgrade, fixed = [], {}, [], {}
     # the first release has no previous one: its notes do not list the whole history
-    if previous is not None and previous["source_commit"] != src:
+    if previous is not None and (previous["source_commit"] != src or images):
         try:
             hashes, rebase = compat.range_commits(previous["source_commit"], src)
             reviewed = compat.load_reviewed(src, remote, compat.rewritten(previous["source_commit"], src))
@@ -82,19 +130,44 @@ def main(argv):
                                + ([f"{bad} base line(s) in {compat.REVIEWED} naming an unknown tag"] if bad else [])))
         if rebase:
             previous["rebase"] = rebase
+        # the commits the images bring (their fixes) and those listed: the chart's since the previous release, the
+        # others since the build whose images it shipped
+        in_images, listed, chart_only = hashes, hashes, set()
+        if images:
+            try:
+                in_images = compat.range_commits(images["since"]["source_commit"], images["of"]["source_commit"])[0]
+            except compat.Error as e:   # after the release tag: the notes as without a chart-only release
+                print(f"changes.py: the commits the images bring: {e}; listing those since release {previous['n']}",
+                      file=sys.stderr)
+                images = None
+        if images:
+            chart, img = set(hashes), set(in_images)
+            kind = {h: chart_change(h) for h in chart | img}
+            listed = [h for h in dict.fromkeys(in_images + hashes)
+                      if (h in img and not kind[h][1]) or (h in chart and kind[h][0])]
+            chart_only = {h for h in chart if kind[h][1]}
+        # the ids a commit names count where its change ships: a chart-only release's images do not have the
+        # fixes of the commits that change the chart and more
+        keep, fixing = set(listed), set(in_images)
+        naming = fixing | chart_only
         # one record per commit: hash, subject, Xbp-Fixes trailers, body (NUL- and RS-separated)
         fmt = "--format=%H%x00%s%x00%(trailers:key=Xbp-Fixes,valueonly,separator=%x1f)%x00%B%x1e"
-        out = git("log", "--no-walk=unsorted", fmt, *hashes) if hashes else ""
+        both = list(dict.fromkeys(listed + in_images))
+        out = git("log", "--no-walk=unsorted", fmt, *both) if both else ""
         for rec in out.split("\x1e"):
             rec = rec.strip("\n")
             if not rec:
                 continue
             h, subject, fixes, body = rec.split("\x00", 3)
-            for fid in SECURITY_ID.findall(fixes):
-                fixed.setdefault(fid, []).append(h)
+            if h in fixing:
+                for fid in SECURITY_ID.findall(fixes):
+                    fixed.setdefault(fid, []).append(h)
+            if h not in keep:
+                continue
             commits.append({"commit": h, "subject": subject})
-            for sid in sorted(set(SECURITY_ID.findall(body))):
-                security.setdefault(sid, []).append({"commit": h, "subject": subject})
+            if h in naming:
+                for sid in sorted(set(SECURITY_ID.findall(body))):
+                    security.setdefault(sid, []).append({"commit": h, "subject": subject})
             upgrade += [{"commit": h, "subject": subject, "note": t} for t in compat.notes_of(compat.decisions(h, reviewed))]
         if rebase:
             # the upstream commits of the new base: the ids they name, and the base's reviewed note
@@ -126,7 +199,7 @@ def main(argv):
             before = git("show", f"{src}:distribution/vex/fixed-before-trailers")
         except subprocess.CalledProcessError:
             before = ""
-        in_range = {c["commit"] for c in commits}
+        in_range = fixing
         for line in before.splitlines():
             parts = line.split()
             if not parts or line.lstrip().startswith("#"):
@@ -147,6 +220,7 @@ def main(argv):
         "release": n,
         "source_commit": src,
         "previous": previous,
+        **({"images": images} if images else {}),
         "commits": len(commits),
         "security": [{"id": k, "commits": v} for k, v in sorted(security.items())],
         "upgrade_notes": upgrade,

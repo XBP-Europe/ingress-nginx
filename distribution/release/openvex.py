@@ -12,8 +12,9 @@ digests as pkg:oci purls. The statements:
     ADV_ACCEPTED: "<repository> <id> <reason> — <date>"), with the justification of distribution/vex/
     justifications (an accepted finding without one is refused), the reason as impact statement and the
     project as subcomponent (pkg:github/<repository>);
-  - fixed: the ids changes.py found fixed by the release's commits ("fixed": Xbp-Fixes: trailers and
-    distribution/vex/fixed-before-trailers).
+  - fixed: the ids changes.py found fixed by the commits the release's images bring ("fixed": Xbp-Fixes:
+    trailers and distribution/vex/fixed-before-trailers; none in a chart-only release, whose images are an
+    earlier release's).
 
 The timestamp is SOURCE_DATE_EPOCH's, else now. Exit 0 ok, 1 an invalid input, 2 usage.
 """

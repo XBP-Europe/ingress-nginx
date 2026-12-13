@@ -227,6 +227,11 @@ def undecided(miss):
 
 def published(remote, below=None):
     """[(N, source commit)] of the published releases (below N), highest first."""
+    return [(m, rec["source_commit"]) for m, rec in published_records(remote, below)]
+
+
+def published_records(remote, below=None):
+    """[(N, release record)] of the published releases (below N), highest first."""
     rev = os.path.join(HERE, "revision.sh")
     tags = git("ls-remote", "--refs", "--tags", remote, "refs/tags/xbp-rev/*")
     out = []
@@ -236,7 +241,7 @@ def published(remote, below=None):
         state = subprocess.run([rev, "state", remote, str(m)], capture_output=True, text=True, check=True).stdout
         if state.strip() == "published":
             rec = subprocess.run([rev, "record", remote, str(m)], capture_output=True, text=True, check=True).stdout
-            out.append((m, json.loads(rec)["source_commit"]))
+            out.append((m, json.loads(rec)))
     return out
 
 

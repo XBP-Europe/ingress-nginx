@@ -5,10 +5,11 @@
 
 PUBLIC is the image packages' path (ghcr.io/xbp-europe/ingress-nginx), CHARTS the chart repository's
 (ghcr.io/xbp-europe/charts). CHANGES (changes.py) adds the sections "Compatibility" (the Kubernetes versions
-tested, the upgrade notes) and "Security fixes" (the CVE and GHSA ids the commits since the previous release
-name). TRIVY_REPORTs (a refresh's, one per platform: verify-refresh.sh) add "Known issues": the fixable HIGH and
-CRITICAL findings outside the OS packages, in the binaries a refresh keeps (a build's gate fails on any). Reads
-GITHUB_SERVER_URL and GITHUB_REPOSITORY. Exit 0 ok, 2 usage.
+tested, the upgrade notes; in a chart-only release and the next one, which builds the images are from) and
+"Security fixes" (the CVE and GHSA ids the commits since the previous release name). TRIVY_REPORTs (a refresh's,
+one per platform: verify-refresh.sh) add "Known issues": the fixable HIGH and CRITICAL findings outside the OS
+packages, in the binaries a refresh keeps (a build's gate fails on any). Reads GITHUB_SERVER_URL and
+GITHUB_REPOSITORY. Exit 0 ok, 2 usage.
 """
 import json
 import os
@@ -127,6 +128,14 @@ def changes_sections(ch, repo):
         out += ["", f"Rebased since release {prev['n']}, from {rebase['from']} onto {rebase['to']}: the upstream changes are "
                     f"[{rebase['from']}...{rebase['to']}]({repo}/compare/{rebase['from']}...{rebase['to']}); this release's own "
                     "changes are those whose patch is new."]
+    images = ch.get("images")
+    if images and images["of"]["source_commit"] == images["since"]["source_commit"]:
+        out += ["", f"The controller images are those of release {images['of']['n']}, unchanged: the changes listed "
+                    f"are the chart's; the other commits {since} come with the next build."]
+    elif images:
+        b = images["since"]["n"]
+        out += ["", f"Release {prev['n']} shipped the controller images of release {b}: the changes listed are the "
+                    f"chart's since release {prev['n']} and the images' since release {b}."]
     notes = ch.get("upgrade_notes") or []
     if notes:
         out += ["", f"Upgrade notes {since}:".replace("  ", " "), ""]
