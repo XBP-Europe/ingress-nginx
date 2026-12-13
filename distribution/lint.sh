@@ -2,7 +2,9 @@
 # Static checks of the distribution tooling (run in CI; run locally before committing): ShellCheck on every
 # script under distribution/, YAML syntax of distribution/ and .github/, JSON syntax of distribution/ and .github/,
 # luacheck on the controller's Lua (rootfs/etc/nginx/lua, .luacheckrc, as upstream's hack/verify-lualint.sh),
-# actionlint on the workflows (with ShellCheck on their run: blocks).
+# actionlint on the workflows (with ShellCheck on their run: blocks), and whether each job calling one of our
+# reusable workflows grants the permissions its jobs ask for (ci/workflow-permissions.py: GitHub refuses such a
+# run at startup, which nothing else catches).
 # Tools run as digest-pinned containers. The upstream code has its own checks (make static-check).
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
    # script made it execute shifted code
@@ -32,6 +34,13 @@ docker run --rm -v "$PWD:/mnt" -w /mnt "$LUACHECK" --codes \
   --no-max-comment-line-length -q rootfs/etc/nginx/lua/ || rc=1
 echo "==> actionlint (.github/workflows)"
 docker run --rm -v "$PWD:/repo" -w /repo "$ACTIONLINT" -no-color || rc=1
+echo "==> reusable workflows: each caller grants what the called workflow's jobs ask for"
+wfj="$(mktemp -d)"
+for f in .github/workflows/*.yml; do
+  docker run --rm -v "$PWD:/mnt" -w /mnt "$YQ" -o=json eval '.' "$f" > "$wfj/${f##*/}.json" || { echo "yq failed on $f"; rc=1; }
+done
+python3 -I distribution/ci/workflow-permissions.py "$wfj" || rc=1
+rm -rf "$wfj"
 echo "==> JSON"
 mapfile -t jsons < <(git ls-files 'distribution/*.json' '.github/*.json')
 for f in "${jsons[@]}"; do python3 -c 'import json,sys;json.load(open(sys.argv[1]))' "$f" 2>/dev/null || { echo "JSON error in $f"; rc=1; }; done
