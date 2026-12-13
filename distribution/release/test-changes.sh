@@ -169,7 +169,8 @@ BOTH="$(git rev-parse HEAD)"; git push -q "$R" main
 "$CH" "$R" 22 > "$T/c22.json"
 check "22, chart-only of 18's images: previous 18, the images 17's build's, unchanged" jqe "$T/c22.json" '
   d["previous"]["n"] == 18 and d["images"]["of"]["n"] == 17 and d["images"]["since"]["n"] == 17'
-check "22: only the two commits that change the chart" jqe "$T/c22.json" 'd["commits"] == 2'
+check "22: only the two commits that change the chart, the note the chart commit's" jqe "$T/c22.json" "(
+  d['commits'] == 2 and [u['commit'] for u in d['upgrade_notes']] == ['$VALUE'])"
 check "22: the chart's note, nothing fixed, only the chart-only commit's id" jqe "$T/c22.json" '(
   [u["note"] for u in d["upgrade_notes"]] == ["the chart'"'"'s value is now 1"] and d["fixed"] == []
   and [s["id"] for s in d["security"]] == ["GHSA-2222-3333-4444"])'
