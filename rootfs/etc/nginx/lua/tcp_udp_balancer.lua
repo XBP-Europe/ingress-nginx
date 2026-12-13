@@ -141,6 +141,11 @@ local function sync_backends()
     if is_backend_with_external_name(new_backend) then
       local backend_with_external_name = util.deepcopy(new_backend)
       backends_with_external_name[backend_with_external_name.name] = backend_with_external_name
+    else
+      -- xbp patch 0019, for the stream balancer: a backend that is no longer of type ExternalName (its service
+      -- changed its type, or was deleted) drops its former external name, which the syncs without new data
+      -- would otherwise keep resolving into the balancer
+      backends_with_external_name[new_backend.name] = nil
     end
   end
 
@@ -213,6 +218,9 @@ end
 setmetatable(_M, {__index = {
   get_implementation = get_implementation,
   sync_backend = sync_backend,
+  -- xbp: for the tests of the external-name copies (test/tcp_udp_balancer_test.lua)
+  sync_backends = sync_backends,
+  get_balancer_by_upstream_name = function(name) return balancers[name] end,
 }})
 
 return _M
