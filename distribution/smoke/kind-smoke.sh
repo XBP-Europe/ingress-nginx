@@ -891,6 +891,7 @@ NG
   # HTTP/2 and HTTP/1.1 to one backend address (two Ingresses, proxy-http-version "2" and the default): a
   # shared keep-alive pool handed an h2c connection to an HTTP/1.1 request and the reverse, which hung or
   # failed. With "keepalive … local" (xbp patch 0012) each location reuses only its own connections.
+  mixsince="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   cat <<EOF | k apply -f - >/dev/null
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -904,7 +905,21 @@ spec: {ingressClassName: nginx, rules: [{host: mix-h1.$HOST, http: {paths: [{pat
 EOF
   mixp() { curl -sk -o /dev/null --max-time 10 --resolve "mix-$1.$HOST:$PF_HTTPS:127.0.0.1" -w '%{http_code} %header{x-backend-protocol}' "https://mix-$1.$HOST:$PF_HTTPS/portal/login.do"; }
   mx=""; for _ in $(seq 1 $((60 * slow))); do [ "$(mixp h2)" = "200 HTTP/2.0" ] && [ "$(mixp h1)" = "200 HTTP/1.1" ] && { mx=1; break; }; sleep 1; done
+  # One answer from each host comes from a new worker; nginx tells the old ones to quit only ~0.1 s after it
+  # started the new ones, and until then they still take connections and answer the new hosts from the
+  # catch-all server (404, 1 to 4 of the first requests). The controller logs a reload's end only after the
+  # old workers stopped (xbp patch 0013): the 2000 requests wait until no reload is in flight.
+  mixsettled=""
   if [ -n "$mx" ]; then
+    for _ in $(seq 1 $((120 * slow))); do
+      case "$(k -n ingress-nginx logs "$CPOD" --since-time="$mixsince" 2>/dev/null |
+              grep -aE 'backend reload required|Backend successfully reloaded|Unexpected failure reloading the backend' | tail -1)" in
+        *'reload required'*) sleep 0.25 ;;
+        *) mixsettled=1; break ;;
+      esac
+    done
+  fi
+  if [ -n "$mx" ] && [ -n "$mixsettled" ]; then
     since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     # 2000 requests, 8 at a time, alternating: every worker's pool holds both kinds of connections
     seq 1 2000 | xargs -P 8 -I{} sh -c 'case $(( {} % 2 )) in 0) h=h2 ;; *) h=h1 ;; esac
@@ -928,6 +943,8 @@ EOF
     else
       printf '  INFO  %-44s %s\n' "HTTP/2 + HTTP/1.1 on one backend (known bad)" "$mixdetail; the controller lacks keepalive local (xbp patch 0012)"
     fi
+  elif [ -n "$mx" ]; then
+    check "HTTP/2 + HTTP/1.1 Ingresses on one backend" "" "live, but the controller's reload did not end within $((30 * slow)) s"
   else
     check "HTTP/2 + HTTP/1.1 Ingresses on one backend" "" "mix-h2/mix-h1 not live: $(mixp h2) / $(mixp h1)"
   fi
