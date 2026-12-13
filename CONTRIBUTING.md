@@ -55,7 +55,9 @@ A line keeps covering its commit after a base update rewrote the hash (same auth
 or the same patch), as long as the old commit can still be fetched; otherwise the release names the commit, and
 its line needs the new hash. A base update needs a `base` line for its new upstream tag before the next release;
 that line decides on every upstream change since the previous release's base. The notes list the note of every
-`base` line recorded since the previous release, so two base updates between releases keep both.
+`base` line recorded since the previous release, so two base updates between releases keep both. A `base`
+line names an upstream tag this repository has (push it with the base update): the pull-request check and the
+release refuse any other.
 
 ## Security issues
 
