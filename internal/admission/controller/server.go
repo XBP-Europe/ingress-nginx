@@ -97,6 +97,8 @@ func (acs *AdmissionControllerServer) ServeHTTP(w http.ResponseWriter, req *http
 		return
 	}
 
+	// JSON, said so: without it the response's type is sniffed from its body (CodeQL go/reflected-xss)
+	w.Header().Set("Content-Type", "application/json")
 	if err := codec.Encode(result, w); err != nil {
 		klog.ErrorS(err, "failed to encode response body")
 		w.WriteHeader(http.StatusInternalServerError)
