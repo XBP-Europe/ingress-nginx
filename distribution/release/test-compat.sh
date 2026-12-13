@@ -256,6 +256,21 @@ printf '%s the w setting is now required\n' "$WRONG" >> distribution/release/com
 check "a compat-reviewed line wins over the commit's trailer" expect-ok python3 -I -c "
 import sys; sys.path.insert(0, '$HERE'); import compat
 sys.exit(0 if compat.decisions('$WRONG', compat.load_reviewed('HEAD')) == ['the w setting is now required'] else 1)"
+# a reapplied change repeats the patch of a listed commit that is still in the history: it is another change, with
+# its own decision (the identity and patch match is for hashes a base update rewrote)
+O="$(commit internal/o.go "fix(controller): o")"
+printf '%s none\n' "$O" >> distribution/release/compat-reviewed; git commit -qam "o decided"
+git revert --no-edit "$O" >/dev/null; RB="$(git rev-parse HEAD)"
+git revert --no-edit HEAD >/dev/null; O2="$(git rev-parse HEAD)"
+check "  (the reapply has the listed commit's patch)" expect-ok python3 -I -c "
+import sys; sys.path.insert(0, '$HERE'); import compat
+sys.exit(0 if compat.patch_id('$O2') == compat.patch_id('$O') else 1)"
+check "a reapply without a decision of its own is listed, not covered by the original's line" expect-fail "$CO" check "$RB" HEAD
+check "  … the reapply" expect-ok out_has 'Reapply "fix(controller): o"'
+git commit -q --amend -m "$(git log -1 --format=%B)" -m "Xbp-Compat: the o setting is back"; O2="$(git rev-parse HEAD)"
+check "a reapply's own note, not the original's 'none'" expect-ok python3 -I -c "
+import sys; sys.path.insert(0, '$HERE'); import compat
+sys.exit(0 if compat.decisions('$O2', compat.load_reviewed('HEAD')) == ['the o setting is back'] else 1)"
 check "our chart overlay is behaviour, its README is not" expect-ok python3 -I -c "
 import sys; sys.path.insert(0, '$HERE'); import compat
 b = compat.BEHAVIOUR.search
