@@ -563,7 +563,8 @@ jobs:
 
   chartonly-stage:
     # mode chart-only (plan §6): a new chart for the latest release's published images, unchanged; they get
-    # the new number on their digests. The commit must be of the same controller version and change the chart
+    # the new number on their digests. The commit must be of the same controller version, descend from that
+    # release's commit with nothing in between that reaches the images (chart-only.sh), and change the chart
     # inputs; the gate is the smoke test of the new chart with those images.
     needs: [ref, upgrade-notes]
     if: inputs.mode == 'chart-only' && inputs.revision == ''
@@ -593,6 +594,9 @@ jobs:
           [ "$(jq -r '.n // empty' "$p")" != "" ] || { echo "::error::no published release of $(jq -r .version "$p"): the first release is a build"; exit 1; }
           [ "$(jq -r .record.controller_version "$p")" = "$(tr -d '[:space:]' < TAG)" ] ||
             { echo "::error::the latest release is $(jq -r .record.controller_version "$p"), this commit $(cat TAG): a build"; exit 1; }
+          # its notes list every commit since that release: nothing in between may reach the images
+          distribution/release/chart-only.sh "$(jq -r .record.source_commit "$p")" "$GITHUB_SHA" ||
+            { echo "::error::since release $(jq -r .n "$p") files that reach the images changed (listed above): a build, or a chart-only release from a release branch at its commit"; exit 1; }
           h="$(distribution/release/chart.sh input-hash "$GITHUB_SHA")"
           [ "$h" != "$(jq -r .record.chart_input_hash "$p")" ] ||
             { echo "::error::the chart inputs are those of release $(jq -r .n "$p"): nothing to release"; exit 1; }
