@@ -51,14 +51,17 @@ A commit merged without a decision, or with a wrong one, gets its decision in
 base <tag> none|<note>       the upstream changes up to <tag> (controller-vX.Y.Z), after a base update onto it
 ```
 
-A line keeps covering its commit after a base update rewrote the hash (same author, author date and subject, or the
-same patch), as long as the old commit can still be fetched; otherwise the release names the commit, and its line
-needs the new hash. Only the release across the base update matches so: anywhere else, a commit that repeats a
-listed commit's patch (a reapply after a revert) is another change and needs its own decision. A base update needs
-a `base` line for its new upstream tag before the next release; that line decides on every upstream change since
-the previous release's base. The notes list the note of every `base` line recorded since the previous release, so
-two base updates between releases keep both. A `base` line names an upstream tag this repository has (push it with
-the base update): the pull-request check and the release refuse any other.
+A base update puts the new hashes into the lines whose commits it rewrote (`compat.py rebase … --write`,
+"Moving to a new Chainguard release" in distribution/README.md). A line that still names an old hash keeps
+covering its commit (same author, author date and subject, or the same patch) as long as the old commit can be
+fetched; otherwise the release names the commit, and its line needs the new hash. Only the release across the base
+update matches so: anywhere else, a commit that repeats a listed commit's patch (a reapply after a revert) is
+another change and needs its own decision. A base update needs a `base` line for its new upstream tag before the
+next release; that line decides on every upstream change since the previous release's base, and on our commits the
+rebase dropped, changed or folded into another (`compat.py rebase` lists them): the notes list none of those. The
+notes list the note of every `base` line recorded since the previous release, so two base updates between releases
+keep both. A `base` line names an upstream tag this repository has (push it with the base update): the
+pull-request check and the release refuse any other.
 
 ## Security issues
 

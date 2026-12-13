@@ -11,13 +11,14 @@ notes"):
   <commit> none|<note>        the full hash, or at least 12 characters of it
   base <tag> none|<note>      the upstream changes up to <tag> (controller-vX.Y.Z), after a rebase onto it
 
-A line keeps covering its commit after a base update rewrote the hash: a commit with the same author, author
-date and subject, or the same patch, is the same change (the listed commit is fetched by its full hash when the
-clone does not have it; once the server has collected it, the release names the commit and its line needs the
-new hash). Rewritten hashes only come in a release across the rewrite (its previous release's source is not an
-ancestor), so only there, and only to a listed commit that is no longer in the history, is a commit matched so;
-otherwise (a pull request, any other release) a commit repeating a listed commit's patch (a reapply after a
-revert, a second cherry-pick) is another change and needs its own decision.
+A base update puts the new hashes into the lines whose commits it rewrote (compat.py rebase --write). A line
+that still names an old hash keeps covering its commit: a commit with the same author, author date and subject,
+or the same patch, is the same change (the listed commit is fetched by its full hash when the clone does not have
+it; once the server has collected it, the release names the commit and its line needs the new hash). Rewritten
+hashes only come in a release across the rewrite (its previous release's source is not an ancestor), so only
+there, and only to a listed commit that is no longer in the history, is a commit matched so; otherwise (a pull
+request, any other release) a commit repeating a listed commit's patch (a reapply after a revert, a second
+cherry-pick) is another change and needs its own decision.
 
 The behaviour paths (BEHAVIOUR): the controller's code (internal/, cmd/, pkg/), the image's nginx files
 (rootfs/etc/nginx/: template, Lua), the chart's templates and values and our overlay of them
@@ -31,8 +32,19 @@ The behaviour paths (BEHAVIOUR): the controller's code (internal/, cmd/, pkg/), 
                                     the latest published release: the commits on top of COMMIT's upstream base
                                     that are not on top of that release's base (same author, date and subject,
                                     or the same patch), plus the base itself when it changed
+  compat.py rebase REMOTE OLD NEW [--write]
+                                    a base update from OLD (main before it) to NEW (the rebased series): our
+                                    commits on top of OLD's upstream base whose counterpart on top of NEW's (the
+                                    same author, date and subject, or the same patch) changes other lines, and
+                                    those without one (dropped, or folded into another commit), each with the
+                                    first published release that has it: the release after the base update does
+                                    not list them, so the base line's note says what they mean for someone
+                                    upgrading; and the compat-reviewed lines (of NEW) naming a commit the rebase
+                                    rewrote: --write puts their counterparts' hashes into compat-reviewed (HEAD
+                                    must be NEW), to commit on top of it
 
-Exit 0 nothing missing, 1 some decisions missing (listed on stderr) or an error, 2 usage.
+Exit 0 nothing missing, 1 some decisions missing (listed on stderr) or an error, 2 usage. rebase: exit 1 while a
+compat-reviewed line names a commit the rebase rewrote, or on an error; what it lists besides is for review.
 """
 import json
 import os
@@ -82,6 +94,15 @@ def identity(commit):
 def patch_id(commit):
     """The stable patch id of one commit, or None (no diff)."""
     log = subprocess.run(["git", "show", "--format=commit %H", "-p", commit], capture_output=True, check=True).stdout
+    out = subprocess.run(["git", "patch-id", "--stable"], input=log, capture_output=True, check=True).stdout.decode()
+    return out.split()[0] if out.strip() else None
+
+
+def change_id(commit):
+    """The patch id of only the lines a commit changes: a rebase that changes the lines around them (a conflict
+    fixed by taking upstream's line) keeps it, patch_id it does not."""
+    log = subprocess.run(["git", "show", "-U0", "--format=commit %H", "-p", commit], capture_output=True,
+                         check=True).stdout
     out = subprocess.run(["git", "patch-id", "--stable"], input=log, capture_output=True, check=True).stdout.decode()
     return out.split()[0] if out.strip() else None
 
@@ -206,6 +227,98 @@ def range_commits(prev_src, src):
     return fresh, ({"from": old, "to": new} if old != new else None)
 
 
+def counterparts(before, after):
+    """{commit of before: the commit of after with its identity, else with its patch, or None}."""
+    by_id, by_patch = {}, {}
+    for c in after:
+        by_id.setdefault(identity(c), c)
+        p = patch_id(c)
+        if p:
+            by_patch.setdefault(p, c)
+    out = {}
+    for c in before:
+        m = by_id.get(identity(c))
+        if m is None:
+            p = patch_id(c)
+            m = by_patch.get(p) if p else None
+        out[c] = m
+    return out
+
+
+def subject(commit):
+    return git("log", "-1", "--format=%s", commit).strip()
+
+
+def base_update(remote, old, new, write):
+    """compat.py rebase (the module docstring); returns the exit status."""
+    old_base, new_base = upstream_base(old), upstream_base(new)
+    if not old_base or not new_base:
+        raise Error(f"no upstream base ({UPSTREAM_TAG} tag) below {(new if old_base else old)[:12]}")
+    before = git("rev-list", "--no-merges", "--reverse", f"{old_base}..{old}").split()
+    after = git("rev-list", "--no-merges", "--reverse", f"{new_base}..{new}").split()
+    pairs = counterparts(before, after)
+    releases = sorted(published(remote))   # lowest first
+
+    def released(c):
+        n = next((m for m, s in releases if has_commit(s) and is_ancestor(c, s)), None)
+        return f"in release {n}" if n else "not released"
+
+    changed = [(c, m) for c, m in pairs.items() if m and change_id(c) != change_id(m)]
+    dropped = [c for c, m in pairs.items() if not m]
+    print(f"{old_base}..{old[:12]} onto {new_base}..{new[:12]}: {len(before)} commits, {len(changed)} of them "
+          f"changed, {len(dropped)} without a counterpart")
+    for c, m in changed:
+        print(f"CHANGED  {c[:12]} -> {m[:12]} {subject(c)} ({released(c)}): changes other lines now")
+    for c in dropped:
+        print(f"DROPPED  {c[:12]} {subject(c)} ({released(c)}): dropped, or folded into another commit")
+    if changed or dropped:
+        print("The release after the base update lists none of these: the base line's note says what they mean for "
+              "someone upgrading (a released change gone or changed, an unreleased one folded into another)")
+
+    try:
+        text = git("show", f"{new}:{REVIEWED}")
+    except Error:
+        return 0
+    out, stale = [], 0
+    for line in text.splitlines(keepends=True):
+        parts = line.split()
+        h = parts[0] if len(parts) >= 2 and re.fullmatch(r"[0-9a-f]{12,40}", parts[0]) else None
+        if h and not has_commit(h) and len(h) == 40:
+            subprocess.run(["git", "fetch", "-q", "--no-tags", remote, h], capture_output=True)
+        if not h or (has_commit(h) and is_ancestor(h, new)):
+            out.append(line)
+            continue
+        if not has_commit(h):
+            print(f"UNKNOWN  {REVIEWED}: {h} is no commit this clone has or can fetch: its line covers nothing")
+            out.append(line)
+            continue
+        full = git("rev-parse", f"{h}^{{commit}}").strip()
+        m = pairs[full] if full in pairs else counterparts([full], after)[full]
+        if m is None:
+            print(f"NO MATCH {REVIEWED}: {h[:12]} {subject(full)}: no counterpart, its line covers nothing")
+            out.append(line)
+            continue
+        stale += 1
+        note = ": it changes other lines now, check the decision" if change_id(full) != change_id(m) else ""
+        print(f"REWRITE  {REVIEWED}: {h[:12]} -> {m[:12]} {subject(full)}{note}")
+        out.append(line.replace(h, m, 1))
+    if not stale:
+        return 0
+    if not write:
+        print(f"{stale} line(s) of {REVIEWED} name a commit the rebase rewrote: on NEW, run compat.py rebase {remote} "
+              f"{old[:12]} HEAD --write and commit the result")
+        return 1
+    if git("rev-parse", "HEAD").strip() != new:
+        raise Error(f"--write needs HEAD at {new[:12]}")
+    path = os.path.join(git("rev-parse", "--show-toplevel").strip(), REVIEWED)
+    if subprocess.run(["git", "diff", "--quiet", "HEAD", "--", path]).returncode != 0:
+        raise Error(f"{REVIEWED} has local changes")
+    with open(path, "w") as f:
+        f.write("".join(out))
+    print(f"wrote {stale} new hash(es) into {REVIEWED}: commit it (signed off) on top of {new[:12]}")
+    return 0
+
+
 def missing(commits, reviewed, rebase=None):
     """The commits (with their behaviour files) and the base that need a decision and have none, and the base
     lines naming a tag this clone does not have (both gates fail on them before anything is built or tagged;
@@ -293,6 +406,12 @@ def main(argv):
             how = f", rebased from {rebase['from']} onto {rebase['to']}" if rebase else ""
             print(f"since release {prev['n']} ({prev['source_commit'][:12]}{how}): {len(commits)} commits, "
                   f"{undecided(miss)} without an upgrade decision{unknown(miss)}")
+            if prev["rebased"]:
+                print(f"our commits the rewrite dropped or changed since release {prev['n']}: compat.py rebase "
+                      f"{remote} {prev['source_commit'][:12]} {src[:12]}")
+        elif len(argv) in (5, 6) and argv[1] == "rebase" and argv[5:] in ([], ["--write"]):
+            old, new = (git("rev-parse", a + "^{commit}").strip() for a in argv[3:5])
+            return base_update(argv[2], old, new, argv[5:] == ["--write"])
         else:
             print(__doc__, file=sys.stderr)
             return 2

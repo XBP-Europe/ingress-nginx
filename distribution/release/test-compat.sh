@@ -7,7 +7,10 @@
 #   - release: since the latest published ancestor release (a behaviour change without a decision fails, and
 #     changes.py fails with it), and after a rebase onto a new upstream tag: a patch carried over needs nothing
 #     new, a new patch and the base itself need a decision; with them, changes.py names the rebase, lists only
-#     the new patches, takes the security ids of the upstream commits and the base's note, and the notes say so.
+#     the new patches, takes the security ids of the upstream commits and the base's note, and the notes say so;
+#   - rebase OLD NEW (base-update.sh check): compat-reviewed lines naming rewritten commits fail until --write
+#     puts their counterparts' hashes in; a conflict fixed upstream's way is not a change, a released commit
+#     dropped or changed and an unreleased one folded into another are listed with the release that has them.
 #
 #   distribution/release/test-compat.sh          needs git, python3; nothing outside a temporary directory
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
@@ -183,9 +186,50 @@ NOP="$(git log --format=%H --grep='^fix(controller): a change$' -1)"
 check "  (the conflict fix gives 'a change' another patch id)" expect-ok python3 -I -c "
 import sys; sys.path.insert(0, '$HERE'); import compat
 sys.exit(0 if compat.patch_id('$NO') != compat.patch_id('$NOP') else 1)"
+# the base update's own check (compat.py rebase OLD NEW, in base-update.sh check): what the rebase did to our
+# commits, and compat-reviewed lines naming the old hashes
+check "rebase: compat-reviewed lines naming rewritten commits fail" expect-fail "$CO" rebase "$R" main HEAD
+check "  … all four; nothing changed (the conflict fixed upstream's way changes the same lines) or dropped" expect-ok sh -c "
+  grep -c '^REWRITE' '$T/last' | grep -qx 4 && grep -qF ' 0 of them changed, 0 without a counterpart' '$T/last' &&
+  ! grep -qE '^(CHANGED|DROPPED|NO MATCH)' '$T/last'"
+# a rebase that drops a released commit ('a flag') and folds an unreleased one ('merged after 16') into a released
+# one ('a change'): the release after it lists neither, so the base update names them for the base line's note
+git checkout -q -b fold controller-v1.0.2
+for c in $(git rev-list --reverse --no-merges "$U0..main"); do
+  case "$c" in "$NO2"|"$UNREL") continue ;; esac
+  if ! git cherry-pick -n "$c" >/dev/null 2>&1; then
+    git show "$c:internal/a.go" | sed '1s/.*/base changed upstream/' > internal/a.go
+  fi
+  [ "$c" != "$NO" ] || git show "$UNREL:internal/unrel.go" > internal/unrel.go
+  git add -A; git commit -q -C "$c"
+done
+check "a rebase that drops one commit and folds another into a third fails for their lines" expect-fail "$CO" rebase "$R" main fold
+check "  … 'a change' changed and 'a flag' dropped (both in release 16), 'merged after 16' dropped (not released); two lines to rewrite (one changed: check its decision), two naming a commit without a counterpart" expect-ok sh -c "
+  grep -qE '^CHANGED  [0-9a-f]{12} -> [0-9a-f]{12} fix\(controller\): a change \(in release 16\)' '$T/last' &&
+  grep -qE '^DROPPED  [0-9a-f]{12} fix\(controller\): a flag \(in release 16\)' '$T/last' &&
+  grep -qE '^DROPPED  [0-9a-f]{12} fix\(controller\): merged after 16 \(not released\)' '$T/last' &&
+  grep -c '^CHANGED' '$T/last' | grep -qx 1 && grep -c '^DROPPED' '$T/last' | grep -qx 2 &&
+  grep -c '^REWRITE' '$T/last' | grep -qx 2 && grep -c '^NO MATCH' '$T/last' | grep -qx 2 &&
+  grep -qF \"fix(controller): a change: it changes other lines now, check the decision\" '$T/last'"
+check "--write refuses unless HEAD is NEW" expect-fail "$CO" rebase "$R" main update/v1.0.2 --write
+check "  … saying so" expect-ok out_has "--write needs HEAD at"
+check "--write on NEW" expect-ok "$CO" rebase "$R" main HEAD --write
+NOF="$(git log --format=%H --grep='^fix(controller): a change$' -1)"
+git commit -qam "compat-reviewed: the rewritten hashes"
+check "  … puts the counterparts' full hashes in, keeps the other lines" expect-ok sh -c "
+  grep -qx '$NOF none' distribution/release/compat-reviewed && ! grep -qF '${NO:0:12}' distribution/release/compat-reviewed &&
+  grep -qF '$NO2 the flag' distribution/release/compat-reviewed && grep -qx '$UNREL none' distribution/release/compat-reviewed"
+check "with that commit the lines pass" expect-ok "$CO" rebase "$R" main HEAD
+check "  … the changed and dropped commits still listed" expect-ok sh -c "
+  grep -c '^CHANGED' '$T/last' | grep -qx 1 && grep -c '^DROPPED' '$T/last' | grep -qx 2 && ! grep -q '^REWRITE' '$T/last'"
+check "  … and a rewritten line covers its commit by hash, with no match across a rewrite" expect-ok python3 -I -c "
+import sys; sys.path.insert(0, '$HERE'); import compat
+sys.exit(0 if compat.load_reviewed('HEAD').note('$NOF') == 'none' else 1)"
+git checkout -q update/v1.0.2
 check "after the base update onto controller-v1.0.2: only the base needs a decision" expect-fail "$CO" release "$R" HEAD
-check "  … not the conflict-fixed 'a change' (released), not 'merged after 16' (its line names the old hash)" expect-ok sh -c "
-  grep -c '^MISSING' '$T/last' | grep -qx 1 && grep -qF 'MISSING the upstream base controller-v1.0.2' '$T/last'"
+check "  … not the conflict-fixed 'a change' (released), not 'merged after 16' (its line names the old hash); how to list the rest" expect-ok sh -c "
+  grep -c '^MISSING' '$T/last' | grep -qx 1 && grep -qF 'MISSING the upstream base controller-v1.0.2' '$T/last' &&
+  grep -qF \"dropped or changed since release 16: compat.py rebase $R \" '$T/last'"
 printf 'base controller-v1.0.2 none\n' >> distribution/release/compat-reviewed; git commit -qam "the base's decision"
 check "with the base's line the release passes" expect-ok "$CO" release "$R" HEAD
 # two base updates since release 16 (controller-v1.0.1, then controller-v1.0.2): the first one's note stays

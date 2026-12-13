@@ -11,10 +11,13 @@
 # land refuses unless: both remote branches are at OLD; every required check of main's ruleset but dco is green
 # on the exact CANDIDATE commit (from the push of update/<base>); every commit in controller-v<TAG>..CANDIDATE
 # has the public committer (the owner's rebase) and its author's Signed-off-by (dco.yml runs on pull requests
-# only).
+# only); every commit line of the candidate's compat-reviewed that names one of OLD's commits names its counterpart
+# (release/compat.py rebase, which also lists our commits the rebase dropped or changed: the base line's note
+# covers them).
 set -euo pipefail
 R=XBP-Europe/ingress-nginx
-CLONE="${CLONE:-$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CLONE="${CLONE:-$(git -C "$HERE" rev-parse --show-toplevel)}"
 BRANCH="${BRANCH:-release-v1.15}"; REMOTE="${REMOTE:-origin}"
 ID='csteinlxbp <220264240+csteinlxbp@users.noreply.github.com>'
 ACTIONS_APP=15368
@@ -52,6 +55,10 @@ checks() {
     "$base..$cand" | awk -F'\t' -v id="$ID" '$3 != id || index($4, $2) == 0')"
   [ -z "$bad" ] || die "commits without the public committer or their author's sign-off:"$'\n'"$bad"
   echo "  sign-off ok: $(git -C "$CLONE" rev-list --count "$base..$cand") commits in $base..candidate"
+  (cd "$CLONE" && "$HERE/release/compat.py" rebase "$REMOTE" "$old" "$cand") ||
+    die "compat-reviewed names commits by their old hashes (or compat.py failed): on the candidate, run" \
+      "distribution/release/compat.py rebase $REMOTE ${old:0:12} HEAD --write, commit it with a sign-off, push" \
+      "update/${base#controller-} again and wait for its checks"
   # main's required checks, without dco (pull requests only: the sign-off is checked above)
   req="$(api "repos/$R/rulesets/$id" --jq '.rules[] | select(.type == "required_status_checks") |
     .parameters.required_status_checks[].context' | grep -vx dco)"
