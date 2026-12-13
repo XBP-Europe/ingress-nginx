@@ -228,20 +228,21 @@ def range_commits(prev_src, src):
 
 
 def counterparts(before, after):
-    """{commit of before: the commit of after with its identity, else with its patch, or None}."""
-    by_id, by_patch = {}, {}
-    for c in after:
-        by_id.setdefault(identity(c), c)
-        p = patch_id(c)
-        if p:
-            by_patch.setdefault(p, c)
-    out = {}
-    for c in before:
-        m = by_id.get(identity(c))
-        if m is None:
-            p = patch_id(c)
-            m = by_patch.get(p) if p else None
-        out[c] = m
+    """{commit of before: the commit of after with its identity, else with its patch, or None}. Each commit of
+    after is the counterpart of one commit at most, in order: of a commit and its reapply (a cherry-pick keeps the
+    identity and the patch), a rebase that keeps only one leaves the other without."""
+    out, taken = dict.fromkeys(before), set()
+    for key in (identity, patch_id):
+        free = {}
+        for c in after:
+            k = None if c in taken else key(c)
+            if k:
+                free.setdefault(k, []).append(c)
+        for c in before:
+            k = None if out[c] else key(c)
+            if k and free.get(k):
+                out[c] = free[k].pop(0)
+                taken.add(out[c])
     return out
 
 
@@ -258,9 +259,28 @@ def base_update(remote, old, new, write):
     after = git("rev-list", "--no-merges", "--reverse", f"{new_base}..{new}").split()
     pairs = counterparts(before, after)
     releases = sorted(published(remote))   # lowest first
+    series = {}
+
+    def has(s, c):
+        """Whether the release of source s has c: by hash, or for a release from before an earlier rewrite of
+        OLD's history (s is not an ancestor of OLD), by identity or patch, as a release across it compares."""
+        if not has_commit(s):
+            subprocess.run(["git", "fetch", "-q", "--no-tags", remote, s], capture_output=True)
+            if not has_commit(s):
+                raise Error(f"cannot fetch release source {s[:12]}")
+        if is_ancestor(c, s):
+            return True
+        if is_ancestor(s, old):
+            return False
+        if s not in series:
+            b = upstream_base(s)
+            cs = git("rev-list", "--no-merges", f"{b}..{s}").split() if b else []
+            series[s] = ({identity(x) for x in cs}, {patch_id(x) for x in cs} - {None})
+        ids, patches = series[s]
+        return identity(c) in ids or patch_id(c) in patches
 
     def released(c):
-        n = next((m for m, s in releases if has_commit(s) and is_ancestor(c, s)), None)
+        n = next((m for m, s in releases if has(s, c)), None)
         return f"in release {n}" if n else "not released"
 
     changed = [(c, m) for c, m in pairs.items() if m and change_id(c) != change_id(m)]

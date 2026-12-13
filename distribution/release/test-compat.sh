@@ -10,7 +10,8 @@
 #     the new patches, takes the security ids of the upstream commits and the base's note, and the notes say so;
 #   - rebase OLD NEW (base-update.sh check): compat-reviewed lines naming rewritten commits fail until --write
 #     puts their counterparts' hashes in; a conflict fixed upstream's way is not a change, a released commit
-#     dropped or changed and an unreleased one folded into another are listed with the release that has them.
+#     dropped or changed and an unreleased one folded into another are listed with the release that has them
+#     (by identity for a release from before an earlier rewrite); a dropped reapply is listed.
 #
 #   distribution/release/test-compat.sh          needs git, python3; nothing outside a temporary directory
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
@@ -225,6 +226,24 @@ check "  … the changed and dropped commits still listed" expect-ok sh -c "
 check "  … and a rewritten line covers its commit by hash, with no match across a rewrite" expect-ok python3 -I -c "
 import sys; sys.path.insert(0, '$HERE'); import compat
 sys.exit(0 if compat.load_reviewed('HEAD').note('$NOF') == 'none' else 1)"
+# a second base update after an unreleased first one: release 16 has 'a flag' under the hash before both
+NO2P="$(git log --format=%H --grep='^fix(controller): a flag$' -1 update/v1.0.2)"
+git checkout -q -b drop2 controller-v1.0.2
+for c in $(git rev-list --reverse --no-merges controller-v1.0.2..update/v1.0.2); do
+  [ "$c" = "$NO2P" ] || git cherry-pick "$c" >/dev/null
+done
+check "a second base update drops a commit release 16 had before the first rewrote it" expect-fail "$CO" rebase "$R" update/v1.0.2 drop2
+check "  … in release 16 all the same (by identity: 16 is from before the first rewrite)" expect-ok sh -c "
+  grep -qE '^DROPPED  ${NO2P:0:12} fix\(controller\): a flag \(in release 16\)' '$T/last'"
+# a reapply (a cherry-pick of a reverted commit keeps its identity and patch) that a base update drops
+git checkout -q -b reap update/v1.0.2
+RA="$(commit internal/r.go "fix(controller): r" "Xbp-Compat: none")"
+git revert --no-edit "$RA" >/dev/null; git cherry-pick "$RA" >/dev/null; RA2="$(git rev-parse HEAD)"
+git checkout -q -b reap-new controller-v1.0.2
+for c in $(git rev-list --reverse --no-merges controller-v1.0.2..reap); do [ "$c" = "$RA2" ] || git cherry-pick "$c" >/dev/null; done
+check "a base update that drops a reapply but keeps the original" expect-fail "$CO" rebase "$R" reap reap-new
+check "  … lists the reapply as dropped, nothing else" expect-ok sh -c "grep -c '^DROPPED' '$T/last' | grep -qx 1 &&
+  grep -qE '^DROPPED  ${RA2:0:12} fix\(controller\): r \(not released\)' '$T/last'"
 git checkout -q update/v1.0.2
 check "after the base update onto controller-v1.0.2: only the base needs a decision" expect-fail "$CO" release "$R" HEAD
 check "  … not the conflict-fixed 'a change' (released), not 'merged after 16' (its line names the old hash); how to list the rest" expect-ok sh -c "
