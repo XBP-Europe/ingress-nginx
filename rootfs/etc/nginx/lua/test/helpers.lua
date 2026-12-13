@@ -47,4 +47,25 @@ function _M.mock_resty_dns_query(mocked_host, response, err)
   end
 end
 
+-- xbp: like mock_resty_dns_query, and runs during() inside the first query, once: what another sync does while
+-- this one waits for the DNS server
+function _M.mock_resty_dns_query_during(response, during)
+  resty_dns_resolver.new = function(self, options)
+    local r = original_resty_dns_resolver_new(self, options)
+    r.query = function()
+      if during then
+        local f = during
+        during = nil
+        f()
+      end
+      return response
+    end
+    return r
+  end
+end
+
+function _M.unmock_resty_dns()
+  resty_dns_resolver.new = original_resty_dns_resolver_new
+end
+
 return _M

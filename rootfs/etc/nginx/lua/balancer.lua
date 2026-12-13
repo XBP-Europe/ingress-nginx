@@ -109,13 +109,19 @@ local function is_backend_with_external_name(backend)
   return serv_type == "ExternalName"
 end
 
-local function sync_backend(backend)
+local function sync_backend(backend, copy)
   -- We resolve external names before checking if the endpoints are empty
   -- because the behavior for resolve_external_names when the name was not
   -- resolved is to return an empty table so we set the balancer to nil below
   -- see https://github.com/kubernetes/ingress-nginx/pull/10989
   if is_backend_with_external_name(backend) then
     backend = resolve_external_names(backend)
+    -- xbp: the sync of a copy (copy) that waited for the DNS server while a newer sync replaced
+    -- or dropped it (ngx.timer.every starts a sync every second, whether or not the last one has
+    -- finished): its answer is the former name's, and the newer sync's endpoints stay
+    if copy and backends_with_external_name[copy.name] ~= copy then
+      return
+    end
   end
 
   if not backend.endpoints or #backend.endpoints == 0 then
@@ -149,7 +155,7 @@ end
 
 local function sync_backends_with_external_name()
   for _, backend_with_external_name in pairs(backends_with_external_name) do
-    sync_backend(backend_with_external_name)
+    sync_backend(backend_with_external_name, backend_with_external_name)
   end
 end
 
