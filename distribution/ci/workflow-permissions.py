@@ -4,21 +4,25 @@ grants each permission a job of X asks for. GitHub checks that before a run star
 run at startup, before any job (os-refresh.yml calling release.yml without attestations: write, 2026-12-13),
 and nothing else (actionlint, a pull request's run of the caller) sees it.
 
-A job of X asks for its own permissions; without them, X's top-level ones; a job of X that calls a workflow
-itself and declares none asks for what that one asks for.
+A job of X asks for its own permissions; without them, X's top-level ones (also when it calls a workflow
+itself: they are its token); without either, what the workflow it calls asks for (it inherits the caller's
+token). read-all and write-all cover every scope. A caller that declares no permissions at all runs with the
+repository's default token: it is listed, to declare them.
 
-  workflow-permissions.py DIR      DIR: the workflows as JSON, one <name>.yml.json per .github/workflows/<name>.yml
-                                   (distribution/lint.sh converts them with yq)
+  workflow-permissions.py DIR      DIR: the workflows as JSON, one <file>.json per .github/workflows/<file>
+                                   (.yml or .yaml; distribution/lint.sh converts them with yq)
 
-Exit 0 every caller grants enough, 1 a caller grants less (listed), 2 usage.
+Exit 0 every caller grants enough, 1 a caller grants less or declares nothing (listed), 2 usage.
 """
 import json
 import os
 import sys
 
 LEVEL = {"none": 0, "read": 1, "write": 2}
-SCOPES = ("actions", "attestations", "checks", "contents", "deployments", "discussions", "id-token", "issues",
-          "models", "packages", "pages", "pull-requests", "repository-projects", "security-events", "statuses")
+SCOPES = ("actions", "artifact-metadata", "attestations", "checks", "contents", "deployments", "discussions",
+          "id-token", "issues", "models", "packages", "pages", "pull-requests", "repository-projects",
+          "security-events", "statuses")
+ALL = "*"   # read-all, write-all: every scope, also one SCOPES does not name yet
 
 
 def perms(p):
@@ -26,12 +30,16 @@ def perms(p):
     if p is None:
         return None
     if isinstance(p, str):   # read-all, write-all
-        return {s: LEVEL["write" if p == "write-all" else "read"] for s in SCOPES}
+        return {ALL: LEVEL["write" if p == "write-all" else "read"]}
     return {s: LEVEL[str(v)] for s, v in (p or {}).items()}
 
 
+def level(m, s):
+    return m.get(s, m.get(ALL, 0))
+
+
 def merge(a, b):
-    return {s: max(a.get(s, 0), b.get(s, 0)) for s in set(a) | set(b)}
+    return {s: max(level(a, s), level(b, s)) for s in set(a) | set(b)}
 
 
 def local(uses):
@@ -45,7 +53,7 @@ def main(argv):
         return 2
     wf = {}
     for f in sorted(os.listdir(argv[1])):
-        if f.endswith(".yml.json"):
+        if f.endswith((".yml.json", ".yaml.json")):
             wf[f[:-len(".json")]] = json.load(open(os.path.join(argv[1], f)))
     asks = {}
 
@@ -59,7 +67,8 @@ def main(argv):
         for job in (wf[name].get("jobs") or {}).values():
             own = perms(job.get("permissions"))
             if own is None:
-                own = asked(local(job["uses"]), seen + (name,)) if local(job.get("uses")) else (top or {})
+                own = top if top is not None else \
+                    asked(local(job["uses"]), seen + (name,)) if local(job.get("uses")) else {}
             out = merge(out, own)
         asks[name] = out
         return out
@@ -72,10 +81,19 @@ def main(argv):
                 continue
             grant = perms(job.get("permissions"))
             if grant is None:
-                grant = perms(w.get("permissions")) or {}
-            short = {s: lv for s, lv in asked(callee).items() if lv > grant.get(s, 0)}
+                grant = perms(w.get("permissions"))
+            if grant is None:
+                print(f"{name} job {jid}: calls {callee} with the repository's default token (no permissions in "
+                      f"the job or the workflow): declare them")
+                bad += 1
+                continue
+            want = asked(callee)
+            scopes = (set(want) | (set(SCOPES) if ALL in want else set())) - {ALL}
+            short = {s: level(want, s) for s in scopes if level(want, s) > level(grant, s)}
+            if level(want, ALL) > level(grant, ALL):   # read-all or write-all covers scopes no map can name
+                short["every scope (" + ("write" if want[ALL] == 2 else "read") + "-all)"] = want[ALL]
             for s, lv in sorted(short.items()):
-                have = next(k for k, v in LEVEL.items() if v == grant.get(s, 0))
+                have = next(k for k, v in LEVEL.items() if v == level(grant, s))
                 need = next(k for k, v in LEVEL.items() if v == lv)
                 print(f"{name} job {jid}: calls {callee}, whose jobs ask for '{s}: {need}', but it grants "
                       f"'{s}: {have}' (the run would fail at startup)")
