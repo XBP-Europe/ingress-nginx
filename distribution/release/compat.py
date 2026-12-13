@@ -14,7 +14,8 @@ notes"):
 A line keeps covering its commit after a base update rewrote the hash: a commit with the same author, author
 date and subject, or the same patch, is the same change (the listed commit is fetched by its full hash when the
 clone does not have it; once the server has collected it, the release names the commit and its line needs the
-new hash).
+new hash). Only a listed commit that is no longer in the history is matched so: while it is, a commit repeating
+its patch (a reapply after a revert, a second cherry-pick) is another change and needs its own decision.
 
 The behaviour paths (BEHAVIOUR): the controller's code (internal/, cmd/, pkg/), the image's nginx files
 (rootfs/etc/nginx/: template, Lua), the chart's templates and values and our overlay of them
@@ -102,7 +103,7 @@ class Reviewed:
 
     def __init__(self, rev, remote=None):
         self.commits, self.bases, self._keys = {}, {}, None
-        self.remote = remote
+        self.rev, self.remote = rev, remote
         try:
             text = git("show", f"{rev}:{REVIEWED}")
         except Error:
@@ -122,13 +123,14 @@ class Reviewed:
                 raise Error(f"{REVIEWED}:{n}: not '<commit> none|<note>' or 'base <tag> none|<note>': {line}")
 
     def _resolve(self):
-        """{identity: note} and {patch id: note} of the listed commits this clone has or can fetch."""
+        """{identity: note} and {patch id: note} of the listed commits this clone has or can fetch and that are not
+        in rev's history (rewritten by a base update)."""
         if self._keys is None:
             by_id, by_patch = {}, {}
             for h, note in self.commits.items():
                 if not has_commit(h) and self.remote and len(h) == 40:
                     subprocess.run(["git", "fetch", "-q", "--no-tags", self.remote, h], capture_output=True)
-                if has_commit(h):
+                if has_commit(h) and not is_ancestor(h, self.rev):
                     by_id[identity(h)] = note
                     p = patch_id(h)
                     if p:

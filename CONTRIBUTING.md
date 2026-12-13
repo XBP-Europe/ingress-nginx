@@ -53,7 +53,8 @@ base <tag> none|<note>       the upstream changes up to <tag> (controller-vX.Y.Z
 
 A line keeps covering its commit after a base update rewrote the hash (same author, author date and subject,
 or the same patch), as long as the old commit can still be fetched; otherwise the release names the commit, and
-its line needs the new hash. A base update needs a `base` line for its new upstream tag before the next release;
+its line needs the new hash. A commit that repeats the patch of a listed commit still in the history (a reapply
+after a revert) is another change and needs its own decision. A base update needs a `base` line for its new upstream tag before the next release;
 that line decides on every upstream change since the previous release's base. The notes list the note of every
 `base` line recorded since the previous release, so two base updates between releases keep both. A `base`
 line names an upstream tag this repository has (push it with the base update): the pull-request check and the
