@@ -36,7 +36,7 @@ echo "==> actionlint (.github/workflows)"
 docker run --rm -v "$PWD:/repo" -w /repo "$ACTIONLINT" -no-color || rc=1
 echo "==> reusable workflows: each caller grants what the called workflow's jobs ask for"
 wfj="$(mktemp -d)"
-for f in .github/workflows/*.yml; do
+for f in $(git ls-files '.github/workflows/*.yml' '.github/workflows/*.yaml'); do
   docker run --rm -v "$PWD:/mnt" -w /mnt "$YQ" -o=json eval '.' "$f" > "$wfj/${f##*/}.json" || { echo "yq failed on $f"; rc=1; }
 done
 python3 -I distribution/ci/workflow-permissions.py "$wfj" || rc=1
