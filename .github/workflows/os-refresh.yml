@@ -117,11 +117,15 @@ jobs:
     with:
       mode: refresh
     secrets: inherit
+    # every permission a job of release.yml asks for: GitHub checks the whole called workflow before the run
+    # starts, so one missing here fails every refresh at startup (attestations: the gate attestation and the
+    # provenance, added with release 17)
     permissions:
       contents: read
       packages: write
       id-token: write
       issues: write
+      attestations: write
 
   track-wait:
     needs: decide
