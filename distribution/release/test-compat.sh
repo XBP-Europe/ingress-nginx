@@ -281,6 +281,22 @@ git rm -q distribution/release/compat-reviewed; git commit -qm "before the decis
 L="$(commit internal/legacy.go "fix(controller): old style")"; git push -q "$R" legacy
 LN="$(release "$L")"
 check "changes.py of a release whose source has no compat-reviewed: not held to the decisions" expect-ok "$CH" "$R" "$LN"
+# after a base update's release, a reapply of a rewritten listed commit: the listed hash is no longer in the history
+# (its rewritten twin is), and the reapply is another change all the same (the identity and patch match is only for
+# a release across the rewrite)
+git checkout -q update/v1.0.2
+RW="$(release "$(git rev-parse HEAD)" publish)"
+UNRP="$(git log --format=%H --grep='^fix(controller): merged after 16$' -1)"
+check "  (the base update rewrote 'merged after 16', listed by its old hash)" expect-ok sh -c "
+  [ '$UNRP' != '$UNREL' ] && grep -qF '$UNREL none' distribution/release/compat-reviewed"
+git revert --no-edit "$UNRP" >/dev/null; RB2="$(git rev-parse HEAD)"
+git revert --no-edit HEAD >/dev/null
+printf '%s none\n' "$RB2" >> distribution/release/compat-reviewed; git commit -qam "the revert decided"
+git push -q "$R" HEAD:refs/heads/update/v1.0.2
+check "after a base update, a reapply of a rewritten listed commit needs its own decision: the pull request" expect-fail "$CO" check "$RB2" HEAD
+check "  … the release after $RW" expect-fail "$CO" release "$R" HEAD
+check "  … the reapply listed, since that release, not rebased" expect-ok sh -c "
+  grep -qF 'Reapply \"fix(controller): merged after 16\"' '$T/last' && grep -qF 'since release $RW ' '$T/last' && ! grep -qF rebased '$T/last'"
 
 # ---- this repository: every behaviour change since its latest release has a decision (the PR check)
 check "this repository's compat-reviewed parses" expect-ok python3 -I -c "
