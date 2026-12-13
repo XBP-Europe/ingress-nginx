@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   verify:
-    uses: ./.github/workflows/build-verify.yml
+    uses: $/.github/workflows/build-verify.yml
     permissions:
       contents: read
       # build-verify's code-scanning job uploads Trivy's SARIF of the scheduled runs
@@ -38,7 +38,7 @@ jobs:
   suites:
     # e2e, CRS regression and nginx under ASan on the images verify kept (the release gate runs the same)
     needs: verify
-    uses: ./.github/workflows/suites.yml
+    uses: $/.github/workflows/suites.yml
     permissions:
       contents: read
       packages: read

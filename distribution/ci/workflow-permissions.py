@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Whether every job that calls one of this repository's reusable workflows (uses: ./.github/workflows/X.yml)
-grants each permission a job of X asks for. GitHub checks that before a run starts: one missing fails the whole
-run at startup, before any job (os-refresh.yml calling release.yml without attestations: write, 2026-12-13),
-and nothing else (actionlint, a pull request's run of the caller) sees it.
+"""Whether every job that calls one of this repository's reusable workflows (uses: ./.github/workflows/X.yml,
+or $/.github/workflows/X.yml) grants each permission a job of X asks for. GitHub checks that before a run starts:
+one missing fails the whole run at startup, before any job (os-refresh.yml calling release.yml without
+attestations: write, 2026-12-13), and nothing else (actionlint, a pull request's run of the caller) sees it.
 
 X asks for its top-level permissions when it declares them (GitHub checks them against the caller's too,
 also when every job has its own), and each job of X for its own; without them, X's top-level ones (also when it
@@ -44,8 +44,12 @@ def merge(a, b):
 
 
 def local(uses):
-    return uses[len("./.github/workflows/"):] if isinstance(uses, str) and uses.startswith("./.github/workflows/") \
-        else None
+    """The file of one of this repository's workflows that uses calls: ./ (workspace-relative) or $/ (GitHub's
+    self-repository form), else None."""
+    for prefix in ("./.github/workflows/", "$/.github/workflows/"):
+        if isinstance(uses, str) and uses.startswith(prefix):
+            return uses[len(prefix):]
+    return None
 
 
 def main(argv):
