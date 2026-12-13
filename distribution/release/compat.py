@@ -21,7 +21,8 @@ The behaviour paths (BEHAVIOUR): the controller's code (internal/, cmd/, pkg/), 
 (distribution/chart/); tests and test data are not.
 
   compat.py check BASE HEAD         the commits BASE..HEAD (a pull request) that need a decision and have none;
-                                    compat-reviewed is read from HEAD
+                                    compat-reviewed is read from HEAD, and each of its base lines must name an
+                                    upstream tag the clone has
   compat.py release REMOTE COMMIT   the same for a release of COMMIT, since the latest published release whose
                                     source commit is COMMIT or an ancestor; after a base update (none is), since
                                     the latest published release: the commits on top of COMMIT's upstream base
@@ -42,6 +43,7 @@ BEHAVIOUR = re.compile(r"^(internal|cmd|pkg)/|^rootfs/etc/nginx/|^charts/ingress
                        r"^distribution/chart/(templates/|values\.yaml$)")
 NOT_BEHAVIOUR = re.compile(r"_test\.go$|(^|/)testdata/|(^|/)tests?/")
 UPSTREAM_TAG = "controller-v[0-9]*"  # upstream's controller tags; ours carry "-xbp.N"
+BASE_TAG = re.compile(r"controller-v\d+\.\d+\.\d+")   # what a base line names
 
 
 class Error(Exception):
@@ -85,6 +87,15 @@ def has_commit(h):
     return subprocess.run(["git", "cat-file", "-e", f"{h}^{{commit}}"], capture_output=True).returncode == 0
 
 
+def tag_commit(tag):
+    """The commit of an upstream tag (controller-vX.Y.Z) this clone has, or None."""
+    if not BASE_TAG.fullmatch(tag):
+        return None
+    r = subprocess.run(["git", "rev-parse", "-q", "--verify", f"refs/tags/{tag}^{{commit}}"],
+                       capture_output=True, text=True)
+    return r.stdout.strip() or None
+
+
 class Reviewed:
     """compat-reviewed at a revision: commit lines (matched by hash prefix, or after a rewrite by identity or
     patch) and base lines."""
@@ -124,6 +135,11 @@ class Reviewed:
                         by_patch[p] = note
             self._keys = (by_id, by_patch)
         return self._keys
+
+    def unknown_bases(self):
+        """The base lines' tags that are not an upstream tag this clone has (a typo, or a tag never pushed):
+        the release notes could not place their note."""
+        return [t for t in self.bases if not tag_commit(t)]
 
     def note(self, commit):
         for prefix, note in self.commits.items():
@@ -181,7 +197,9 @@ def range_commits(prev_src, src):
 
 
 def missing(commits, reviewed, rebase=None):
-    """The commits (with their behaviour files) and the base that need a decision and have none."""
+    """The commits (with their behaviour files) and the base that need a decision and have none, and the base
+    lines naming a tag this clone does not have (both gates fail on them before anything is built or tagged;
+    changes.py, after the release tag, could not make the notes)."""
     out = []
     for c in commits:
         files = behaviour_files(c)
@@ -189,7 +207,12 @@ def missing(commits, reviewed, rebase=None):
             out.append({"commit": c, "subject": git("log", "-1", "--format=%s", c).strip(), "files": files})
     if rebase and rebase["to"] not in reviewed.bases:
         out.append({"base": rebase["to"], "from": rebase["from"]})
+    out += [{"base": t, "unknown": True} for t in reviewed.unknown_bases()]
     return out
+
+
+def undecided(miss):
+    return sum(1 for x in miss if "unknown" not in x)
 
 
 def published(remote, below=None):
@@ -219,15 +242,23 @@ def previous_release(releases, src):
     return None
 
 
+def unknown(miss):
+    n = len(miss) - undecided(miss)
+    return f", {n} base line(s) naming an unknown tag" if n else ""
+
+
 def report(miss, file=sys.stderr):
     for x in miss:
-        if "base" in x:
+        if "unknown" in x:
+            print(f"UNKNOWN base {x['base']} in {REVIEWED}: not an upstream tag (controller-vX.Y.Z) this repository "
+                  f"has; correct the line, or push the tag (git push origin refs/tags/{x['base']})", file=file)
+        elif "base" in x:
             print(f"MISSING the upstream base {x['base']} (rebased from {x['from']}): review its upstream changes and "
                   f"record 'base {x['base']} none|<note>' in {REVIEWED}", file=file)
         else:
             print(f"MISSING {x['commit'][:12]} {x['subject']}: changes {', '.join(x['files'][:4])}"
                   f"{' …' if len(x['files']) > 4 else ''}", file=file)
-    if miss:
+    if undecided(miss):
         print(f"Give each an upgrade decision: an 'Xbp-Compat: <what someone upgrading must do>' or "
               f"'Xbp-Compat: none' trailer (git commit --amend before merging), or after the merge a line in "
               f"{REVIEWED} (CONTRIBUTING.md, \"Upgrade notes\").", file=file)
@@ -240,7 +271,7 @@ def main(argv):
             commits = git("rev-list", "--no-merges", "--reverse", f"{base}..{head}").split()
             miss = missing(commits, load_reviewed(head))
             print(f"{len(commits)} commits, {sum(1 for c in commits if behaviour_files(c))} change behaviour, "
-                  f"{len(miss)} without an upgrade decision")
+                  f"{undecided(miss)} without an upgrade decision{unknown(miss)}")
         elif len(argv) == 4 and argv[1] == "release":
             remote, src = argv[2], git("rev-parse", argv[3] + "^{commit}").strip()
             prev = previous_release(published(remote), src)
@@ -251,7 +282,7 @@ def main(argv):
             miss = missing(commits, load_reviewed(src, remote), rebase)
             how = f", rebased from {rebase['from']} onto {rebase['to']}" if rebase else ""
             print(f"since release {prev['n']} ({prev['source_commit'][:12]}{how}): {len(commits)} commits, "
-                  f"{len(miss)} without an upgrade decision")
+                  f"{undecided(miss)} without an upgrade decision{unknown(miss)}")
         else:
             print(__doc__, file=sys.stderr)
             return 2
