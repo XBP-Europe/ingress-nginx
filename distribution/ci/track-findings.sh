@@ -2,8 +2,9 @@
 # The tracking issue of the daily update and vulnerability check (cve-check.yml): "Updates or vulnerabilities
 # to assess". FINDINGS is distribution/ci/cve-check.sh's Markdown (empty: no findings).
 # - findings, no open issue: open one with them;
-# - findings that differ from the open issue's: replace its list, comment what was added and removed, and
-#   drop the label `acknowledged`, so that the watchdog (the private ghcr.io pipeline) alerts on the new ones;
+# - findings that differ from the open issue's: replace its list, comment what was added and removed, and,
+#   when one is new, drop the label `acknowledged`, so that the watchdog (the private ghcr.io pipeline) alerts on
+#   the new ones (findings that are only gone, fixed or dismissed, leave nothing new to assess: the label stays);
 # - the same findings: nothing (no daily comment), or only the list replaced when it reads differently (a
 #   branch at another commit, two branches now at one commit).
 # A finding is the pair of a section's name and a line in it: a maintained line (the heading's branches, each
@@ -77,11 +78,12 @@ fi
   if comm -13 "$T/old" "$T/new" | grep -q .; then printf '\nNew:\n'; comm -13 "$T/old" "$T/new" | show; fi
   if comm -23 "$T/old" "$T/new" | grep -q .; then printf '\nGone:\n'; comm -23 "$T/old" "$T/new" | show; fi
 } > "$T/comment"
-echo "#$number: findings changed"; cat "$T/comment"
+new="$(comm -13 "$T/old" "$T/new")"
+echo "#$number: findings changed$([ -n "$new" ] || echo " (only gone: the label stays)")"; cat "$T/comment"
 dry && exit 0
 body > "$T/body"
 gh issue edit "$number" -R "$repo" --body-file "$T/body"
 gh issue comment "$number" -R "$repo" --body-file "$T/comment"
-if jq -e '.labels | any(.name == "acknowledged")' "$T/issue.json" >/dev/null; then
+if [ -n "$new" ] && jq -e '.labels | any(.name == "acknowledged")' "$T/issue.json" >/dev/null; then
   gh issue edit "$number" -R "$repo" --remove-label acknowledged
 fi
