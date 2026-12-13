@@ -53,6 +53,10 @@ on:
       revision:
         type: string
         default: ""
+    # the only secret it uses (the GitHub App's key: tags, the GitHub Release), passed by name, not inherited
+    secrets:
+      RELEASE_APP_PRIVATE_KEY:
+        required: true
 
 permissions: {}
 

@@ -116,7 +116,9 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       mode: refresh
-    secrets: inherit
+    # only the secret release.yml declares, not every secret of the repository (zizmor secrets-inherit)
+    secrets:
+      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
     # every permission a job of release.yml asks for: GitHub checks the whole called workflow before the run
     # starts, so one missing here fails every refresh at startup (attestations: the gate attestation and the
     # provenance, added with release 17)
