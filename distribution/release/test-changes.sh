@@ -6,7 +6,9 @@
 #     Kubernetes versions of the kind node images; the notes' Compatibility and Security fixes sections;
 #   - 18, a refresh of 17's source: no commits;
 #   - 19 on a branch from 16's source: previous 16 (17 and 18 are not its ancestors), its own commit only;
-#   - 21 after 20, which was reserved but never published: previous 19, not 20.
+#   - 21 after 20, which was reserved but never published: previous 19, not 20;
+#   - chart-only.sh (release.yml, mode chart-only): the chart, docs, tests and CI tooling may change since the
+#     images' release; a file that reaches the images, or a commit that does not descend from it, refuses.
 #
 #   distribution/release/test-changes.sh          needs git, python3; nothing outside a temporary directory
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
@@ -144,6 +146,25 @@ git commit -q --allow-empty -m "fix: twenty-one"; C21="$(git rev-parse HEAD)"; g
 [ "$(release "$C21" build)" = 21 ]
 "$CH" "$R" 21 > "$T/c21.json"
 check "21 after the unpublished 20: previous 19, two commits" jqe "$T/c21.json" 'd["previous"]["n"] == 19 and d["commits"] == 2'
+
+# chart-only.sh: what may change between the release whose images a chart-only release ships and its commit
+CO="$HERE/chart-only.sh"
+check "chart-only: 16 to 17 changed a VEX file and nothing else: allowed" "$CO" "$A" "$B"
+git checkout -q -b co "$B"; mkdir -p charts/ingress-nginx/templates distribution/chart docs rootfs/etc/nginx/lua/test internal
+echo 1 > charts/ingress-nginx/values.yaml; echo 1 > distribution/chart/overlay.yaml; echo 1 > docs/x.md
+echo 1 > rootfs/etc/nginx/lua/test/x_test.lua; echo 1 > internal/a_test.go; echo 1 > distribution/smoke/kind-smoke.sh
+git add -A; git commit -qm "chart, docs and tests"; CC="$(git rev-parse HEAD)"
+check "chart-only: the chart, its overlay, docs, tests and the smoke test: allowed" "$CO" "$B" "$CC"
+echo 1 > internal/a.go; git add -A; git commit -qm "code"; git revert --no-edit HEAD >/dev/null
+check "chart-only: code changed and reverted since: allowed (the images' inputs are the same)" "$CO" "$B" HEAD
+echo 2 > internal/a.go; echo 1 > rootfs/etc/nginx/lua/x.lua; echo 1 > go.mod; git add -A; git commit -qm "code again"
+check "chart-only: code, Lua and go.mod changed since: refused, each file named" sh -c "
+  ! '$CO' '$B' HEAD 2> '$T/co.err' && grep -qx '  internal/a.go' '$T/co.err' && grep -qx '  rootfs/etc/nginx/lua/x.lua' '$T/co.err' &&
+  grep -qx '  go.mod' '$T/co.err' && grep -qF '3 file(s) since' '$T/co.err' && ! grep -q 'charts/' '$T/co.err'"
+check "chart-only: a commit that does not descend from the images' release: refused" sh -c "
+  ! '$CO' '$S' '$CC' 2> '$T/co.err' && grep -qF 'does not descend from' '$T/co.err'"
+check "chart-only: usage" sh -c "'$CO' '$B' > /dev/null 2>&1; [ \$? = 2 ]"
+git checkout -q side
 
 # the OpenVEX document of 17 (openvex.py) from the changes, the accepted findings and their justifications
 cat > "$T/cu.sh" <<'CU'

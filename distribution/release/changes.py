@@ -20,11 +20,14 @@ release. Between the two source commits:
   - kubernetes: the minor versions of the kind node images (kindest/node:vX.Y) the source commit's workflows
     and smoke test run on.
 
-An OS/GeoIP refresh has the same source commit as its previous release: no commits. After a rebase onto
-another upstream tag no published release is an ancestor: the previous release is then the latest published
-one, "previous" names the rebase ({"from": tag, "to": tag}), the commits are those whose patch is new (compat.py
-range_commits), security ids come from the upstream commits too, and the base's compat-reviewed note is an upgrade
-note. The first release has no previous release ("previous": null) and lists no commits.
+A chart-only release lists its commits like a build: release.yml makes one only when nothing since its
+images' release reaches the images (chart-only.sh), so they are the chart's, docs, tests and tooling, and no
+change is left to a release whose images do not have it. An OS/GeoIP refresh has the same source commit as its
+previous release: no commits. After a rebase onto another upstream tag no published release is an ancestor: the
+previous release is then the latest published one, "previous" names the rebase ({"from": tag, "to": tag}), the
+commits are those whose patch is new (compat.py range_commits), security ids come from the upstream commits too,
+and the base's compat-reviewed note is an upgrade note. The first release has no previous release ("previous":
+null) and lists no commits.
 Exit 0 ok, 1 an error (no record of N, no git history), 2 usage.
 """
 import json
