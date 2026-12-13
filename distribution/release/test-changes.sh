@@ -163,6 +163,9 @@ check "chart-only: code, Lua and go.mod changed since: refused, each file named"
   grep -qx '  go.mod' '$T/co.err' && grep -qF '3 file(s) since' '$T/co.err' && ! grep -q 'charts/' '$T/co.err'"
 check "chart-only: a commit that does not descend from the images' release: refused" sh -c "
   ! '$CO' '$S' '$CC' 2> '$T/co.err' && grep -qF 'does not descend from' '$T/co.err'"
+mkdir -p "$T/shim"; printf '#!/bin/sh\n[ "$1" = diff ] && exit 128\nexec %s "$@"\n' "$(command -v git)" > "$T/shim/git"
+chmod +x "$T/shim/git"
+check "chart-only: a git diff that fails refuses" sh -c "! PATH='$T/shim':\$PATH '$CO' '$B' '$CC' 2> '$T/co.err' && grep -qF 'git diff' '$T/co.err'"
 check "chart-only: usage" sh -c "'$CO' '$B' > /dev/null 2>&1; [ \$? = 2 ]"
 git checkout -q side
 
