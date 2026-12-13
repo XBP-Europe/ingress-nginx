@@ -23,8 +23,11 @@ commit="$(git rev-parse -q --verify "$2^{commit}")" || die "no commit $2"
 git merge-base --is-ancestor "$base" "$commit" ||
   die "${commit:0:12} does not descend from ${base:0:12} (the history was rewritten): a build"
 
+# the list first: a failing diff refuses (a process substitution's exit status is not checked)
+files="$(git diff --no-renames --name-only "$base" "$commit")" || die "git diff ${base:0:12} ${commit:0:12} failed"
 outside=()
 while IFS= read -r f; do
+  [ -n "$f" ] || continue
   case "$f" in
     charts/ingress-nginx/*|distribution/chart/*|distribution/chart-multiplier) ;;   # the chart
     *.md|docs/*|changelog/*|.github/*) ;;                                            # docs, CI
@@ -35,7 +38,7 @@ while IFS= read -r f; do
     distribution/.gitignore) ;;
     *) outside+=("$f") ;;
   esac
-done < <(git diff --no-renames --name-only "$base" "$commit")
+done <<< "$files"
 if [ "${#outside[@]}" -gt 0 ]; then
   printf '  %s\n' "${outside[@]}" >&2
   die "${#outside[@]} file(s) since ${base:0:12} reach the images: a build, or a chart-only release from a release branch at ${base:0:12} with only the chart change"
