@@ -95,6 +95,20 @@ echo "not a decision" >> distribution/release/compat-reviewed; git commit -qam "
 check "a malformed compat-reviewed line is an error" expect-fail "$CO" check "$B" HEAD
 check "  … naming the line" expect-ok out_has "compat-reviewed:5"
 git reset -q --hard HEAD~1
+# a base line must name an upstream tag the clone has: changes.py places its note by the tag, after the release
+# tag is pushed, so the pull-request check and the release gate refuse it before anything is built or tagged
+printf 'base controller-v9.9.9 none\n' >> distribution/release/compat-reviewed; git commit -qam "a base line for no tag"
+check "a base line naming a tag the repository does not have fails the pull-request check" expect-fail "$CO" check "$B" HEAD
+check "  … naming it, with no decision missing" expect-ok sh -c "grep -qF 'UNKNOWN base controller-v9.9.9 ' '$T/last' &&
+  grep -qF '0 without an upgrade decision, 1 base line(s) naming an unknown tag' '$T/last' && ! grep -qF 'Give each' '$T/last'"
+git reset -q --hard HEAD~1
+git tag controller-v1.0.0-xbp.1; git branch -q controller-v1.0.5
+printf 'base controller-v1.0.0-xbp.1 none\nbase controller-v1.0.5 none\nbase controller-v1.0.0 none\n' \
+  >> distribution/release/compat-reviewed; git commit -qam "base lines naming our tag, a branch and upstream's tag"
+check "nor one of our tags or a branch of that name" expect-fail "$CO" check "$B" HEAD
+check "  … those two listed, the upstream tag not" expect-ok sh -c "grep -c '^UNKNOWN' '$T/last' | grep -qx 2 &&
+  ! grep -qF 'UNKNOWN base controller-v1.0.0 ' '$T/last'"
+git reset -q --hard HEAD~1; git tag -d controller-v1.0.0-xbp.1 >/dev/null; git branch -q -D controller-v1.0.5
 git push -q "$R" main
 
 # ---- release: same base
@@ -212,7 +226,11 @@ check "two base updates, the second onto another upstream branch: both notes, ol
   [u["note"] for u in d["upgrade_notes"]] == ["the first base update needs z", "moving to 1.1 needs w"]'
 printf 'base controller-v9.9.9 a typo\n' >> distribution/release/compat-reviewed; git commit -qam "a base line for no tag"
 git push -q "$R" HEAD:refs/heads/update/v1.1.0-again
-check "a base line naming a tag the repository does not have is an error" expect-fail "$CH" "$R" "$(release "$(git rev-parse HEAD)")"
+check "the release gate refuses a base line naming a tag the repository does not have, before the build" expect-fail "$CO" release "$R" HEAD
+check "  … naming it" expect-ok out_has "UNKNOWN base controller-v9.9.9 "
+check "changes.py refuses it too" expect-fail "$CH" "$R" "$(release "$(git rev-parse HEAD)")"
+check "  … for the line, not for a decision" expect-ok sh -c "grep -qF '1 base line(s) in distribution/release/compat-reviewed naming an unknown tag' '$T/last' &&
+  ! grep -qF 'without an upgrade decision' '$T/last'"
 git checkout -q update/v1.0.2
 
 # the same in a fresh clone after main was replaced: the listed commit is fetched by its hash
