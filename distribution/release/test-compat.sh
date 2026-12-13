@@ -7,7 +7,10 @@
 #   - release: since the latest published ancestor release (a behaviour change without a decision fails, and
 #     changes.py fails with it), and after a rebase onto a new upstream tag: a patch carried over needs nothing
 #     new, a new patch and the base itself need a decision; with them, changes.py names the rebase, lists only
-#     the new patches, takes the security ids of the upstream commits and the base's note, and the notes say so.
+#     the new patches, takes the security ids of the upstream commits and the base's note, and the notes say so;
+#   - after a chart-only release across a base update: the next build's gate checks the commits since the build
+#     whose images it shipped too (a decision dropped since fails), and changes.py takes their notes, a
+#     compat-reviewed line by the old hash across the rewrite among them.
 #
 #   distribution/release/test-compat.sh          needs git, python3; nothing outside a temporary directory
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
@@ -39,20 +42,22 @@ commit() { # PATH MESSAGE [TRAILER]: change PATH and commit
   if [ -n "${3:-}" ]; then git commit -qm "$2" -m "$3"; else git commit -qm "$2"; fi
   git rev-parse HEAD
 }
-record() { # COMMIT -> a build record file
+# shellcheck disable=SC2317  # called through command substitution
+digest() { python3 -I -c 'import hashlib, sys; print("sha256:" + hashlib.sha256(sys.argv[1].encode()).hexdigest())' "$1"; }
+record() { # COMMIT [KIND [INDEX_DIGEST]] -> a release record file (a build's image digest is its own: "COMMIT build")
   local f; f="$(mktemp -p "$T" rec-XXXXXX.json)"
-  python3 -I - "$1" > "$f" <<'PY'
+  python3 -I - "$1" "${2:-build}" "${3:-$(digest "$1 ${2:-build}")}" > "$f" <<'PY'
 import json, sys
 d = "sha256:" + "a" * 64
-print(json.dumps({"kind": "build", "source_commit": sys.argv[1], "controller_version": "v1.0.0",
-                  "index_digest": d, "platform_digests": {"amd64": d, "arm64": d}, "chart_input_hash": "0123abcd",
+print(json.dumps({"kind": sys.argv[2], "source_commit": sys.argv[1], "controller_version": "v1.0.0",
+                  "index_digest": sys.argv[3], "platform_digests": {"amd64": d, "arm64": d}, "chart_input_hash": "0123abcd",
                   "certgen": {"index_digest": d, "published_by_this_release": False},
                   "gate_run_url": "https://github.com/example/runs/1", "gate_attestation_digest": d}))
 PY
   echo "$f"
 }
-release() { # COMMIT [publish]: reserve the next N (and publish it); prints N
-  local n; n="$("$REV" reserve "$R" "$1" "$(record "$1")")"
+release() { # COMMIT [publish [KIND [INDEX_DIGEST]]]: reserve the next N (and publish it); prints N
+  local n; n="$("$REV" reserve "$R" "$1" "$(record "$1" "${3:-}" "${4:-}")")"
   [ "${2:-}" != publish ] || "$REV" published "$R" "$n" >/dev/null
   echo "$n"
 }
@@ -297,6 +302,37 @@ check "after a base update, a reapply of a rewritten listed commit needs its own
 check "  … the release after $RW" expect-fail "$CO" release "$R" HEAD
 check "  … the reapply listed, since that release, not rebased" expect-ok sh -c "
   grep -qF 'Reapply \"fix(controller): merged after 16\"' '$T/last' && grep -qF 'since release $RW ' '$T/last' && ! grep -qF rebased '$T/last'"
+
+# ---- a chart-only release across a base update, then a build: the commits since the build whose images the
+# chart-only release shipped ($RW's) cross the rewrite; x's decision is a compat-reviewed line by its old hash
+RWS="$("$REV" record "$R" "$RW" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["source_commit"])')"
+git checkout -q -b co "$RWS"
+X="$(commit internal/cox.go "fix(controller): x after $RW")"
+printf '%s the x setting is now on\n' "$X" >> distribution/release/compat-reviewed; git commit -qam "x decided"
+git checkout -q --detach controller-v1.0.2; commit upstream/u3.txt "upstream 1.0.3" >/dev/null; git tag controller-v1.0.3
+git checkout -q -b co-rebased controller-v1.0.3
+for c in $(git rev-list --reverse --no-merges controller-v1.0.2..co); do git cherry-pick "$c" >/dev/null; done
+printf 'base controller-v1.0.3 none\n' >> distribution/release/compat-reviewed; git commit -qam "the 1.0.3 base decided"
+commit charts/ingress-nginx/values.yaml "feat(chart): a value after the base update" "Xbp-Compat: none" >/dev/null
+git push -q "$R" co-rebased
+check "a chart-only release across the base update: the gate passes (x's line follows the rewrite)" expect-ok "$CO" release "$R" HEAD
+CO1="$(release "$(git rev-parse HEAD)" publish chart-only "$(digest "$RWS build")")"
+check "  … changes.py: $RW's images, the chart commit only, not x" expect-ok sh -c "'$CH' '$R' '$CO1' > '$T/cco.json' &&
+  python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); sys.exit(0 if d[\"images\"][\"of\"][\"n\"] == $RW and d[\"commits\"] == 1 and d[\"upgrade_notes\"] == [] else 1)' '$T/cco.json'"
+LATE="$(commit internal/late.go "fix(controller): late" "Xbp-Compat: none")"; git push -q "$R" co-rebased
+check "the next build: its gate checks the commits since $RW's build too, and passes" expect-ok "$CO" release "$R" HEAD
+check "  … naming them" expect-ok out_has "since release $RW, whose images release $CO1 shipped"
+# a decision dropped after the chart-only release: the next build's gate names the commit
+git checkout -q -b co-dropped
+grep -v "^$X " distribution/release/compat-reviewed > "$T/cr"; cp "$T/cr" distribution/release/compat-reviewed
+git commit -qam "x's line dropped"; git push -q "$R" co-dropped
+check "x's line dropped after the chart-only release: the next build's gate fails" expect-fail "$CO" release "$R" HEAD
+check "  … naming x" expect-ok out_has "fix(controller): x after $RW"
+git checkout -q co-rebased
+NB="$(release "$LATE" publish)"
+"$CH" "$R" "$NB" > "$T/cnb.json"
+check "  … changes.py of that build: x's note by the old hash, across the rewrite" expect-ok jqe "$T/cnb.json" "(
+  d['images']['since']['n'] == $RW and [u['note'] for u in d['upgrade_notes']] == ['the x setting is now on'])"
 
 # ---- this repository: every behaviour change since its latest release has a decision (the PR check)
 check "this repository's compat-reviewed parses" expect-ok python3 -I -c "

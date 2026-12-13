@@ -13,8 +13,8 @@ digests as pkg:oci purls. The statements:
     justifications (an accepted finding without one is refused), the reason as impact statement and the
     project as subcomponent (pkg:github/<repository>);
   - fixed: the ids changes.py found fixed by the commits the release's images bring ("fixed": Xbp-Fixes:
-    trailers and distribution/vex/fixed-before-trailers; none in a chart-only release, whose images are an
-    earlier release's).
+    trailers and distribution/vex/fixed-before-trailers; in a chart-only release, whose images are an earlier
+    release's, only those of the commits that change nothing but the chart).
 
 The timestamp is SOURCE_DATE_EPOCH's, else now. Exit 0 ok, 1 an invalid input, 2 usage.
 """

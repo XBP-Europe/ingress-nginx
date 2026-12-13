@@ -30,7 +30,10 @@ The behaviour paths (BEHAVIOUR): the controller's code (internal/, cmd/, pkg/), 
                                     source commit is COMMIT or an ancestor; after a base update (none is), since
                                     the latest published release: the commits on top of COMMIT's upstream base
                                     that are not on top of that release's base (same author, date and subject,
-                                    or the same patch), plus the base itself when it changed
+                                    or the same patch), plus the base itself when it changed; after a
+                                    chart-only release, also the commits since the build whose images it
+                                    shipped (the next build brings them: changes.py lists them), each range
+                                    matched as a rewrite when it crosses one
 
 Exit 0 nothing missing, 1 some decisions missing (listed on stderr) or an error, 2 usage.
 """
@@ -245,6 +248,23 @@ def published_records(remote, below=None):
     return out
 
 
+def image_build(n, record, releases):
+    """(M, source commit) of the build that made the controller image of release n (record): n itself for a
+    build; a refresh's is the build it refreshes (refresh_of), a chart-only release's that of the release whose
+    images it ships (index_digest), back to a build through the published releases below n (releases: [(M,
+    record)], highest first). None when none of them has that image."""
+    for _ in range(len(releases) + 1):
+        kind = record.get("kind", "build")
+        if kind == "build":
+            return n, record["source_commit"]
+        digest = record.get("refresh_of") if kind == "refresh" else record.get("index_digest")
+        n, record = next(((m, r) for m, r in releases if m < n and r.get("kind") != "chart-only"
+                          and r.get("index_digest") == digest), (None, None))
+        if record is None:
+            return None
+    return None
+
+
 def previous_release(releases, src):
     """The release src is compared with: the highest whose source is src or an ancestor; else (a base update)
     the highest of all; None for the first release. {"n", "source_commit", "rebased"}."""
@@ -289,13 +309,22 @@ def main(argv):
                   f"{undecided(miss)} without an upgrade decision{unknown(miss)}")
         elif len(argv) == 4 and argv[1] == "release":
             remote, src = argv[2], git("rev-parse", argv[3] + "^{commit}").strip()
-            prev = previous_release(published(remote), src)
+            releases = published_records(remote)
+            prev = previous_release([(m, r["source_commit"]) for m, r in releases], src)
             if prev is None:
                 print("no published release: nothing to compare with")
                 return 0
             commits, rebase = range_commits(prev["source_commit"], src)
             miss = missing(commits, load_reviewed(src, remote, rewritten(prev["source_commit"], src)), rebase)
             how = f", rebased from {rebase['from']} onto {rebase['to']}" if rebase else ""
+            # a chart-only release shipped an earlier build's images: a build of COMMIT brings the commits since
+            # that build too (a chart-only release of COMMIT checks them again: they were checked before)
+            since, extra = image_build(prev["n"], dict(releases)[prev["n"]], releases), []
+            if since and since[1] != prev["source_commit"]:
+                extra = [c for c in range_commits(since[1], src)[0] if c not in set(commits)]
+                miss += [x for x in missing(extra, load_reviewed(src, remote, rewritten(since[1], src)))
+                         if "commit" in x]
+                how += f"; and {len(extra)} since release {since[0]}, whose images release {prev['n']} shipped"
             print(f"since release {prev['n']} ({prev['source_commit'][:12]}{how}): {len(commits)} commits, "
                   f"{undecided(miss)} without an upgrade decision{unknown(miss)}")
         else:

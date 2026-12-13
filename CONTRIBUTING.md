@@ -27,8 +27,9 @@ name the commit's author (name and email). A check on every pull request enforce
   or GHSA ids a fix addresses in the message: the notes list them under "Security fixes". The ids it fixes go
   into an `Xbp-Fixes:` trailer as well: the release's OpenVEX document says "fixed" for those only (an id the
   message only cites, such as another project's CVE of the same kind, is not a fix of ours). A chart-only
-  release ships an earlier build's images: its notes list only the commits that change the chart, it fixes
-  nothing, and the next build lists the other commits since that build, with their ids and fixes.
+  release ships an earlier build's images: its notes list only the commits that change the chart (the ids and
+  fixes of those that change nothing else), and the next build lists the other commits since that build, with
+  their ids and fixes.
 - Fill in the pull request template.
 - Workflow runs of first-time contributors start after a maintainer approves them.
 
