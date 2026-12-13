@@ -44,6 +44,11 @@ w y.yml '{"jobs": {"j": {"permissions": {"packages": "write"}}}}'
 case_ "  … and without them, what the nested workflow asks for (it inherits the caller's token)" expect-fail \
   "a.yml job c: calls x.yml, whose jobs ask for 'packages: write', but it grants 'packages: read'"
 
+w a.yml '{"permissions": {}, "jobs": {"c": {"uses": "./.github/workflows/b.yml", "permissions": {"contents": "read"}}}}'
+w b.yml '{"permissions": {"contents": "write"}, "jobs": {"x": {"permissions": {"contents": "read"}}}}'
+case_ "the callee's top-level permissions count, also when every job declares its own" expect-fail \
+  "a.yml job c: calls b.yml, whose jobs ask for 'contents: write', but it grants 'contents: read'"
+
 w a.yaml '{"permissions": {}, "jobs": {"c": {"uses": "./.github/workflows/b.yaml", "permissions": {}}}}'
 w b.yaml '{"jobs": {"x": {"permissions": {"issues": "write"}}}}'
 case_ "workflows saved as .yaml are checked" expect-fail "a.yaml job c: calls b.yaml, whose jobs ask for 'issues: write'"
