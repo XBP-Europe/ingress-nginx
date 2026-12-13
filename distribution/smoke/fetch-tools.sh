@@ -23,7 +23,7 @@ KIND_VERSION=v0.33.0
 # renovate: datasource=github-releases depName=kubernetes/kubernetes
 KUBECTL_VERSION=v1.35.9
 # renovate: datasource=github-releases depName=helm/helm
-HELM_VERSION=v3.22.1
+HELM_VERSION=v3.22.2
 # the projects' own checksum files (kind's also GitHub's asset digests), per architecture
 case "$(uname -m)" in
   x86_64)
