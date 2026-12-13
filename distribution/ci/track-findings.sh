@@ -9,6 +9,8 @@
 # A finding is the pair of a section's name and a line in it: a maintained line (the heading's branches, each
 # its own, without the commit), a published image (its tag, without the digest), the release numbers or code
 # scanning; so a branch catching up with another changes nothing, a finding on one more branch or image does.
+# A published image's source findings count without their "source <commit>: " (a new build of a version, the
+# same finding). The body is read without carriage returns (an edit in the web UI saves CRLF).
 # - no findings and an open issue: comment and close it.
 #
 #   GH_TOKEN=… distribution/ci/track-findings.sh FINDINGS     in a job with `issues: write`
@@ -54,12 +56,12 @@ pairs() { # findings Markdown -> "section<TAB>finding", sorted, each once
   awk '
     BEGIN { n = 1; names[1] = "" }
     /^### / { h = substr($0, 5); sub(/ \(.*\)$/, "", h); n = split(h, names, ", "); next }
-    /^- / { for (i = 1; i <= n; i++) print names[i] "\t" substr($0, 3) }
+    /^- / { f = substr($0, 3); sub(/^source [0-9a-f]+: /, "", f); for (i = 1; i <= n; i++) print names[i] "\t" f }
   ' | sort -u
 }
 show() { awk -F'\t' '{ print "- " ($1 == "" ? "" : $1 ": ") $2 }'; }
 gh issue view "$number" -R "$repo" --json body,labels > "$T/issue.json"
-jq -r .body "$T/issue.json" | sed -n '/^<!-- findings -->$/,/^<!-- \/findings -->$/p' | sed '1d;$d' > "$T/list"
+jq -r .body "$T/issue.json" | tr -d '\r' | sed -n '/^<!-- findings -->$/,/^<!-- \/findings -->$/p' | sed '1d;$d' > "$T/list"
 pairs < "$T/list" > "$T/old"
 pairs < "$F" > "$T/new"
 if cmp -s "$T/old" "$T/new"; then
