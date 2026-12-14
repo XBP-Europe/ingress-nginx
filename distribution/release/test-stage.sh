@@ -28,7 +28,7 @@
    # script made it execute shifted code
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REGISTRY_IMAGE=registry:3.1.3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
+REGISTRY_IMAGE=registry:3.1.4@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2
 WORK="$HERE/work"; mkdir -p "$WORK"
 LOG="$WORK/test-stage-$(date -u +%Y%m%dT%H%M%S).log"
 "$HERE/../registry/fetch-tools.sh" "$WORK/bin" >/dev/null
