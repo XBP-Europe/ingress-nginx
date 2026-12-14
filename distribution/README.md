@@ -137,8 +137,8 @@ platform probe and the e2e cluster's containerd use the mirror too; Trivy comes 
 Aqua's copy with its signature.
 
 **Dependency updates:** Renovate (the Mend Renovate app, configured in
-[`.github/renovate.json`](../.github/renovate.json)) opens pull requests on Mondays for what this repository
-pins itself: the GitHub Actions, the images and tools of `distribution/`, and the Alpine and distroless bases
+[`.github/renovate.json`](../.github/renovate.json)) opens pull requests on Mondays, for releases at least five days
+old, for what this repository pins itself: the GitHub Actions, the images and tools of `distribution/`, and the Alpine and distroless bases
 of the nginx and certgen builds. New majors, and Alpine or Go minors, wait for approval on its dependency
 dashboard. A tool that a `fetch-tools.sh` downloads needs its sha256 lines updated from the project's own
 checksum file in the same pull request; until then the download is refused. The controller's Go modules come
