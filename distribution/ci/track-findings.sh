@@ -85,12 +85,21 @@ cut -f1-3 "$T/old" | sort > "$T/old.k"
 cut -f1-3 "$T/new" | sort > "$T/new.k"
 comm -13 "$T/old.k" "$T/new.k" > "$T/added"
 comm -23 "$T/old.k" "$T/new.k" > "$T/removed"
+# code-scanning alerts under new numbers: their lines changed, their keys did not (those that are new or gone
+# are named as such)
+cut -f1,4 "$T/old" | sort > "$T/old.p"
+cut -f1,4 "$T/new" | sort > "$T/new.p"
+pick "$T/added" "$T/new" | sort > "$T/new.shown"
+pick "$T/removed" "$T/old" | sort > "$T/gone.shown"
+comm -13 "$T/old.p" "$T/new.p" | awk -F'\t' '$1 == "Code scanning"' | sort | comm -23 - "$T/new.shown" > "$T/now"
+comm -23 "$T/old.p" "$T/new.p" | awk -F'\t' '$1 == "Code scanning"' | sort | comm -23 - "$T/gone.shown" > "$T/before"
+renumbered() {
+  echo "Code-scanning alerts under new numbers, of the same rules in the same files (an edit of a file closes its alerts and opens them again; a new alert that replaced a fixed one of the same rule in the same file reads the same, so look at them):"
+  printf '\nNow:\n'; show < "$T/now"
+  printf '\nBefore:\n'; show < "$T/before"
+}
 if [ ! -s "$T/added" ] && [ ! -s "$T/removed" ]; then
   if [ "$(cat "$T/list")" = "$findings" ]; then echo "#$number lists the same findings: nothing to do"; exit 0; fi
-  cut -f1,4 "$T/old" | sort > "$T/old.p"
-  cut -f1,4 "$T/new" | sort > "$T/new.p"
-  comm -13 "$T/old.p" "$T/new.p" | awk -F'\t' '$1 == "Code scanning"' > "$T/now"
-  comm -23 "$T/old.p" "$T/new.p" | awk -F'\t' '$1 == "Code scanning"' > "$T/before"
   if [ ! -s "$T/now" ]; then
     echo "#$number lists the same findings, under other headings: replacing its list (no comment, label kept)"
     dry && exit 0
@@ -98,11 +107,7 @@ if [ ! -s "$T/added" ] && [ ! -s "$T/removed" ]; then
     gh issue edit "$number" -R "$repo" --body-file "$T/body"
     exit 0
   fi
-  {
-    echo "The same findings, code-scanning alerts under new numbers ([run $GITHUB_RUN_ID]($url)): of the same rules in the same files, as an edit of a file closes its alerts and opens them again. A new alert that replaced a fixed one of the same rule in the same file reads the same; the label stays."
-    printf '\nNow:\n'; show < "$T/now"
-    printf '\nBefore:\n'; show < "$T/before"
-  } > "$T/comment"
+  { echo "The same findings ([run $GITHUB_RUN_ID]($url)); the label stays."; echo; renumbered; } > "$T/comment"
   echo "#$number: code-scanning alerts under new numbers: replacing its list, commenting (label kept)"; cat "$T/comment"
   dry && exit 0
   body > "$T/body"
@@ -112,8 +117,9 @@ if [ ! -s "$T/added" ] && [ ! -s "$T/removed" ]; then
 fi
 {
   echo "The findings changed ([run $GITHUB_RUN_ID]($url))."
-  if [ -s "$T/added" ]; then printf '\nNew:\n'; pick "$T/added" "$T/new" | show; fi
-  if [ -s "$T/removed" ]; then printf '\nGone:\n'; pick "$T/removed" "$T/old" | show; fi
+  if [ -s "$T/added" ]; then printf '\nNew:\n'; show < "$T/new.shown"; fi
+  if [ -s "$T/removed" ]; then printf '\nGone:\n'; show < "$T/gone.shown"; fi
+  if [ -s "$T/now" ]; then echo; renumbered; fi
 } > "$T/comment"
 new="$(cat "$T/added")"
 echo "#$number: findings changed$([ -n "$new" ] || echo " (only gone: the label stays)")"; cat "$T/comment"
