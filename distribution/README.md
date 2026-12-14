@@ -106,6 +106,7 @@ Each script's header has its options; results go to the script's `work/` directo
 | `check-updates.sh` | newer releases and known vulnerabilities of everything the commit pins | network |
 | `release/test-revision.sh` | revision numbers against a throwaway remote: the floor, concurrent reservations, records the release refuses, abandoning | git |
 | `ci/test-watchdog.sh` | the watchdog against a stub GitHub API and a throwaway remote: in order, and each kind of miss | git |
+| `ci/test-track-findings.sh` | the daily check's tracking issue against a stub gh: what is new (the label `acknowledged` dropped), only gone or the same findings read differently (a branch's commit, code-scanning alerts under new numbers) | jq |
 | `refresh/test-guard.sh` | the refresh guard on real refreshes of pinned Alpine baselines: the normal ones and a GeoIP-only one pass or go to manual review, each bad candidate of plan §9.5 fails at its step (downloads Alpine packages) | Docker |
 | `refresh/test-detect.sh` | the weekly refresh's detection (`detect.sh`) and decision (`decide.sh`) against a stub docker and crane: a failed simulation fails, an update on one architecture only waits until every architecture can be refreshed | jq |
 | `release/test-chart.sh` | the release chart against a local registry: version, pinned images, the render check against the dev chart, ordering, push by digest, the chart attestation, and their refusals | Docker |
