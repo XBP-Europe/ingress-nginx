@@ -31,7 +31,7 @@ COMMIT_REV=HEAD
 # The newer of the CRS release's go-ftw (v4.31.0's test.yml: 2.3.0) and CRS main's: since 2.6.0 go-ftw fails on a
 # test file it cannot parse instead of skipping it (CRS #4885), and the run below also checks the test count.
 # renovate: datasource=github-releases depName=coreruleset/go-ftw
-FTW_VERSION=v2.7.0
+FTW_VERSION=v2.8.0
 FTW_SHA256=c2dfdbe87b3aa6d939a8718c7630deeee6b437b442acd82b4b5b2421fdaacbe8   # ftw_2.7.0_linux_amd64.tar.gz (the release's ftw-checksums.txt)
 ALBEDO=ghcr.io/coreruleset/albedo:0.3.0@sha256:843ed01d28f48b594dcc0278ea9403175a0bf40ec065432040b796f589e89507
 # only runs the static ftw binary in the nginx container's network namespace
