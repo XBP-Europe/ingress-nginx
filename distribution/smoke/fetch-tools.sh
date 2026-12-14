@@ -30,12 +30,12 @@ case "$(uname -m)" in
     A=amd64
     KIND_SHA=aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
     KUBECTL_SHA=8f92535a14b567adbda5b48f8192105ad42f53027d9b5f9edb869451809917e6
-    HELM_SHA=ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd ;;
+    HELM_SHA=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 ;;
   aarch64 | arm64)
     A=arm64
     KIND_SHA=20022bee6cfcd5086cb7234d218e3454e6090022f2a8f55d1fa7fcf42c3867a2
     KUBECTL_SHA=5b00a68918f73c03b370264504ba5d378b39493d3267130b69f29cab0e019569
-    HELM_SHA=1206981b10ab2ec836a94c9b9041712baf465d58bf89841d57366d4e04c80e7d ;;
+    HELM_SHA=4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637 ;;
   *) echo "no pinned tools for $(uname -m)" >&2; exit 1 ;;
 esac
 fetch kind    "https://github.com/kubernetes-sigs/kind/releases/download/$KIND_VERSION/kind-linux-$A" "$KIND_SHA"
