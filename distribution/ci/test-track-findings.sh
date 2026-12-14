@@ -3,7 +3,8 @@
 # fixture, every write recorded):
 #   - no findings: nothing without an issue, the issue closed with one; findings without an issue: one opened;
 #   - the same findings: no write; read differently (a branch's commit, a published image's source commit,
-#     code-scanning alerts under new numbers, CRLF from the web UI): the list replaced, no comment, label kept;
+#     CRLF from the web UI): the list replaced, no comment, label kept; code-scanning alerts under new numbers:
+#     the list replaced and a comment naming the alerts now and before, label kept;
 #   - a new finding (a line, one more branch, one more alert of a rule in a file, an alert of another rule):
 #     list, comment naming it, label dropped (and not dropped when it is not there); only gone: list and
 #     comment, label kept;
@@ -78,6 +79,9 @@ check() { # NAME WRITES COMMENT_GREP|- [ROUND...] (env from CHECK_ENV): the writ
 absent() { # ERE NAME: the last check's comment has no line matching ERE
   if grep -qE -- "$1" "$FIX/comment"; then fail=$((fail + 1)); echo "FAIL: $2"; else pass=$((pass + 1)); echo "ok:   $2"; fi
 }
+named() { # ERE NAME: the last check's comment has a line matching ERE
+  if grep -qE -- "$1" "$FIX/comment"; then pass=$((pass + 1)); echo "ok:   $2"; else fail=$((fail + 1)); echo "FAIL: $2"; fi
+}
 nocomment() { # NAME: the last check wrote no comment
   if [ -f "$FIX/comment" ]; then fail=$((fail + 1)); echo "FAIL: $1"; else pass=$((pass + 1)); echo "ok:   $1"; fi
 }
@@ -87,10 +91,14 @@ issue 80 yes no;                 check "no findings, an open issue: closed" "clo
 issue - no no;                   check "findings, no issue: opened" "create" - base
 issue 80 yes no base;            check "the same findings: nothing" "" - base
 issue 80 yes no base;            check "a branch at another commit: list only" "body" - moved
+nocomment                                 "a branch at another commit: no comment"
 issue 80 yes no base;            check "a published image rebuilt from another commit: list only" "body" - rebuilt
-issue 80 yes no base;            check "alerts under new numbers: list only, label kept" "body" - renumbered
-nocomment                                 "alerts under new numbers: no comment"
-issue 80 yes no renumbered;      check "alerts back under the old numbers: list only" "body" - base
+issue 80 yes no base;            check "alerts under new numbers: list and comment, label kept" "body,comment" '^Now:$' renumbered
+absent '^New:$' "alerts under new numbers: nothing called new"
+named '^- Code scanning: \[#48\]' "the comment names the new number #48"
+named '^- Code scanning: \[#4\]' "the comment names the old number #4"
+absent '#5\]' "the comment leaves out the unchanged alert #5"
+issue 80 yes no renumbered;      check "alerts back under the old numbers: list and comment" "body,comment" '^Before:$' base
 issue 80 yes yes base;           check "a body saved with CRLF: nothing" "" - base
 issue 80 yes no base;            check "a new line: label dropped" "body,comment,unlabel" '^New:$' line
 issue 80 no no base;             check "a new line, issue not acknowledged: no unlabel" "body,comment" '^- main: nginx 1.31.12' line
