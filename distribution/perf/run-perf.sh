@@ -36,7 +36,7 @@ CHART="${CHART:-}"
 COMMIT_REV="${COMMIT:-HEAD}"
 INPUTS="${INPUTS:-$ROOT/smoke/inputs}"
 BACKEND_IMAGE=nginx:1.30-alpine
-FORTIO_PIN=fortio/fortio:1.75.3@sha256:942c86131c24ee9bd4a7754610be417ac1b9fe2f11d1860620a9f6932ceb712f
+FORTIO_PIN=fortio/fortio:1.77.0@sha256:516a4d9369652532ce85c1a7bb7893478fb8deb8f984df01d0a7cd7bcc3afeec
 FORTIO="${FORTIO_PIN%@*}"   # loaded into kind under its tag (imagePullPolicy Never), checked against the pin
 HOST=app.example.test
 RELOADS="${RELOADS:-5}"; PLAIN="${PLAIN:-29}"; DURATION="${DURATION:-20s}"; CONC="${CONC:-16}"; QPS_FIXED="${QPS_FIXED:-200}"
