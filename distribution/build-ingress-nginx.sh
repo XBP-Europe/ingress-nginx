@@ -98,7 +98,7 @@ SNAPSHOT_CHECK=1
 TRIVY_IMAGE=ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
 # Call-graph check of the controller's Go code (golang.org/x/vuln, pinned module version).
 # renovate: datasource=go depName=golang.org/x/vuln
-GOVULNCHECK_VERSION=v1.10.0
+GOVULNCHECK_VERSION=v1.11.0
 
 while [ $# -gt 0 ]; do
   case "$1" in
