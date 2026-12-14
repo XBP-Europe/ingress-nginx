@@ -6,8 +6,8 @@
 #     CRLF from the web UI): the list replaced, no comment, label kept; code-scanning alerts under new numbers:
 #     the list replaced and a comment naming the alerts now and before, label kept;
 #   - a new finding (a line, one more branch, one more alert of a rule in a file, an alert of another rule):
-#     list, comment naming it, label dropped (and not dropped when it is not there); only gone: list and
-#     comment, label kept;
+#     list, comment naming it, label dropped (and not dropped when it is not there); alerts renumbered the
+#     same day are named under new numbers, not as new; only gone: list and comment, label kept;
 #   - DRY_RUN writes nothing.
 #
 #   distribution/ci/test-track-findings.sh
@@ -82,6 +82,10 @@ absent() { # ERE NAME: the last check's comment has no line matching ERE
 named() { # ERE NAME: the last check's comment has a line matching ERE
   if grep -qE -- "$1" "$FIX/comment"; then pass=$((pass + 1)); echo "ok:   $2"; else fail=$((fail + 1)); echo "FAIL: $2"; fi
 }
+in_new() { # ERE NAME: the last check's comment lists no line matching ERE under "New:"
+  if awk '$0 == "New:" { f = 1; next } /^$/ { f = 0 } f' "$FIX/comment" | grep -qE -- "$1"; then
+    fail=$((fail + 1)); echo "FAIL: $2"; else pass=$((pass + 1)); echo "ok:   $2"; fi
+}
 nocomment() { # NAME: the last check wrote no comment
   if [ -f "$FIX/comment" ]; then fail=$((fail + 1)); echo "FAIL: $1"; else pass=$((pass + 1)); echo "ok:   $1"; fi
 }
@@ -107,7 +111,12 @@ absent '^- main: nginx' "only the branch's finding is new"
 issue 80 yes no base;            check "one more alert of a rule in a file: new, the new alert named" "body,comment,unlabel" '^- Code scanning: \[#50\]' second
 absent '#4\]' "the comment names only the new alert"
 issue 80 yes no base;            check "renumbered plus one more alert: only that one is new" "body,comment,unlabel" '^- Code scanning: \[#50\]' renumbered second
-absent '#(3|4|48|49)\]' "renumbered alerts are not in the comment"
+in_new '#(48|49)\]' "renumbered alerts are not called new"
+named 'under new numbers' "renumbered alerts named as such beside the new one"
+issue 80 yes no base;            check "renumbered plus another new finding: both in the comment" "body,comment,unlabel" '^- main: nginx 1.31.12' renumbered line
+named '^- Code scanning: \[#48\]' "the renumbered alert #48 named beside the new finding"
+named '^- Code scanning: \[#3\]' "its number before (#3) named too"
+in_new 'Code scanning' "no code-scanning alert called new"
 issue 80 yes no base;            check "an alert of another rule: new" "body,comment,unlabel" 'unpinned-uses' otherrule
 issue 80 yes no base;            check "an alert gone: comment, label kept" "body,comment" '^Gone:$' gone
 issue 80 yes no base second;     check "one of two alerts of a rule gone (renumbered): comment, label kept" "body,comment" '^Gone:$' renumbered
