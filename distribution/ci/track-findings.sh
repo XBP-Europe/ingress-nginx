@@ -6,12 +6,15 @@
 #   when one is new, drop the label `acknowledged`, so that the watchdog (the private ghcr.io pipeline) alerts on
 #   the new ones (findings that are only gone, fixed or dismissed, leave nothing new to assess: the label stays);
 # - the same findings: nothing (no daily comment), or only the list replaced when it reads differently (a
-#   branch at another commit, two branches now at one commit).
+#   branch at another commit, two branches now at one commit, code-scanning alerts under new numbers).
 # A finding is the pair of a section's name and a line in it: a maintained line (the heading's branches, each
 # its own, without the commit), a published image (its tag, without the digest), the release numbers or code
 # scanning; so a branch catching up with another changes nothing, a finding on one more branch or image does.
 # A published image's source findings count without their "source <commit>: " (a new build of a version, the
-# same finding). The body is read without carriage returns (an edit in the web UI saves CRLF).
+# same finding). A code-scanning alert counts as the kth alert of its rule in its file, by alert number, not as
+# that number: an edit of the file can close an alert and open the same one under a new number (zizmor's), and
+# that is nothing new to assess, while one more alert of a rule in a file is. The body is read without carriage
+# returns (an edit in the web UI saves CRLF).
 # - no findings and an open issue: comment and close it.
 #
 #   GH_TOKEN=… distribution/ci/track-findings.sh FINDINGS     in a job with `issues: write`
@@ -60,14 +63,28 @@ pairs() { # findings Markdown -> "section<TAB>finding", sorted, each once
     /^- / { f = substr($0, 3); sub(/^source [0-9a-f]+: /, "", f); for (i = 1; i <= n; i++) print names[i] "\t" f }
   ' | sort -u
 }
+ids() { # pairs -> "section<TAB>finding without its alert number<TAB>k<TAB>pair's finding", k counting the pairs
+  # of one section and finding, code-scanning alerts in the order of their numbers (a new alert has a higher one)
+  awk -F'\t' '{ f = $2; n = 0
+      if ($1 == "Code scanning" && match(f, /^\[#[0-9]+\]\([^)]*\) /)) { n = substr(f, 3, index(f, "]") - 3); f = substr(f, RLENGTH + 1) }
+      print $1 "\t" f "\t" n "\t" $2 }' | sort -t "$(printf '\t')" -k1,2 -k3,3n |
+    awk -F'\t' '{ k = $1 "\t" $2; print k "\t" (++c[k]) "\t" $4 }'
+}
 show() { awk -F'\t' '{ print "- " ($1 == "" ? "" : $1 ": ") $2 }'; }
+pick() { # KEYS IDS: the pairs of IDS whose first three fields are one of KEYS
+  awk -F'\t' 'NR == FNR { k[$0]; next } ($1 FS $2 FS $3) in k { print $1 "\t" $4 }' "$1" "$2"
+}
 gh issue view "$number" -R "$repo" --json body,labels > "$T/issue.json"
 jq -r .body "$T/issue.json" | tr -d '\r' | sed -n '/^<!-- findings -->$/,/^<!-- \/findings -->$/p' | sed '1d;$d' > "$T/list"
-pairs < "$T/list" > "$T/old"
-pairs < "$F" > "$T/new"
-if cmp -s "$T/old" "$T/new"; then
+pairs < "$T/list" | ids > "$T/old"
+pairs < "$F" | ids > "$T/new"
+cut -f1-3 "$T/old" | sort > "$T/old.k"
+cut -f1-3 "$T/new" | sort > "$T/new.k"
+comm -13 "$T/old.k" "$T/new.k" > "$T/added"
+comm -23 "$T/old.k" "$T/new.k" > "$T/removed"
+if [ ! -s "$T/added" ] && [ ! -s "$T/removed" ]; then
   if [ "$(cat "$T/list")" = "$findings" ]; then echo "#$number lists the same findings: nothing to do"; exit 0; fi
-  echo "#$number lists the same findings, under other headings: replacing its list (no comment, label kept)"
+  echo "#$number lists the same findings, read differently: replacing its list (no comment, label kept)"
   dry && exit 0
   body > "$T/body"
   gh issue edit "$number" -R "$repo" --body-file "$T/body"
@@ -75,10 +92,10 @@ if cmp -s "$T/old" "$T/new"; then
 fi
 {
   echo "The findings changed ([run $GITHUB_RUN_ID]($url))."
-  if comm -13 "$T/old" "$T/new" | grep -q .; then printf '\nNew:\n'; comm -13 "$T/old" "$T/new" | show; fi
-  if comm -23 "$T/old" "$T/new" | grep -q .; then printf '\nGone:\n'; comm -23 "$T/old" "$T/new" | show; fi
+  if [ -s "$T/added" ]; then printf '\nNew:\n'; pick "$T/added" "$T/new" | show; fi
+  if [ -s "$T/removed" ]; then printf '\nGone:\n'; pick "$T/removed" "$T/old" | show; fi
 } > "$T/comment"
-new="$(comm -13 "$T/old" "$T/new")"
+new="$(cat "$T/added")"
 echo "#$number: findings changed$([ -n "$new" ] || echo " (only gone: the label stays)")"; cat "$T/comment"
 dry && exit 0
 body > "$T/body"

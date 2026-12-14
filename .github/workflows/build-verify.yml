@@ -93,6 +93,10 @@ jobs:
         # the issue a one-architecture wait opens, renames for the watchdog after a week and closes, against a stub gh
         if: ${{ !cancelled() }}
         run: distribution/ci/test-track-wait.sh
+      - name: findings tracking tests
+        # the daily check's tracking issue: what counts as new (drops `acknowledged`), gone or the same, against a stub gh
+        if: ${{ !cancelled() }}
+        run: distribution/ci/test-track-findings.sh
       - name: refresh detection tests
         # the weekly refresh's detection and decision (os-refresh.yml), against a stub docker and crane
         if: ${{ !cancelled() }}
