@@ -81,7 +81,7 @@ case_ "an image it renders but the record lacks fails" expect-fail "$CH" check-i
 case_ "an image the record has but the chart does not render fails" expect-fail "$CH" check-images "$REL" "$CTRL" "$CERT" "$P/other@$CG"
 "$REPO/distribution/chart/build-chart.sh" --out "$T/dev" --commit HEAD >> "$LOG" 2>&1
 case_ "it renders as the dev chart, but for version, appVersion and images" expect-ok "$CH" check-render "$T/dev/ingress-nginx" "$REL"
-cp -r "$REL" "$T/changed"; python3 -I -c 'import sys; p = sys.argv[1]; s = open(p).read(); a = "\n  replicaCount: 1\n"
+cp -R "$REL" "$T/changed"; python3 -I -c 'import sys; p = sys.argv[1]; s = open(p).read(); a = "\n  replicaCount: 1\n"
 assert a in s; open(p, "w").write(s.replace(a, "\n  replicaCount: 3\n", 1))' "$T/changed/values.yaml"
 case_ "a changed value renders differently" expect-fail "$CH" check-render "$T/dev/ingress-nginx" "$T/changed"
 

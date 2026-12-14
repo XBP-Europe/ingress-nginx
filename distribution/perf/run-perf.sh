@@ -76,7 +76,7 @@ nodes:
     kind: KubeletConfiguration
     localStorageCapacityIsolation: false
 EOF
-if ! "$KIND" get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
+if ! grep -qx "$CLUSTER" < <("$KIND" get clusters 2>/dev/null); then
   "$KIND" create cluster --name "$CLUSTER" --kubeconfig "$KCFG" --config "$OUT/kind-config.yaml" --wait 120s || exit 1
 fi
 "$KIND" export kubeconfig --name "$CLUSTER" --kubeconfig "$KCFG" >/dev/null
