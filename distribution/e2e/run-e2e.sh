@@ -41,7 +41,7 @@ REPO="$(git -C "$HERE" rev-parse --show-toplevel)"
 KIND="${KIND:-$HERE/../smoke/bin/kind}"
 KNOWN_FAILURES="${KNOWN_FAILURES-$HERE/known-failures.txt}"
 # Cleanup of the root-owned files the build container leaves in the staged copy.
-ALPINE=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+ALPINE=alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 CLUSTER=ingress-e2e
 COMMIT_REV=HEAD
 usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
