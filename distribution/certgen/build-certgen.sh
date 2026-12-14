@@ -122,7 +122,7 @@ print(f"Trivy: {n} findings", file=sys.stderr)' "$RD/trivy-report.json")"
 echo "no fixable HIGH/CRITICAL findings"
 reach="$(docker run --rm -v "$R:/src" -w /src -e GOTOOLCHAIN=local "golang:$GO_IMAGE_ARG" sh -c \
   "GOBIN=/tmp/b go install golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION >/dev/null 2>&1 && /tmp/b/govulncheck ." 2>&1 || true)"
-if echo "$reach" | grep -q 'No vulnerabilities found'; then
+if grep -q 'No vulnerabilities found' <<<"$reach"; then
   echo "govulncheck: no reachable vulnerabilities"
 else
   echo "$reach" | tail -15; die "govulncheck reports reachable vulnerabilities"

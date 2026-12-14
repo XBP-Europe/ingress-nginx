@@ -156,7 +156,7 @@ done
 bad=0; seen_ctrl=0; seen_cg=0
 for ref in "${ran[@]}" "${pulled[@]}"; do
   d="${ref##*@}"
-  if printf '%s\n' "${ALLOWED[@]}" | grep -qx "$d"; then
+  if grep -qx "$d" < <(printf '%s\n' "${ALLOWED[@]}"); then
     case "$ref" in "$PUBLIC/controller@"*) seen_ctrl=1 ;; "$PUBLIC/kube-webhook-certgen@"*) seen_cg=1 ;; esac
   else
     echo "not in the record: $ref" >&2; bad=1

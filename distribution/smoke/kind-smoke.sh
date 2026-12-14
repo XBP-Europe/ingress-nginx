@@ -43,6 +43,9 @@
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
    # script made it execute shifted code
 set -uo pipefail
+# grep -q at the end of a pipe exits at its first match, and the writer's SIGPIPE then fails the pipe under
+# pipefail (ShellCheck SC2337): has reads all of its input and only answers whether a line matched
+has() { grep "$@" >/dev/null; }
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 KIND="${KIND:-$HERE/bin/kind}"
@@ -92,7 +95,7 @@ PYV
 fi
 docker image inspect "$CERTGEN" >/dev/null 2>&1 || docker pull -q "$CERTGEN" >/dev/null || { echo "cannot pull $CERTGEN" >&2; exit 1; }
 if [ -n "$CERTGEN_DIGEST" ] && ! docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$CERTGEN" |
-    grep -qx "${CERTGEN%:*}@$CERTGEN_DIGEST"; then
+    has -x "${CERTGEN%:*}@$CERTGEN_DIGEST"; then
   echo "$CERTGEN is not $CERTGEN_DIGEST (the digest the chart's values pin)" >&2; exit 1
 fi
 
@@ -144,7 +147,7 @@ EOF
 # previous minor v1.36.4 with sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed (not
 # written as one reference here: Renovate would update this example to the default)
 NODE_IMAGE="${NODE_IMAGE:-kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
-if ! "$KIND" get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
+if ! "$KIND" get clusters 2>/dev/null | has -x "$CLUSTER"; then
   "$KIND" create cluster --name "$CLUSTER" --kubeconfig "$KCFG" --config "$WORK/kind-config.yaml" --image "$NODE_IMAGE" --wait 120s || exit 1
 fi
 "$KIND" export kubeconfig --name "$CLUSTER" --kubeconfig "$KCFG" >/dev/null
@@ -336,28 +339,28 @@ print(new[0] if new and not old else "")' "$IMAGE"; }
   fi
   H="$(hdr https://$HOST:$PF_HTTPS/portal/login.do)"
   st="$(echo "$H" | head -1)"
-  check "app page over HTTPS"               "$(echo "$st" | grep -q ' 200' && echo ok)" "$st"
-  check "HTTP/2 to the client"              "$(echo "$st" | grep -q '^HTTP/2' && echo ok)" "$(echo "$st" | cut -d' ' -f1)"
+  check "app page over HTTPS"               "$(echo "$st" | has ' 200' && echo ok)" "$st"
+  check "HTTP/2 to the client"              "$(echo "$st" | has '^HTTP/2' && echo ok)" "$(echo "$st" | cut -d' ' -f1)"
   # TLS 1.3 key exchange: OpenSSL >= 3.5 offers the hybrid post-quantum group X25519MLKEM768 first and nginx's
   # ssl_ecdh_curve "auto" (no ssl-ecdh-curve in the ConfigMap) keeps it — current clients negotiate it,
   # and a consumer naming it in ssl-ecdh-curve needs it in the image. Client: the image's own openssl, in the pod.
   pq="$(k -n ingress-nginx exec "$CPOD" -c controller -- sh -c "openssl s_client -connect 127.0.0.1:443 -servername $HOST -groups X25519MLKEM768 -brief </dev/null 2>&1" | sed -n 's/^Negotiated TLS1.3 group: //p')"
   check "TLS 1.3 hybrid post-quantum key exchange" "$([ "$pq" = X25519MLKEM768 ] && echo ok)" "${pq:-none} (client offers only X25519MLKEM768)"
   for h in 'referrer-policy: no-referrer' 'x-content-type-options: nosniff' 'x-xss-protection: 0' 'strict-transport-security: max-age=31536000'; do
-    check "header ${h%%:*}"                 "$(echo "$H" | grep -qi "^$h" && echo ok)" "$(echo "$H" | grep -i "^${h%%:*}:" | head -1)"
+    check "header ${h%%:*}"                 "$(echo "$H" | has -i "^$h" && echo ok)" "$(echo "$H" | grep -i "^${h%%:*}:" | head -1)"
   done
-  check "backend X-XSS-Protection replaced" "$(echo "$H" | grep -ci '^x-xss-protection:' | grep -qx 1 && echo ok)" "$(echo "$H" | grep -ci '^x-xss-protection:') header(s)"
+  check "backend X-XSS-Protection replaced" "$(echo "$H" | grep -ci '^x-xss-protection:' | has -x 1 && echo ok)" "$(echo "$H" | grep -ci '^x-xss-protection:') header(s)"
   js="$(echo "$H" | grep -i '^set-cookie: JSESSIONID')"
-  check "JSESSIONID Secure+HttpOnly+SameSite" "$(echo "$js" | grep -qi 'secure' && echo "$js" | grep -qi 'httponly' && echo "$js" | grep -qi 'samesite=lax' && echo ok)" "$(echo "$js" | sed 's/JSESSIONID=[^;]*/JSESSIONID=…/')"
+  check "JSESSIONID Secure+HttpOnly+SameSite" "$(echo "$js" | has -i 'secure' && echo "$js" | has -i 'httponly' && echo "$js" | has -i 'samesite=lax' && echo ok)" "$(echo "$js" | sed 's/JSESSIONID=[^;]*/JSESSIONID=…/')"
   ic="$(echo "$H" | grep -i '^set-cookie: INGRESSCOOKIE')"
-  check "affinity cookie INGRESSCOOKIE"     "$(echo "$ic" | grep -qi 'secure' && echo "$ic" | grep -qi 'samesite=lax' && echo ok)" "$(echo "$ic" | sed 's/INGRESSCOOKIE=[^;]*/INGRESSCOOKIE=…/')"
+  check "affinity cookie INGRESSCOOKIE"     "$(echo "$ic" | has -i 'secure' && echo "$ic" | has -i 'samesite=lax' && echo ok)" "$(echo "$ic" | sed 's/INGRESSCOOKIE=[^;]*/INGRESSCOOKIE=…/')"
   loc="$(hdr https://$HOST:$PF_HTTPS/portal | grep -i '^location:')"
-  check "backend redirect is https://" "$(echo "$loc" | grep -q "https://$HOST/portal/" && echo ok)" "$loc"
+  check "backend redirect is https://" "$(echo "$loc" | has "https://$HOST/portal/" && echo ok)" "$loc"
   r="$(hdr http://$HOST:$PF_HTTP/portal/login.do | sed -n '1p;/^location/Ip' | tr '\n' ' ')"
-  check "HTTP redirects to HTTPS"           "$(echo "$r" | grep -qE ' 30[18] .*https://' && echo ok)" "$r"
+  check "HTTP redirects to HTTPS"           "$(echo "$r" | has -E ' 30[18] .*https://' && echo ok)" "$r"
   A="$(hdr https://$HOST:$PF_HTTPS/admin/)"
   ja="$(echo "$A" | grep -i '^set-cookie: JSESSIONID')"
-  check "admin path (app-admin) + cookie flags" "$(echo "$A" | head -1 | grep -q ' 200' && echo "$ja" | grep -qi httponly && echo "$ja" | grep -qi secure && echo ok)" "$(echo "$A" | head -1) | $(echo "$ja" | sed 's/JSESSIONID=[^;]*/JSESSIONID=…/')"
+  check "admin path (app-admin) + cookie flags" "$(echo "$A" | head -1 | has ' 200' && echo "$ja" | has -i httponly && echo "$ja" | has -i secure && echo ok)" "$(echo "$A" | head -1) | $(echo "$ja" | sed 's/JSESSIONID=[^;]*/JSESSIONID=…/')"
   h2c="$(curl -sk --http1.1 -o /dev/null --max-time 8 $S -H 'Connection: Upgrade, HTTP2-Settings' -H 'Upgrade: h2c' -H 'HTTP2-Settings: AAMAAABkAAQAAQAAAAIAAAAA' -w '%{http_code}' https://$HOST:$PF_HTTPS/portal/login.do)"
   check "h2c upgrade blocked"               "$([ "$h2c" = 403 ] && echo ok)" "$h2c"
   # Websocket headers towards an HTTP/2 backend: Connection and Upgrade are forbidden in HTTP/2 (RFC 9113
@@ -367,7 +370,7 @@ print(new[0] if new and not old else "")' "$IMAGE"; }
   W="$(hdr https://$HOST:$PF_HTTPS/portal/login.do --http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==')"
   wp="$(echo "$W" | grep -i '^x-backend-protocol:' | cut -d' ' -f2)"; wc_="$(echo "$W" | grep -i '^x-backend-connection:' | cut -d' ' -f2-)"; wu="$(echo "$W" | grep -i '^x-backend-upgrade:' | cut -d' ' -f2-)"
   if [ "$wp" = HTTP/2.0 ]; then
-    check "websocket headers not sent over h2c" "$(echo "$W" | head -1 | grep -q ' 200' && [ "$wc_" = '[]' ] && [ "$wu" = '[]' ] && echo ok)" "$(echo "$W" | head -1), backend got Connection $wc_, Upgrade $wu"
+    check "websocket headers not sent over h2c" "$(echo "$W" | head -1 | has ' 200' && [ "$wc_" = '[]' ] && [ "$wu" = '[]' ] && echo ok)" "$(echo "$W" | head -1), backend got Connection $wc_, Upgrade $wu"
   else
     check "websocket headers passed on ${wp:-?}" "$([ "$wu" = '[websocket]' ] && echo ok)" "backend got Connection $wc_, Upgrade $wu"
   fi
@@ -379,7 +382,7 @@ print(new[0] if new and not old else "")' "$IMAGE"; }
   if [ "$trust" = yes ]; then
     printf '  INFO  %-44s %s\n' "forged client IP (inputs trust headers)" "backend saw X-Forwarded-For '$fx', X-Real-IP '$fr'"
   else
-    check "forged client IP ignored"            "$(echo "$fx $fr" | grep -q '1\.2\.3\.4' || [ -z "$fx" ] || echo ok)" "backend saw X-Forwarded-For '$fx', X-Real-IP '$fr'"
+    check "forged client IP ignored"            "$(echo "$fx $fr" | has '1\.2\.3\.4' || [ -z "$fx" ] || echo ok)" "backend saw X-Forwarded-For '$fx', X-Real-IP '$fr'"
   fi
   big="$(curl -sk --http1.1 -o /dev/null --max-time 6 $S -X POST -H 'Content-Length: 157286400' -H 'Expect:' -w '%{http_code}' https://$HOST:$PF_HTTPS/portal/login.do)"
   check "150 MB body rejected (100m limit)" "$([ "$big" = 413 ] && echo ok)" "$big"
@@ -423,7 +426,7 @@ PY
   done
   for _ in $(seq 1 10); do
     sleep 1; wlog="$(k -n ingress-nginx logs "$CPOD" --since-time="$since" 2>/dev/null | grep 'ModSecurity: Warning')"
-    wmiss=""; for u in $wuris; do echo "$wlog" | grep -qF "[uri \"$u\"]" || wmiss="$wmiss $u (${wcode[$u]})"; done
+    wmiss=""; for u in $wuris; do echo "$wlog" | has -F "[uri \"$u\"]" || wmiss="$wmiss $u (${wcode[$u]})"; done
     [ -z "$wmiss" ] && break
   done
   echo "$wlog" > "$WORK/modsecurity-every-location.log"
@@ -453,7 +456,7 @@ AUTH
   # The first 200 can come from a new worker while the old ones still answer with the old configuration (404):
   # nginx tells them to quit ~0.1 s after starting the new ones (kind, 1 of 7 rounds). Wait for the controller's
   # confirmation of the reload (patch 0004; since 0013 it also waits for the old workers); at most 15 s.
-  for _ in $(seq 1 15); do k -n ingress-nginx logs "$CPOD" --since-time="$since" 2>/dev/null | grep -q 'NGINX runs the new configuration' && break; sleep 1; done
+  for _ in $(seq 1 15); do k -n ingress-nginx logs "$CPOD" --since-time="$since" 2>/dev/null | has 'NGINX runs the new configuration' && break; sleep 1; done
   an="$(curl -sk -o /dev/null --max-time 8 $S -w '%{http_code}' https://$HOST:$PF_HTTPS/auth-test/)"
   ay="$(for _ in 1 2 3 4 5; do curl -sk -o /dev/null --max-time 8 $S -H 'X-Smoke-Auth: ok' -w '%{http_code} ' https://$HOST:$PF_HTTPS/auth-test/; done)"
   sg="$(k -n ingress-nginx logs "$CPOD" --since-time="$since" 2>/dev/null | grep -c 'exited on signal')"
@@ -496,14 +499,14 @@ print(("/" + "/".join(out) + ("/" if p.endswith("/") and out else "")) if t else
   snip="$(python3 -c "import json;print(json.load(open('$WORK/ing-app.json'))['annotations']['nginx.ingress.kubernetes.io/configuration-snippet'])")"
   k -n demo annotate ingress app --overwrite "nginx.ingress.kubernetes.io/configuration-snippet=${snip}more_set_headers \"X-Smoke-Reload: 1\";
 " >/dev/null
-  ok=""; for _ in $(seq 1 $((30 * slow))); do hdr https://$HOST:$PF_HTTPS/portal/login.do | grep -qi '^x-smoke-reload: 1' && { ok=ok; break; }; sleep 2; done
+  ok=""; for _ in $(seq 1 $((30 * slow))); do hdr https://$HOST:$PF_HTTPS/portal/login.do | has -i '^x-smoke-reload: 1' && { ok=ok; break; }; sleep 2; done
   check "reload after annotation change"    "$ok" "$(k -n ingress-nginx logs "$CPOD" --since-time="$since" 2>/dev/null | grep -c 'Backend successfully reloaded') successful reload(s)"
   ingress_yaml app | k apply -f - >/dev/null
   # Admission webhook incl. certgen: the patch job must have put the CA into the webhook configuration,
   # and an Ingress must pass the webhook (failurePolicy Fail: a broken webhook blocks every change).
   ca="$(k get validatingwebhookconfiguration ingress-nginx-admission -o jsonpath='{.webhooks[0].clientConfig.caBundle}' 2>/dev/null)"
   dry="$(ingress_yaml app | k apply --dry-run=server -f - 2>&1)"
-  check "admission webhook answers (certgen CA)" "$([ -n "$ca" ] && echo "$dry" | grep -q 'configured\|unchanged\|created' && echo ok)" \
+  check "admission webhook answers (certgen CA)" "$([ -n "$ca" ] && echo "$dry" | has 'configured\|unchanged\|created' && echo ok)" \
     "caBundle $([ -n "$ca" ] && echo set || echo MISSING), dry-run: $(echo "$dry" | tail -1 | cut -c1-60)"
   L="$(k -n ingress-nginx logs "$CPOD" 2>/dev/null)"
   LC="$(k -n ingress-nginx logs "$CPOD" --since-time="$RUN_START" 2>/dev/null)"   # this run only (KEEP=1 clusters)
@@ -535,7 +538,7 @@ print(("/" + "/".join(out) + ("/" if p.endswith("/") and out else "")) if t else
   snip="$(python3 -c "import json;print(json.load(open('$WORK/ing-app.json'))['annotations']['nginx.ingress.kubernetes.io/configuration-snippet'])")"
   k -n demo annotate ingress app app-admin --overwrite "nginx.ingress.kubernetes.io/configuration-snippet=${snip}more_set_headers \"X-Smoke-Race: 1\";
 " >/dev/null
-  live=""; for _ in $(seq 1 $((60 * slow))); do hdr https://$HOST:$PF_HTTPS/portal/login.do | grep -qi '^x-smoke-race: 1' && hdr https://$HOST:$PF_HTTPS/admin/ | grep -qi '^x-smoke-race: 1' && { live=1; break; }; sleep 2; done
+  live=""; for _ in $(seq 1 $((60 * slow))); do hdr https://$HOST:$PF_HTTPS/portal/login.do | has -i '^x-smoke-race: 1' && hdr https://$HOST:$PF_HTTPS/admin/ | has -i '^x-smoke-race: 1' && { live=1; break; }; sleep 2; done
   sleep 5; L="$(k -n ingress-nginx logs "$CPOD" --since-time="$since" 2>/dev/null)"
   em="$(echo "$L" | grep -c '\[emerg\]')"; rf="$(echo "$L" | grep -c 'Error reloading NGINX')"; cf="$(echo "$L" | grep -c 'NGINX runs the new configuration')"
   check "two quick changes: no reload race"  "$([ -n "$live" ] && [ "$em" = 0 ] && [ "$rf" = 0 ] && echo ok)" "both live: $([ -n "$live" ] && echo yes || echo no), [emerg] $em, failed reloads $rf"
@@ -543,7 +546,7 @@ print(("/" + "/".join(out) + ("/" if p.endswith("/") and out else "")) if t else
   ingress_yaml app | k apply -f - >/dev/null; ingress_yaml app-admin | k apply -f - >/dev/null
   # Since patch 0004 each reload waits until the master has parsed (~10-15 s with CRS): let the restore go
   # live before the next check, or its reload queues behind these two.
-  for _ in $(seq 1 $((60 * slow))); do hdr https://$HOST:$PF_HTTPS/portal/login.do | grep -qi '^x-smoke-race' || hdr https://$HOST:$PF_HTTPS/admin/ | grep -qi '^x-smoke-race' || break; sleep 2; done
+  for _ in $(seq 1 $((60 * slow))); do hdr https://$HOST:$PF_HTTPS/portal/login.do | has -i '^x-smoke-race' || hdr https://$HOST:$PF_HTTPS/admin/ | has -i '^x-smoke-race' || break; sleep 2; done
   # TLS certificate rotation (as NGINX Gateway Fabric's tls_cert_rotation_test.go): a renewal writes the
   # renewed certificate into the existing Secret, and the controller hands certificates to nginx
   # through Lua (ssl_certificate_by_lua), so a renewal should go live without a reload — untested until
@@ -585,7 +588,7 @@ PYB
   done
   since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   out="$(echo "$bad" | k apply -f - 2>&1)"
-  printf '  INFO  %-44s %s\n' "admission webhook on a broken snippet" "$(echo "$out" | grep -qi denied && echo denied || echo "accepted (expected: nginx -t deactivated for CVE-2025-1974)")"
+  printf '  INFO  %-44s %s\n' "admission webhook on a broken snippet" "$(echo "$out" | has -i denied && echo denied || echo "accepted (expected: nginx -t deactivated for CVE-2025-1974)")"
   # up to 240 s; patch 0005 also logs "Rejected NGINX configuration kept"
   # (the log into a variable first: grep -q exits at the first match, kubectl then dies of SIGPIPE and
   # under pipefail the pipeline fails — a refusal was counted but not seen, 2026-09-28)
@@ -634,7 +637,7 @@ PYB
   snip="$(python3 -c "import json;print(json.load(open('$WORK/ing-app.json'))['annotations']['nginx.ingress.kubernetes.io/configuration-snippet'])")"
   k -n demo annotate ingress app --overwrite "nginx.ingress.kubernetes.io/configuration-snippet=${snip}more_set_headers \"X-Smoke-Recovered: 1\";
 " >/dev/null
-  recovered=""; for _ in $(seq 1 $((30 * slow))); do hdr https://$HOST:$PF_HTTPS/portal/login.do | grep -qi '^x-smoke-recovered: 1' && { recovered=1; break; }; sleep 2; done
+  recovered=""; for _ in $(seq 1 $((30 * slow))); do hdr https://$HOST:$PF_HTTPS/portal/login.do | has -i '^x-smoke-recovered: 1' && { recovered=1; break; }; sleep 2; done
   after="$(curl -sk -o /dev/null --max-time 8 $S -w '%{http_code}' https://$HOST:$PF_HTTPS/portal/login.do)"
   check "broken snippet: recovers after removal" "$([ -n "$recovered" ] && [ "$after" = 200 ] && echo ok)" "next valid change live: $([ -n "$recovered" ] && echo yes || echo no), app $after"
   frz_after=""; for _ in $(seq 1 $((15 * slow))); do [ "$(fpr)" = "$fp_frz" ] && { frz_after=1; break; }; sleep 2; done
@@ -745,8 +748,8 @@ print("|".join([last.split()[0] if last else "-", f.get("verify", "-"), f.get("s
     [ -s "$WORK/api-paths.txt" ] && printf '  INFO  %-44s %s\n' "api endpoint: refused on its next update" \
       "webhook: $(paste -sd' ' "$WORK/api-paths.txt") — a regex needs pathType ImplementationSpecific (tested so)"
     k -n api rollout status deploy/api-echo --timeout=60s >/dev/null
-    ew=timeout; for i in $(seq 1 $((60 * slow))); do [ "$(epost "${known[@]}" | tail -1 | cut -d' ' -f1)" = 200 ] && { ew=$((i * 2)); break; }; sleep 2; done
-    for _ in $(seq 1 15); do k -n ingress-nginx logs "$CPOD" --since-time="$since" 2>/dev/null | grep -q 'NGINX runs the new configuration' && break; sleep 1; done
+    ew="timeout"; for i in $(seq 1 $((60 * slow))); do [ "$(epost "${known[@]}" | tail -1 | cut -d' ' -f1)" = 200 ] && { ew=$((i * 2)); break; }; sleep 2; done
+    for _ in $(seq 1 15); do k -n ingress-nginx logs "$CPOD" --since-time="$since" 2>/dev/null | has 'NGINX runs the new configuration' && break; sleep 1; done
     none="$(epost)"; nst="$(tail -1 <<<"$none" | cut -d' ' -f1)"; get="$(ecurl "${known[@]}" | tail -1 | cut -d' ' -f1)"
     IFS='|' read -r ks kv kd ki kc kl < <(epost "${known[@]}" | eparse "$WORK/mtls-client.crt")
     k1="$(epost "${known[@]}" --http1.1 | eparse "$WORK/mtls-client.crt" | cut -d'|' -f1,2,5)"
@@ -849,14 +852,14 @@ RX
     snip="$(python3 -c "import json;print(json.load(open('$WORK/ing-app.json'))['annotations']['nginx.ingress.kubernetes.io/configuration-snippet'])")"
     k -n demo annotate ingress app --overwrite "nginx.ingress.kubernetes.io/configuration-snippet=${snip}more_set_headers \"X-Smoke-Regex: 1\";
 " >/dev/null
-    live=""; for _ in $(seq 1 $((30 * slow))); do hdr "https://$HOST:$PF_HTTPS/portal/login.do" | grep -qi '^x-smoke-regex: 1' && { live=1; break; }; sleep 2; done
+    live=""; for _ in $(seq 1 $((30 * slow))); do hdr "https://$HOST:$PF_HTTPS/portal/login.do" | has -i '^x-smoke-regex: 1' && { live=1; break; }; sleep 2; done
     ev="$(k -n demo get events --field-selector reason=InvalidRegexPath,involvedObject.name=smoke-regex -o jsonpath='{.items[0].message}' 2>/dev/null)"
     pc="$(k -n ingress-nginx logs "$CPOD" -c controller --since-time="$since" 2>/dev/null | grep -c 'pcre_compile() failed')"
     check "invalid regex path: left out, changes live" "$([ -n "$ev" ] && [ -n "$live" ] && [ "$pc" = 0 ] && echo ok)" \
       "next change on app live: ${live:-no}, pcre errors $pc, event: ${ev:0:60}${ev:+…}"
     k -n demo delete ingress smoke-regex --ignore-not-found >/dev/null 2>&1
     ingress_yaml app | k apply -f - >/dev/null
-    for _ in $(seq 1 $((60 * slow))); do hdr "https://$HOST:$PF_HTTPS/portal/login.do" | grep -qi '^x-smoke-regex:' || break; sleep 2; done
+    for _ in $(seq 1 $((60 * slow))); do hdr "https://$HOST:$PF_HTTPS/portal/login.do" | has -i '^x-smoke-regex:' || break; sleep 2; done
   else
     printf '  INFO  %-44s %s\n' "invalid regex path" "skipped: image without xbp patch 0016 (such a path would freeze every reload)"
   fi
@@ -974,17 +977,17 @@ EOF
     check "h2c: backend receives HTTP/2 on app + app-admin" "$([ "$w1" != timeout ] && [ "$w2" != timeout ] && echo ok)" "app after ${w1} s, app-admin after ${w2} s"
     H="$(hdr https://$HOST:$PF_HTTPS/portal/login.do)"
     js="$(echo "$H" | grep -i '^set-cookie: JSESSIONID')"
-    check "h2c: page 200 + JSESSIONID flags" "$(echo "$H" | head -1 | grep -q ' 200' && echo "$js" | grep -qi secure && echo "$js" | grep -qi httponly && echo "$js" | grep -qi 'samesite=lax' && echo ok)" "$(echo "$H" | head -1) | $(echo "$js" | sed 's/JSESSIONID=[^;]*/JSESSIONID=…/')"
-    check "h2c: backend X-XSS-Protection replaced" "$(echo "$H" | grep -i '^x-xss-protection:' | tr -d ' ' | grep -qix 'x-xss-protection:0' && [ "$(echo "$H" | grep -ci '^x-xss-protection:')" = 1 ] && echo ok)" "$(echo "$H" | grep -i '^x-xss-protection:' | tr '\n' ' ')"
+    check "h2c: page 200 + JSESSIONID flags" "$(echo "$H" | head -1 | has ' 200' && echo "$js" | has -i secure && echo "$js" | has -i httponly && echo "$js" | has -i 'samesite=lax' && echo ok)" "$(echo "$H" | head -1) | $(echo "$js" | sed 's/JSESSIONID=[^;]*/JSESSIONID=…/')"
+    check "h2c: backend X-XSS-Protection replaced" "$(echo "$H" | grep -i '^x-xss-protection:' | tr -d ' ' | has -ix 'x-xss-protection:0' && [ "$(echo "$H" | grep -ci '^x-xss-protection:')" = 1 ] && echo ok)" "$(echo "$H" | grep -i '^x-xss-protection:' | tr '\n' ' ')"
     loc="$(hdr https://$HOST:$PF_HTTPS/portal | grep -i '^location:')"
-    check "h2c: backend redirect is https://" "$(echo "$loc" | grep -q "https://$HOST/portal/" && echo ok)" "$loc"
+    check "h2c: backend redirect is https://" "$(echo "$loc" | has "https://$HOST/portal/" && echo ok)" "$loc"
     # Unknown paths go to the controller's default backend (HTTP/1.1 only) through the host's catch-all
     # location, which inherits app's annotations: without xbp patch 0002 nginx spoke HTTP/2 to it
     # ("upstream sent too large http2 frame") and answered 502 instead of 404 (seen in production).
     u="$(for _ in 1 2 3 4 5; do curl -sk -o /dev/null --max-time 8 --resolve "$HOST:$PF_HTTPS:127.0.0.1" -w '%{http_code} ' "https://$HOST:$PF_HTTPS/no-such-path"; done)"
     check "h2c: unknown path -> default backend 404" "$([ "$u" = '404 404 404 404 404 ' ] && echo ok)" "$u"
     A="$(hdr https://$HOST:$PF_HTTPS/admin/)"; ja="$(echo "$A" | grep -i '^set-cookie: JSESSIONID')"
-    check "h2c: admin path + cookie flags" "$(echo "$A" | head -1 | grep -q ' 200' && echo "$ja" | grep -qi httponly && echo "$ja" | grep -qi secure && echo ok)" "$(echo "$A" | head -1) | $(echo "$ja" | sed 's/JSESSIONID=[^;]*/JSESSIONID=…/')"
+    check "h2c: admin path + cookie flags" "$(echo "$A" | head -1 | has ' 200' && echo "$ja" | has -i httponly && echo "$ja" | has -i secure && echo ok)" "$(echo "$A" | head -1) | $(echo "$ja" | sed 's/JSESSIONID=[^;]*/JSESSIONID=…/')"
     since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; read -r n f l a <<<"$(load 6000 8)"; e="$(kaerr "$since")"
     check "h2c: 6000 requests over app + app-admin" "$([ "$f" = 0 ] && [ "$e" = 0 ] && [ "$l" = $(( n / 2 )) ] && [ "$a" = $(( n / 2 )) ] && echo ok)" "$f of $n failed, $e pool errors, over HTTP/2: $l login + $a admin"
     L="$(k -n ingress-nginx logs "$CPOD" --since-time="$since" 2>/dev/null)"
@@ -1021,7 +1024,7 @@ EOF
     conf() { k -n ingress-nginx exec "$CPOD" -c controller -- cat /etc/nginx/nginx.conf 2>/dev/null | normalize_conf; }
     back() { # max seconds -> w: seconds until a ready controller pod serves app and app-admin, or "timeout"
       # (no $(...): CPOD and the port-forward's PF must reach the caller)
-      local t0; t0=$(date +%s); w=timeout
+      local t0; t0=$(date +%s); w="timeout"
       while [ $(( $(date +%s) - t0 )) -lt "$1" ]; do
         CPOD="$(pick_pod)"
         if [ -n "$CPOD" ] && ready "$CPOD"; then

@@ -269,7 +269,7 @@ echo "Go $GO_VER in $GO_IMAGE@$GO_DIGEST"
 # exactly that image.
 docker pull -q "${GO_IMAGE%%:*}@$GO_DIGEST" >/dev/null || die "cannot pull ${GO_IMAGE%%:*}@$GO_DIGEST"
 docker tag "${GO_IMAGE%%:*}@$GO_DIGEST" "$GO_IMAGE"
-docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$GO_IMAGE" | grep -qx "${GO_IMAGE%%:*}@$GO_DIGEST" ||
+grep -qx "${GO_IMAGE%%:*}@$GO_DIGEST" < <(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$GO_IMAGE") ||
   die "$GO_IMAGE is not $GO_DIGEST after tagging"
 
 STAGE="$SRC/images/nginx/rootfs"
@@ -346,8 +346,8 @@ repo_of() {
 # which can belong to another repo when the image has several names). Empty if not pushed.
 local_digest_ref() {
   local repo; repo="$(repo_of "$1")"
-  docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$1" 2>/dev/null |
-    grep -m1 "^${repo}@sha256:" || true
+  grep -m1 "^${repo}@sha256:" < <(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$1" 2>/dev/null) ||
+    true
 }
 # push_image LOCAL_REF: pushes a local image and prints repo@sha256:…. crane uploads every layer itself from
 # the saved image. Not docker push: it mounts layers that another repository of the same registry has (the
@@ -470,8 +470,8 @@ img_arch="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$CONTROLL
 [ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$CONTROLLER_REF")" = "$COMMIT" ] ||
   die "$CONTROLLER_REF does not carry the label revision=$COMMIT"
 ver="$(docker run --rm --platform "$BUILD_PLATFORM" --entrypoint /nginx-ingress-controller "$CONTROLLER_REF" --version 2>&1 || true)"
-echo "$ver" | grep -q "Release: *$RELEASE_TAG" || { echo "$ver" >&2; die "controller does not report release $RELEASE_TAG"; }
-echo "$ver" | grep -q "Build: *$SHORT" || { echo "$ver" >&2; die "controller does not report build $SHORT"; }
+grep -q "Release: *$RELEASE_TAG" <<<"$ver" || { echo "$ver" >&2; die "controller does not report release $RELEASE_TAG"; }
+grep -q "Build: *$SHORT" <<<"$ver" || { echo "$ver" >&2; die "controller does not report build $SHORT"; }
 echo "controller reports $RELEASE_TAG, build $SHORT ($img_arch)"
 nv="$(run 'nginx -v 2>&1')"; echo "$nv"
 run 'test -f /etc/nginx/modules/ngx_http_modsecurity_module.so' || die "ModSecurity module missing"
@@ -588,7 +588,7 @@ echo "nginx $have_ngx (as pinned)"
 "$HERE/image-manifest.sh" "$CONTROLLER_REF" "$STAGE/build.sh" "$ARCH" || die "the controller image is not as intended"
 # The drop-alias-root patch removes the root/alias directives (snippets cannot read files).
 ra_out="$(run 'printf "pid /tmp/ra.pid;\nerror_log /dev/stderr;\nevents {}\nhttp { server { listen 8080; root /tmp; } }\n" > /tmp/ra.conf; nginx -t -p /tmp -e /dev/stderr -c /tmp/ra.conf 2>&1' || true)"
-echo "$ra_out" | grep -q 'unknown directive "root"' || { echo "$ra_out" >&2; die "nginx still accepts the root directive: drop-alias-root is missing"; }
+grep -q 'unknown directive "root"' <<<"$ra_out" || { echo "$ra_out" >&2; die "nginx still accepts the root directive: drop-alias-root is missing"; }
 echo "root/alias directives removed (drop-alias-root present)"
 # The runtime image does not install GNU patch (images/nginx/rootfs/Dockerfile); it must not be in the image.
 # Not for --base-image: that base was not built from this commit.

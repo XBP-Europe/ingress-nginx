@@ -112,7 +112,7 @@ bad() { # NAME STEP TEXT BASE MUTATION...: the libs refresh (or BASE's) changed 
 case_ "the libraries-only refresh passes" pass 0 "" "$BL" "$CL"
 case_ "the busybox refresh is manual: the system account its script appends" manual 3 "reviewed rule: system accounts" \
   "$BB" "$CB" "$T/out-busybox/apk-set"
-lib="$(jq -r '.packages.upgraded | keys[]' "$T/out-libs/build.json" | grep -m1 -E '^(zlib|libcrypto3)$')"
+lib="$(grep -m1 -E '^(zlib|libcrypto3)$' < <(jq -r '.packages.upgraded | keys[]' "$T/out-libs/build.json"))"
 libfile="$(python3 -I -c '
 import sys; sys.path.insert(0, sys.argv[1]); import apk, glob
 p = apk.Package(glob.glob(sys.argv[2] + "/" + sys.argv[3] + "-*.apk")[0], sys.argv[1] + "/keys/" + sys.argv[4])
@@ -160,7 +160,7 @@ bad "a trigger rewriting a file another package ships" 3 "unchanged package" lib
 bad "an extra label" 4 "label" libs label evil.label x
 bad "a second history entry" 4 "history" libs history
 bad "an updated library left out of the layer (database new, file old)" 3 "owned by $lib" libs drop "$libfile"
-wh="$(crane blob --insecure "$S@$(crane manifest --insecure "$CL" | jq -r '.layers[-1].digest')" | tar -tz | grep -m1 '/\.wh\.' || true)"
+wh="$(grep -m1 '/\.wh\.' < <(crane blob --insecure "$S@$(crane manifest --insecure "$CL" | jq -r '.layers[-1].digest')" | tar -tz) || true)"
 if [ -n "$wh" ]; then
   bad "an old file left behind (its deletion marker left out)" 3 "left over" libs drop "/$wh"
 else
