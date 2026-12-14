@@ -71,6 +71,12 @@
       "dependencyDashboardApproval": true
     },
     {
+      "description": "kubectl talks to every kind node the smoke tests run (suites.yml's matrix and kind's default), and is supported within one minor of the server: a minor or major update only on request, when that matrix moves",
+      "matchPackageNames": ["kubernetes/kubernetes"],
+      "matchUpdateTypes": ["minor", "major"],
+      "dependencyDashboardApproval": true
+    },
+    {
       "description": "The CRS test harness (albedo, like go-ftw) follows the version the CRS release's own tests use",
       "matchPackageNames": ["ghcr.io/coreruleset/albedo"],
       "enabled": false
