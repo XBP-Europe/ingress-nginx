@@ -57,7 +57,7 @@ for t in $TARGETS; do
   set -e
   [ "$trc" = 0 ] || rc=1
   if [ -d "$CP/$pkg/testdata/fuzz/$fn" ]; then
-    mkdir -p "$OUT/testdata/$pkg"; cp -r "$CP/$pkg/testdata/fuzz/$fn" "$OUT/testdata/$pkg/"
+    mkdir -p "$OUT/testdata/$pkg"; cp -R "$CP/$pkg/testdata/fuzz/$fn" "$OUT/testdata/$pkg/"
   fi
   { echo "$fn ($pkg): exit $trc; $(grep -aE '^fuzz: elapsed' "$OUT/$fn.log" | tail -1)"
     grep -aE -- '--- FAIL|Failing input written|_test.go:[0-9]+:' "$OUT/$fn.log" | head -6 || true
