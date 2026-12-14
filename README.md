@@ -125,7 +125,7 @@ and how the change was tested.
   TLS 1.3 on Unix sockets in a 0700 directory, not over the loopback ports, which anything in the pod's network
   namespace could reach (ported from forkline/ingress-nginx, GHSA-6jvq-g3rh-vrh3).
 
-**Build:** Go 1.26.12 for the controller binaries; the `kube-webhook-certgen` base image is pinned by digest.
+**Build:** Go 1.27.5 for the controller binaries; the `kube-webhook-certgen` base image is pinned by digest.
 
 ## Building and testing
 
