@@ -6,15 +6,18 @@
 #   when one is new, drop the label `acknowledged`, so that the watchdog (the private ghcr.io pipeline) alerts on
 #   the new ones (findings that are only gone, fixed or dismissed, leave nothing new to assess: the label stays);
 # - the same findings: nothing (no daily comment), or only the list replaced when it reads differently (a
-#   branch at another commit, two branches now at one commit, code-scanning alerts under new numbers).
+#   branch at another commit, two branches now at one commit); code-scanning alerts under new numbers: the
+#   list replaced and a comment naming them, the label kept.
 # A finding is the pair of a section's name and a line in it: a maintained line (the heading's branches, each
 # its own, without the commit), a published image (its tag, without the digest), the release numbers or code
 # scanning; so a branch catching up with another changes nothing, a finding on one more branch or image does.
 # A published image's source findings count without their "source <commit>: " (a new build of a version, the
 # same finding). A code-scanning alert counts as the kth alert of its rule in its file, by alert number, not as
 # that number: an edit of the file can close an alert and open the same one under a new number (zizmor's), and
-# that is nothing new to assess, while one more alert of a rule in a file is. The body is read without carriage
-# returns (an edit in the web UI saves CRLF).
+# that is nothing new to assess, while one more alert of a rule in a file is. A new alert that replaced a fixed
+# one of the same rule in the same file reads the same as a renumbering, so the comment names both numbers for a
+# person to look at; when one of several alerts of a rule in a file goes, the comment names the kth by number,
+# not necessarily the one that went. The body is read without carriage returns (an edit in the web UI saves CRLF).
 # - no findings and an open issue: comment and close it.
 #
 #   GH_TOKEN=… distribution/ci/track-findings.sh FINDINGS     in a job with `issues: write`
@@ -84,10 +87,27 @@ comm -13 "$T/old.k" "$T/new.k" > "$T/added"
 comm -23 "$T/old.k" "$T/new.k" > "$T/removed"
 if [ ! -s "$T/added" ] && [ ! -s "$T/removed" ]; then
   if [ "$(cat "$T/list")" = "$findings" ]; then echo "#$number lists the same findings: nothing to do"; exit 0; fi
-  echo "#$number lists the same findings, read differently: replacing its list (no comment, label kept)"
+  cut -f1,4 "$T/old" | sort > "$T/old.p"
+  cut -f1,4 "$T/new" | sort > "$T/new.p"
+  comm -13 "$T/old.p" "$T/new.p" | awk -F'\t' '$1 == "Code scanning"' > "$T/now"
+  comm -23 "$T/old.p" "$T/new.p" | awk -F'\t' '$1 == "Code scanning"' > "$T/before"
+  if [ ! -s "$T/now" ]; then
+    echo "#$number lists the same findings, under other headings: replacing its list (no comment, label kept)"
+    dry && exit 0
+    body > "$T/body"
+    gh issue edit "$number" -R "$repo" --body-file "$T/body"
+    exit 0
+  fi
+  {
+    echo "The same findings, code-scanning alerts under new numbers ([run $GITHUB_RUN_ID]($url)): of the same rules in the same files, as an edit of a file closes its alerts and opens them again. A new alert that replaced a fixed one of the same rule in the same file reads the same; the label stays."
+    printf '\nNow:\n'; show < "$T/now"
+    printf '\nBefore:\n'; show < "$T/before"
+  } > "$T/comment"
+  echo "#$number: code-scanning alerts under new numbers: replacing its list, commenting (label kept)"; cat "$T/comment"
   dry && exit 0
   body > "$T/body"
   gh issue edit "$number" -R "$repo" --body-file "$T/body"
+  gh issue comment "$number" -R "$repo" --body-file "$T/comment"
   exit 0
 fi
 {
