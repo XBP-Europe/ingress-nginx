@@ -71,6 +71,11 @@
       "dependencyDashboardApproval": true
     },
     {
+      "description": "kubectl's patch releases in a pull request of their own (Renovate otherwise proposes only the newest version, a minor that waits for approval below)",
+      "matchPackageNames": ["kubernetes/kubernetes"],
+      "separateMinorPatch": true
+    },
+    {
       "description": "kubectl talks to every kind node the smoke tests run (suites.yml's matrix and kind's default), and is supported within one minor of the server: a minor or major update only on request, when that matrix moves",
       "matchPackageNames": ["kubernetes/kubernetes"],
       "matchUpdateTypes": ["minor", "major"],
