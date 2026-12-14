@@ -83,7 +83,7 @@ named() { # ERE NAME: the last check's comment has a line matching ERE
   if grep -qE -- "$1" "$FIX/comment"; then pass=$((pass + 1)); echo "ok:   $2"; else fail=$((fail + 1)); echo "FAIL: $2"; fi
 }
 in_new() { # ERE NAME: the last check's comment lists no line matching ERE under "New:"
-  if awk '$0 == "New:" { f = 1; next } /^$/ { f = 0 } f' "$FIX/comment" | grep -qE -- "$1"; then
+  if grep -qE -- "$1" < <(awk '$0 == "New:" { f = 1; next } /^$/ { f = 0 } f' "$FIX/comment"); then
     fail=$((fail + 1)); echo "FAIL: $2"; else pass=$((pass + 1)); echo "ok:   $2"; fi
 }
 nocomment() { # NAME: the last check wrote no comment
