@@ -31,7 +31,7 @@ KIND="${KIND:-kind}"
 for t in docker "$KIND" kubectl helm crane jq curl; do command -v "$t" >/dev/null || die "missing tool: $t"; done
 CRANE=()
 if [ "${REGISTRY_PLAIN_HTTP:-0}" = 1 ]; then CRANE=(--insecure); fi
-REGISTRY_IMAGE=registry:3.1.3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
+REGISTRY_IMAGE=registry:3.1.4@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2
 NODE_IMAGE="$(sed -n 's/^NODE_IMAGE="${NODE_IMAGE:-\(kindest\/node:[^}]*\)}"$/\1/p' "$HERE/../smoke/kind-smoke.sh")"
 [[ "$NODE_IMAGE" =~ ^kindest/node:v[0-9.]+@sha256:[0-9a-f]{64}$ ]] || die "cannot read the pinned kind node image from smoke/kind-smoke.sh"
 CLUSTER="xbp-chart-gate-$$"; MIRROR="xbp-chart-gate-registry-$$"
