@@ -17,7 +17,7 @@
 # Exit 0 when every case passes. Log: distribution/refresh/work/test-guard-<time>.log.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REGISTRY_IMAGE=registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+REGISTRY_IMAGE=registry:3.1.3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
 # its own pin, not the build's: it must stay older than Alpine's mirror when the other pins move (Renovate
 # leaves it alone), or a real refresh would find nothing to upgrade
 ALPINE=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
