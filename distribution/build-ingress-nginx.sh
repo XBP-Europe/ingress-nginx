@@ -95,7 +95,7 @@ GEOIP=1
 SNAPSHOT_CHECK=1
 # Vulnerability scanner and SBOM generator, pinned by digest. TRIVY_CACHE (env) keeps its database. From ghcr.io,
 # Aqua's copy of the Docker Hub image (same digest) with its signature (registry/verify-trivy.sh).
-TRIVY_IMAGE=ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+TRIVY_IMAGE=ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 # Call-graph check of the controller's Go code (golang.org/x/vuln, pinned module version).
 # renovate: datasource=go depName=golang.org/x/vuln
 GOVULNCHECK_VERSION=v1.10.0
