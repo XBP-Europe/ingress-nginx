@@ -60,6 +60,12 @@
       "dependencyDashboardApproval": true
     },
     {
+      "description": "The Go build image (distribution/go-image) takes a new Go minor only on request, together with GOLANG_VERSION: matched by its file, because the alpine/golang rule above let golang 1.27 through for it (queued without approval since 2026-12-08)",
+      "matchFileNames": ["distribution/go-image"],
+      "matchUpdateTypes": ["minor", "major"],
+      "dependencyDashboardApproval": true
+    },
+    {
       "description": "The refresh guard suite needs an Alpine older than Alpine's mirror, so that a real refresh has packages to upgrade",
       "matchFileNames": ["distribution/refresh/test-guard.sh"],
       "matchPackageNames": ["alpine"],
