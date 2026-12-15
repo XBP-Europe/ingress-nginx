@@ -153,7 +153,7 @@ fi
 "$KIND" export kubeconfig --name "$CLUSTER" --kubeconfig "$KCFG" >/dev/null
 [ "$(kubectl config current-context 2>/dev/null || true)" = "$USER_CTX" ] || { echo "current kubectl context changed!" >&2; exit 1; }
 docker image inspect "$BACKEND_IMAGE" >/dev/null 2>&1 || docker pull -q "$BACKEND_IMAGE" >/dev/null
-"$HERE/kind-load.sh" "$KIND" "$CLUSTER" "$BACKEND_IMAGE" >/dev/null
+"$HERE/kind-load.sh" "$KIND" "$CLUSTER" "$BACKEND_IMAGE" >/dev/null || { echo "cannot load $BACKEND_IMAGE" >&2; exit 1; }
 
 # ------------------------------------------------------------ backend imitating a Java application server
 step "backend (nginx imitating a Java backend (WildFly): redirect and cookie flags from X-Forwarded-Proto)"
