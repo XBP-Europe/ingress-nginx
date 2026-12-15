@@ -49,7 +49,7 @@ jobs:
     # Go native fuzzing of the controller's input validation (annotation validators, regex paths), 5 minutes per
     # target (run-go-fuzz.sh); a failing input is in the artifact. Not in the release gate: fuzzing explores, a
     # run is not repeatable; the targets' seeds run in every build-verify (go test).
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -72,7 +72,7 @@ jobs:
   track-failure:
     needs: [verify, suites, go-fuzz]
     if: (failure() || cancelled()) && github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
