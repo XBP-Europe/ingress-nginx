@@ -7,7 +7,7 @@ libmodsecurity and OWASP CRS releases, and fixes from running it in production.
 > The Kubernetes project [retired ingress-nginx](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/)
 > in March 2026, and [`kubernetes/ingress-nginx`](https://github.com/kubernetes/ingress-nginx) is archived. This
 > repository is based on [`chainguard-forks/ingress-nginx`](https://github.com/chainguard-forks/ingress-nginx)
-> `controller-v1.15.19`, which is based on `kubernetes/ingress-nginx`. It is not affiliated with the
+> `controller-v1.15.20`, which is based on `kubernetes/ingress-nginx`. It is not affiliated with the
 > Kubernetes project, the CNCF, F5 or Chainguard.
 >
 > If you do not run ingress-nginx yet, look at a [Gateway API](https://gateway-api.sigs.k8s.io/)
@@ -83,7 +83,7 @@ policy-controller, tested against a release.
 
 ## What is different from the base
 
-Branch `release-v1.15` is `controller-v1.15.19` plus one commit per change; each message gives the reasons
+Branch `release-v1.15` is `controller-v1.15.20` plus one commit per change; each message gives the reasons
 and how the change was tested.
 
 **nginx base image** (`images/nginx/rootfs/`):
@@ -104,7 +104,7 @@ and how the change was tested.
 - Alpine 3.24.4 for both build stages; GNU `patch` is not in the runtime image.
 
 **Controller** (each commit carries an `Xbp-Patch:` trailer;
-`git log --grep '^Xbp-Patch:' controller-v1.15.19..release-v1.15` lists them):
+`git log --grep '^Xbp-Patch:' controller-v1.15.20..release-v1.15` lists them):
 
 - `proxy-http-version: "2"` for HTTP/2 (h2c) backends; the default backend always uses HTTP/1.1, and no
   `Connection`/`Upgrade` headers go to HTTP/2 backends.
