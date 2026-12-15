@@ -27,6 +27,10 @@
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
    # script made it execute shifted code
 set -euo pipefail
+# No default build attestations: with Docker's containerd image store (Docker 29, the ubuntu-26.04 runners) a build
+# otherwise stores an index of the image and a provenance attestation, which docker save and docker push carry
+# along; with the classic store (Docker 28) builds have none. Our provenance comes from the release workflow.
+export BUILDX_NO_DEFAULT_ATTESTATIONS=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(git -C "$HERE" rev-parse --show-toplevel)"
 REPO_URL=https://github.com/XBP-Europe/ingress-nginx
