@@ -16,6 +16,10 @@
 #
 # Exit 0 when every case passes. Log: distribution/refresh/work/test-guard-<time>.log.
 set -euo pipefail
+# No default build attestations: with Docker's containerd image store (Docker 29, the ubuntu-26.04 runners) a build
+# otherwise stores an index of the image and a provenance attestation, which docker save and docker push carry
+# along; with the classic store (Docker 28) builds have none. Our provenance comes from the release workflow.
+export BUILDX_NO_DEFAULT_ATTESTATIONS=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REGISTRY_IMAGE=registry:3.1.4@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2
 # its own pin, not the build's: it must stay older than Alpine's mirror when the other pins move (Renovate
