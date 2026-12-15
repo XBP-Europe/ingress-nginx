@@ -170,6 +170,9 @@ jobs:
           if-no-files-found: ignore
 
   build:
+    # the required checks of the branch rulesets name this job: without the runner label, so a runner update
+    # (ubuntu-24.04 -> 26.04) does not rename them
+    name: build (${{ matrix.arch }})
     strategy:
       fail-fast: false
       matrix:
