@@ -32,4 +32,4 @@ anyone upgrading (section "Compatibility").
 
 | Line | Based on | Supported |
 |---|---|---|
-| `release-v1.15` | `chainguard-forks/ingress-nginx` `controller-v1.15.19` | yes |
+| `release-v1.15` | `chainguard-forks/ingress-nginx` `controller-v1.15.20` | yes |
