@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   compare:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     permissions:
       contents: read
@@ -104,7 +104,7 @@ jobs:
   track-failure:
     needs: [compare]
     if: (failure() || cancelled()) && github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read

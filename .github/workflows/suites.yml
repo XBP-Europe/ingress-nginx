@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   e2e:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 300
     permissions:
       contents: read
@@ -77,7 +77,7 @@ jobs:
           - kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d
           - kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
           - kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:
       contents: read
@@ -118,7 +118,7 @@ jobs:
   lua-modules:
     # lua-nginx-module's and stream-lua-nginx-module's own tests (a curated set, Test::Nginx::Socket) against
     # the commit's nginx and patch series under AddressSanitizer, with build.sh's Lua modules and libraries
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -139,7 +139,7 @@ jobs:
           if-no-files-found: ignore
 
   crs:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     permissions:
       contents: read
@@ -181,7 +181,7 @@ jobs:
       fail-fast: false
       matrix:
         sanitizer: [asan, ubsan]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -208,7 +208,7 @@ jobs:
     # a helm upgrade from the latest published release (its chart) to this build (the chart of the commit) in kind
     # under HTTP/1.1, h2 and WebSocket traffic, two controller replicas: every request succeeds
     # (smoke/upgrade-under-traffic.sh; NGF's NFR upgrade, KIC's upgrade_test.go)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:
       contents: read
