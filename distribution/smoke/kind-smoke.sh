@@ -153,7 +153,7 @@ fi
 "$KIND" export kubeconfig --name "$CLUSTER" --kubeconfig "$KCFG" >/dev/null
 [ "$(kubectl config current-context 2>/dev/null || true)" = "$USER_CTX" ] || { echo "current kubectl context changed!" >&2; exit 1; }
 docker image inspect "$BACKEND_IMAGE" >/dev/null 2>&1 || docker pull -q "$BACKEND_IMAGE" >/dev/null
-"$KIND" load docker-image --name "$CLUSTER" "$BACKEND_IMAGE" >/dev/null
+"$HERE/kind-load.sh" "$KIND" "$CLUSTER" "$BACKEND_IMAGE" >/dev/null
 
 # ------------------------------------------------------------ backend imitating a Java application server
 step "backend (nginx imitating a Java backend (WildFly): redirect and cookie flags from X-Forwarded-Proto)"
@@ -260,11 +260,11 @@ for IMAGE in "$@"; do
   # queue): every wait for a reload gets 5× the time
   slow=1; [ "$(docker image inspect --format '{{.Architecture}}' "$IMAGE" 2>/dev/null)" = "$(docker version --format '{{.Server.Arch}}')" ] || slow=5
   step "controller image $IMAGE"
-  "$KIND" load docker-image --name "$CLUSTER" "$IMAGE" >/dev/null || { echo "cannot load $IMAGE" >&2; OVERALL=1; continue; }
+  "$HERE/kind-load.sh" "$KIND" "$CLUSTER" "$IMAGE" >/dev/null || { echo "cannot load $IMAGE" >&2; OVERALL=1; continue; }
   reg="${IMAGE%%/*}"; rest="${IMAGE#*/}"; repo="${rest%:*}"; tag="${IMAGE##*:}"
   cg=()
   if [ -n "${CERTGEN:-}" ]; then  # the kind node may not reach its registry: load it
-    "$KIND" load docker-image --name "$CLUSTER" "$CERTGEN" >/dev/null || { echo "cannot load $CERTGEN" >&2; OVERALL=1; continue; }
+    "$HERE/kind-load.sh" "$KIND" "$CLUSTER" "$CERTGEN" >/dev/null || { echo "cannot load $CERTGEN" >&2; OVERALL=1; continue; }
     c_rest="${CERTGEN#*/}"
     cg=(--set "controller.admissionWebhooks.patch.image.registry=${CERTGEN%%/*}" --set "controller.admissionWebhooks.patch.image.image=${c_rest%:*}"
         --set "controller.admissionWebhooks.patch.image.tag=${CERTGEN##*:}" --set controller.admissionWebhooks.patch.image.digest=)

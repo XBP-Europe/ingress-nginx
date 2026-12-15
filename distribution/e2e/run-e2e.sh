@@ -166,7 +166,7 @@ kubectl -n kube-system patch configmap coredns --type merge \
 echo "==> images onto the nodes"
 docker tag "$IMAGE" ingress-controller/controller:1.0.0-dev
 workers="$("$KIND" get nodes --name "$CLUSTER" | grep worker | paste -sd,)"
-"$KIND" load docker-image --name "$CLUSTER" --nodes "$workers" "$BASE" >/dev/null || die "cannot load $BASE"
+"$HERE/../smoke/kind-load.sh" "$KIND" "$CLUSTER" --nodes "$workers" "$BASE" >/dev/null || die "cannot load $BASE"
 
 echo "==> e2e suite (test/e2e/run-kind-e2e.sh; builds the e2e test image, then runs the suite in the cluster)"
 start=$(date +%s)
