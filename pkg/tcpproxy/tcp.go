@@ -83,7 +83,8 @@ func (p *TCPProxy) Handle(conn net.Conn) {
 	}
 
 	proxy := p.Default
-	hostname, err := getHostname(data)
+	// xbp: only the bytes actually read; parsing the zero padding past them would match a stale or empty SNI.
+	hostname, err := getHostname(data[:length])
 	if err == nil {
 		klog.V(4).InfoS("TLS Client Hello", "host", hostname)
 		proxy = p.Get(hostname)
