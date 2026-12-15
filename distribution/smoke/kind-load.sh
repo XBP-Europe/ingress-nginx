@@ -18,7 +18,12 @@ if [ "${1:-}" = --nodes ]; then NODES=(--nodes "${2:?--nodes needs a value}"); s
 platform="$(docker version -f '{{.Server.Os}}/{{.Server.Arch}}')" || die "cannot ask Docker for its platform"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 for image in "$@"; do
-  docker save --platform "$platform" "$image" -o "$T/image.tar" || die "cannot save $image for $platform"
+  if ! docker save --platform "$platform" "$image" -o "$T/image.tar"; then
+    # what Docker holds for it: the platforms of its index and whether their content is there
+    { docker info -f 'Docker {{.ServerVersion}}, storage {{.Driver}}' && docker image ls --tree "$image" &&
+      docker image inspect -f '{{.Id}} {{.Os}}/{{.Architecture}}{{with .Variant}}/{{.}}{{end}} {{.RepoDigests}}' "$image"; } >&2 || true
+    die "cannot save $image for $platform"
+  fi
   "$KIND" load image-archive --name "$CLUSTER" "${NODES[@]}" "$T/image.tar" || die "cannot load $image"
   rm -f "$T/image.tar"
 done
