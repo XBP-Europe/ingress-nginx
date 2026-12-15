@@ -502,7 +502,8 @@ crs_missing="$(run 'cd /etc/nginx/owasp-modsecurity-crs && grep -q "rules/\*\.co
 echo "OWASP CRS loads through libmodsecurity: $crs_rules rules (crs_setup_version ${crs_ver:-?})"
 [ -z "$crs_missing" ] || echo "WARNING: CRS rule files not included by nginx-modsecurity.conf: $(echo $crs_missing)"
 want_msc="$(sed -n 's/^export MODSECURITY_LIB_VERSION=//p' "$STAGE/build.sh")"
-have_msc="$(run 'grep -aom1 "ModSecurity v3\.[0-9.]*[0-9]" /usr/local/modsecurity/lib/libmodsecurity.so.3' | sed 's/ModSecurity //')"
+# the first full version string: since v3.0.18 the library also holds a bare "ModSecurity v3.0" before it
+have_msc="$(run 'grep -aoE "ModSecurity v3\.[0-9]+\.[0-9]+" /usr/local/modsecurity/lib/libmodsecurity.so.3 | head -1' | sed 's/ModSecurity //')"
 [ "$have_msc" = "$want_msc" ] || die "libmodsecurity is ${have_msc:-unknown}, build.sh pins $want_msc"
 echo "libmodsecurity $have_msc (as pinned)"
 # ModSecurity and nginx must use the same regex library: ModSecurity v3.0.16 flipped its default
