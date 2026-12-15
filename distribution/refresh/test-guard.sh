@@ -74,7 +74,7 @@ BL="$(baseline libs 'apk upgrade --no-cache busybox busybox-binsh ssl_client apk
 for b in libs busybox; do
   v="BL"; [ "$b" = busybox ] && v="BB"
   GEOIP_DIR="$T/geoip-new" "$HERE/build-refresh.sh" "${!v}" "$ARCH" "$S" "refresh-$b" "$T/out-$b" >> "$LOG" 2>&1 ||
-    { echo "the $b refresh did not build (log: $LOG)" >&2; exit 1; }
+    { echo "the $b refresh did not build (log: $LOG); its end:" >&2; tail -n 40 "$LOG" | sed 's/^/  /' >&2; exit 1; }
 done
 CL="$S@$(jq -r .refresh.digest "$T/out-libs/build.json")"; CB="$S@$(jq -r .refresh.digest "$T/out-busybox/build.json")"
 echo "libs refresh: $(jq -c '.packages.upgraded | keys' "$T/out-libs/build.json")"

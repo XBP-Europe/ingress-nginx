@@ -64,7 +64,7 @@ EOF
   echo "150 Ingresses created"; sleep 30
 fi
 k -n ingress-nginx set resources deploy/ingress-nginx-controller -c controller --limits=cpu=800m >/dev/null
-"${KIND:-$HERE/bin/kind}" load docker-image --name ingress-smoke "$IMAGE" >/dev/null
+"$HERE/kind-load.sh" "${KIND:-$HERE/bin/kind}" ingress-smoke "$IMAGE" >/dev/null
 k -n ingress-nginx set image deploy/ingress-nginx-controller controller="$IMAGE" >/dev/null
 k -n ingress-nginx rollout status deploy/ingress-nginx-controller --timeout=300s >/dev/null
 for r in $(seq 1 "$RUNS"); do
