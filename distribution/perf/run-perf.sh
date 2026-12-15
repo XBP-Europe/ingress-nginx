@@ -84,7 +84,7 @@ docker image inspect "$BACKEND_IMAGE" >/dev/null 2>&1 || docker pull -q "$BACKEN
 docker pull -q "$FORTIO_PIN" >/dev/null && docker tag "$FORTIO_PIN" "$FORTIO" || exit 1
 [ "$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$FORTIO" | grep -c "@${FORTIO_PIN#*@}")" -gt 0 ] ||
   { echo "$FORTIO is not the pinned digest" >&2; exit 1; }
-for i in "$BACKEND_IMAGE" "$FORTIO"; do "$KIND" load docker-image --name "$CLUSTER" "$i" >/dev/null || exit 1; done
+for i in "$BACKEND_IMAGE" "$FORTIO"; do "$HERE/../smoke/kind-load.sh" "$KIND" "$CLUSTER" "$i" >/dev/null || exit 1; done
 echo "node: $(docker exec "$CLUSTER-control-plane" nproc) CPUs, $(docker exec "$CLUSTER-control-plane" awk '/MemTotal/ {printf "%.0f GiB", $2/1048576}' /proc/meminfo)"
 
 # ------------------------------------------------------------ backend, load generator, TLS
@@ -209,7 +209,7 @@ for round in $(seq 1 "$ROUNDS"); do
 for IMAGE in "$@"; do
   step "round $round: $IMAGE"
   docker image inspect "$IMAGE" >/dev/null 2>&1 || docker pull -q "$IMAGE" >/dev/null || { echo "cannot get $IMAGE" >&2; OVERALL=1; continue; }
-  "$KIND" load docker-image --name "$CLUSTER" "$IMAGE" >/dev/null || { echo "cannot load $IMAGE" >&2; OVERALL=1; continue; }
+  "$HERE/../smoke/kind-load.sh" "$KIND" "$CLUSTER" "$IMAGE" >/dev/null || { echo "cannot load $IMAGE" >&2; OVERALL=1; continue; }
   reg="${IMAGE%%/*}"; rest="${IMAGE#*/}"; repo="${rest%:*}"; tag="${IMAGE##*:}"
   k delete ingress -n demo --all >/dev/null 2>&1
   helm --kubeconfig "$KCFG" upgrade --install ingress-nginx "$CHART" -n ingress-nginx --create-namespace \

@@ -52,7 +52,7 @@ printf 'kind: Cluster\napiVersion: kind.x-k8s.io/v1alpha4\nnodes:\n- role: contr
 kind create cluster --name "$CLUSTER" --kubeconfig "$KCFG" --config "$OUT/kind.yaml" --image "$NODE_IMAGE" --wait 120s >/dev/null
 for i in "$BACKEND_IMAGE" "$FORTIO_PIN"; do docker image inspect "$i" >/dev/null 2>&1 || docker pull -q "$i" >/dev/null; done
 docker tag "$FORTIO_PIN" "$FORTIO"
-for i in "$BACKEND_IMAGE" "$FORTIO" "$TO_IMAGE" ${CERTGEN:+"$CERTGEN"}; do kind load docker-image --name "$CLUSTER" "$i" >/dev/null; done
+for i in "$BACKEND_IMAGE" "$FORTIO" "$TO_IMAGE" ${CERTGEN:+"$CERTGEN"}; do "$HERE/kind-load.sh" kind "$CLUSTER" "$i" >/dev/null; done
 
 step "release N-1: chart $FROM_VERSION, two replicas"
 common=(--set controller.replicaCount=2 --set controller.service.type=ClusterIP
