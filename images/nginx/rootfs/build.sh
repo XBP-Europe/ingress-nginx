@@ -34,18 +34,21 @@ export MORE_HEADERS_VERSION=v0.42
 # Check for recent changes: https://github.com/atomx/nginx-http-auth-digest/compare/v1.0.0...master
 export NGINX_DIGEST_AUTH=v1.0.0
 
-# Check for recent changes: https://github.com/owasp-modsecurity/ModSecurity-nginx/compare/v1.0.4...master
-export MODSECURITY_VERSION=v1.0.4
+# Check for recent changes: https://github.com/owasp-modsecurity/ModSecurity-nginx/compare/v1.0.5...master
+# v1.0.5 (2026-12-14) fixes 12 advisories, among them WAF bypasses through error_page and internal redirects and a
+# connection leak (DoS); the module now inspects in nginx's access phase (see its CHANGES for the behaviour changes).
+export MODSECURITY_VERSION=v1.0.5
 
-# Check for recent changes: https://github.com/owasp-modsecurity/ModSecurity/compare/v3.0.17...v3/master
-# v3.0.17 fixes 8 advisories (XML body processor, response body inspection bypass, ...); v3.0.16
-# CVE-2026-52747, v3.0.15 several buffer overflows. The tag must resolve to this commit.
-export MODSECURITY_LIB_VERSION=v3.0.17
-export MODSECURITY_LIB_COMMIT=1925753989ccce977cdaae417b55c9726c7cf02c
+# Check for recent changes: https://github.com/owasp-modsecurity/ModSecurity/compare/v3.0.18...v3/master
+# v3.0.18 (2026-12-14) fixes 18 advisories (multipart, regex and collection DoS, normalizePath, @ipMatch and
+# exclusion bypasses, phase 4 skipped, ...); v3.0.17 8, v3.0.16 CVE-2026-52747, v3.0.15 several buffer overflows.
+# The tag (signed) must resolve to this commit.
+export MODSECURITY_LIB_VERSION=v3.0.18
+export MODSECURITY_LIB_COMMIT=98f35453fc7e555bf7e2a1ed663e4b908bbada55
 # libinjection in libmodsecurity: v4.0.3 instead of the v4.0.0 that v3.0.17 bundles (others/libinjection), for
 # GHSA-r97g-xfh2-h3jj (@detectXSS missed TAB, CR, &Tab; and &NewLine; in javascript: URLs; CRS 941100) and the
-# detection fixes of v4.0.1/v4.0.2. ModSecurity v3/master moved the same way (PR #3789, 2026-11-30); drop this
-# when a libmodsecurity release bundles v4.0.3 or later. v4.0.3 is a lightweight tag: the commit decides.
+# detection fixes of v4.0.1/v4.0.2. v3.0.18 bundles this very commit (ModSecurity PR #3789): the pin stays as the
+# check that it does (and check-updates.sh watches libinjection by it). v4.0.3 is a lightweight tag: the commit decides.
 export MODSECURITY_LIBINJECTION_TAG=v4.0.3
 export MODSECURITY_LIBINJECTION_COMMIT=40946c5c6a0800a6d6c77d829635e66a6353a934
 
@@ -234,7 +237,7 @@ get_src 6f0e023e40149b19c8f9548a648ac53ac010e27829aee109abe88106609c041f \
 get_src f09851e6309560a8ff3e901548405066c83f1f6ff88aa7171e0763bd9514762b \
         "https://github.com/atomx/nginx-http-auth-digest/archive/$NGINX_DIGEST_AUTH.tar.gz" "nginx-http-auth-digest"
 
-get_src bb596d146ad0650014168dda9dc8d07c50a070010044c95ed0d167a9a78e63a1 \
+get_src fd5031e53df5707a86c8e52bdc87565ab2c02511375fbfeb768aff1c177e7859 \
         "https://github.com/owasp-modsecurity/ModSecurity-nginx/archive/$MODSECURITY_VERSION.tar.gz" "ModSecurity-nginx"
 
 get_src e32400901de5761b8fa0d707c0464de8295e5bb66c463352fe9b6aacf4edcb0a \
@@ -374,9 +377,10 @@ git -C others/libinjection checkout -q "$MODSECURITY_LIBINJECTION_COMMIT" 2>/dev
     git -C others/libinjection checkout -q "$MODSECURITY_LIBINJECTION_COMMIT"; }
 [ "$(git -C others/libinjection rev-parse HEAD)" = "$MODSECURITY_LIBINJECTION_COMMIT" ] ||
   { echo "others/libinjection is not $MODSECURITY_LIBINJECTION_COMMIT" >&2; exit 12; }
-grep -q '^libinjection_la_CFLAGS = -D LIBINJECTION_VERSION=' others/Makefile.am ||
-  { echo "others/Makefile.am no longer sets libinjection's version: check MODSECURITY_LIBINJECTION_COMMIT" >&2; exit 12; }
-sed -i '/^libinjection_la_CFLAGS = -D LIBINJECTION_VERSION=/d' others/Makefile.am
+# v3.0.18 dropped that line itself; remove it only where it is still there
+if grep -q '^libinjection_la_CFLAGS = -D LIBINJECTION_VERSION=' others/Makefile.am; then
+  sed -i '/^libinjection_la_CFLAGS = -D LIBINJECTION_VERSION=/d' others/Makefile.am
+fi
 grep -q "\"${MODSECURITY_LIBINJECTION_TAG#v}\"" others/libinjection/src/libinjection_sqli.c ||
   { echo "libinjection at $MODSECURITY_LIBINJECTION_COMMIT does not say ${MODSECURITY_LIBINJECTION_TAG#v}" >&2; exit 12; }
 
