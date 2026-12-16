@@ -396,6 +396,7 @@ owasp-modsecurity/ModSecurity mod_security2
 "
 REVIEWED_COMMITS="
 openresty/lua-nginx-module f4183362baaa not taken: \"stricter security guards\" adds a NULL check of the request pointer to the FFI entry points of the ssl and proxy_ssl hooks; a call with a request behaves as before, lua-resty-core checks for a request before every such call, and only Lua that calls the C functions itself could pass none; it comes with the next lua-nginx-module release — 2026-12-12
+openresty/lua-nginx-module e19743f3e53b not taken: \"clean up abandoned Lua contexts across redirects and errors\" fixes Lua that waits (ngx.req.read_body, a cosocket, a light thread, a semaphore, ngx.location.capture) while nginx rejects the request body (413, 400) or an output filter finalizes or redirects the request; our Lua waits during a request only in the auth-keepalive external auth (ngx.location.capture without a body, finished before its ngx.exit), and its one ngx.req.read_body is the configuration endpoint on a unix socket with client-certificate TLS, which only the controller reaches; it comes with the next lua-nginx-module release — 2026-12-16
 "
 echo "==> fixes the vulnerability feeds miss: repository advisories, OpenResty masters"
 # repository -> the version we build: a build.sh tag (a commit pin counts as its <VAR>_TAG), else the tag of the
