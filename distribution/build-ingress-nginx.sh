@@ -357,6 +357,8 @@ local_digest_ref() {
 # the saved image. Not docker push: it mounts layers that another repository of the same registry has (the
 # base's layers from the base repository), and ghcr.io refuses such a mount into a package that does not
 # exist yet ("unknown blob": the first release, 2026-12-08).
+# docker save is safe here: the image was built in this run, so its layers are in Docker's store (moby#49784, a
+# pull that skips the blob of a layer whose snapshot exists, concerns pulled images; Docker 29.4.2 on the runners)
 push_image() {
   local t="$WORK/push-image.tar" d
   docker save "$1" -o "$t" || die "cannot save $1"
@@ -674,6 +676,10 @@ fi
 # does fail when Alpine's index, read now from the image's own repositories, has any other version of the
 # package than the image's (the build missed it), lacks the package, or cannot be read; and every other finding
 # (Go binaries) fails as before. The refresh picks the fix up once every architecture has it.
+# The exception expires: past this date, a finding that still waits fails the build again, until a reviewed commit
+# moves the date (2026-12-19: Alpine's ARM build hosts frozen since 2026-12-15, no ETA; check-updates.sh warns
+# while aarch64 lags). A dated exception, as other projects' hard gates handle per-architecture lag.
+ALPINE_WAIT_UNTIL=2027-01-15
 blocking=""; waiting=""
 if [ -n "$fixable" ]; then
   printf '%s\n' "$fixable" > "$RD/fixable.tsv"
@@ -713,6 +719,10 @@ for cls, pkg, installed, line in rows:
 PY
 )" || die "cannot classify the fixable findings"
   blocking="$(sed -n 's/^FAIL\t//p' <<<"$classified")"; waiting="$(sed -n 's/^WAIT\t//p' <<<"$classified")"
+  if [ -n "$waiting" ] && [ "$(date -u +%F)" \> "$ALPINE_WAIT_UNTIL" ]; then
+    blocking="$(printf '%s\n%s' "$blocking" "$(awk -v d="$ALPINE_WAIT_UNTIL" '{print $0 " (waiting for Alpine expired on " d ")"}' <<<"$waiting")" | sed '/^$/d')"
+    waiting=""
+  fi
   rm -f "$RD/fixable.tsv"
 fi
 if [ -n "$waiting" ]; then
