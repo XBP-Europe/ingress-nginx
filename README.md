@@ -98,6 +98,9 @@ and how the change was tested.
   peer is freed). Not taken: `server_header` and `builtin_error_page_footer` (they make nginx call
   itself "openresty" in the Server header, `nginx -V` and error pages) and `no_pool` (OpenResty's
   debugging allocator, not in its releases). njs removed.
+- One nginx fix from after 1.31.11, as patch 41: `upstream_upgrade_buffer_hang` (nginx `33add65cffda`: an
+  upgraded connection such as a WebSocket no longer stalls when the backend's 101 response header fills
+  `proxy-buffer-size` exactly), tested by nginx-tests' `proxy_upgrade.t`.
 - lua-nginx-module, stream-lua and LuaJIT at reviewed master commits after OpenResty 1.31.9.1's, for the
   bugfixes since (`images/nginx/rootfs/build.sh`).
 - libmodsecurity 3.0.17 and OWASP CRS 4.31.0.
