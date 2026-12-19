@@ -718,6 +718,12 @@ type Configuration struct {
 	// Block all requests with given Referer headers
 	BlockReferers []string `json:"block-referers"`
 
+	// AllowHostMismatch passes a request whose Host header names another host than the one nginx selected the
+	// server by (an absolute-form request line's host, or HTTP/2's :authority) to the backend with that Host header
+	// (xbp). By default such a request is answered with 400: the server's rules were not for the host the backend
+	// is told. Default false.
+	AllowHostMismatch bool `json:"allow-host-mismatch"`
+
 	// Lua shared dict configuration data / certificate data
 	LuaSharedDicts map[string]int `json:"lua-shared-dicts"`
 
