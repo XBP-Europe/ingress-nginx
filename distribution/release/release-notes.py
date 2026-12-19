@@ -4,7 +4,8 @@
   release-notes.py RECORD N CHART_VERSION CHART_DIGEST PUBLIC CHARTS [CHANGES [TRIVY_REPORT...]] > notes.md
 
 PUBLIC is the image packages' path (ghcr.io/xbp-europe/ingress-nginx), CHARTS the chart repository's
-(ghcr.io/xbp-europe/charts). CHANGES (changes.py) adds the sections "Compatibility" (the Kubernetes versions
+(ghcr.io/xbp-europe/charts). CHANGES (changes.py) adds the sections "Changes" (the commits since the previous
+release, CI, chore and test commits as a count), "Compatibility" (the Kubernetes versions
 tested, the upgrade notes) and "Security fixes" (the CVE and GHSA ids the commits since the previous release
 name). TRIVY_REPORTs (a build's or a refresh's, one per platform) add "Known issues": the fixable HIGH and CRITICAL
 findings left in the OS packages (a fix the distribution has not published for that architecture yet) and in
@@ -53,6 +54,7 @@ def main(argv):
             if r.get("geoip") else "- No GeoIP database.",
             ""]
     if changes is not None:
+        out += changes_list(changes, r, repo)
         out += changes_sections(changes, repo)
     out += known_section(known)
     out += ["## Gate", ""]
@@ -135,6 +137,42 @@ def known_section(known):
                 f"({', '.join(sorted(k['where']))})" for k in bins]
         out += [""]
     return out
+
+
+# commits a release reader needs no line for: summarised with a link to all of them
+QUIET_TYPES = {"ci", "chore", "test", "tests", "style"}
+COMMIT_TYPE = re.compile(r"^([a-z]+)(\([^)]*\))?!?:")
+
+
+def changes_list(ch, r, repo):
+    """The Changes section: every commit since the previous release, the CI, chore and test ones as a count."""
+    prev = ch.get("previous")
+    if prev is None:
+        return []
+    out = ["## Changes", ""]
+    commits = ch.get("changes")
+    if commits is None:   # a changes.json from before the list existed
+        return []
+    if not commits:
+        if r.get("refresh_of"):
+            out += [f"No source change since release {prev['n']}: this OS refresh rebuilds release {prev['n']}'s images "
+                    "with the newest Alpine packages and GeoIP database.", ""]
+        else:
+            out += [f"No source change since release {prev['n']}.", ""]
+        return out
+    listed, quiet = [], 0
+    for c in commits:
+        m = COMMIT_TYPE.match(c["subject"])
+        if m and m.group(1) in QUIET_TYPES:
+            quiet += 1
+        else:
+            listed.append(c)
+    compare = f"{repo}/compare/{prev['source_commit'][:12]}...{r['source_commit'][:12]}"
+    out += [f"Since release {prev['n']} ([all {len(commits)} commits]({compare})):", ""]
+    out += [f"- {c['subject']} ([`{c['commit'][:12]}`]({repo}/commit/{c['commit']}))" for c in listed]
+    if quiet:
+        out += [f"- and {quiet} commit(s) to CI, tooling and tests"]
+    return out + [""]
 
 
 def changes_sections(ch, repo):
