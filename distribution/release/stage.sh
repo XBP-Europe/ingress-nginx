@@ -110,6 +110,9 @@ for k in same:
 arches = [b["arch"] for b in builds]
 if len(set(arches)) != len(arches):
     sys.exit(f"an architecture is built twice: {arches}")
+# a release is both architectures (forkline #718: a publish with one missing went out)
+if sorted(arches) != ["amd64", "arm64"]:
+    sys.exit(f"a release needs exactly amd64 and arm64, the builds are {sorted(arches)}")
 def image(kind, idx):
     repos = {b[kind]["repository"] for b in builds}
     if len(repos) != 1:

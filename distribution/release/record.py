@@ -28,6 +28,8 @@ def die(msg):
 def image(part, name):
     if not DIGEST.match(part.get("index", "")) or not part.get("platforms"):
         die(f"the staged record has no {name} index and platforms")
+    if sorted(part["platforms"]) != ["amd64", "arm64"] or not all(DIGEST.match(d) for d in part["platforms"].values()):
+        die(f"the staged record's {name} is not exactly an amd64 and an arm64 digest: {part['platforms']}")
     return {"index_digest": part["index"], "platform_digests": part["platforms"], "staged_in": part["repository"]}
 
 
