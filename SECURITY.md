@@ -33,3 +33,5 @@ anyone upgrading (section "Compatibility").
 | Line | Based on | Supported |
 |---|---|---|
 | `release-v1.15` | `chainguard-forks/ingress-nginx` `controller-v1.15.20` | yes |
+
+Kubernetes: every release is tested in kind on **1.34, 1.35, 1.36 and 1.37** (the kind smoke test; the full e2e suite runs on 1.35, the version upstream's e2e pins). A new Kubernetes minor joins these tests once kind publishes a node image for it (1.38: none yet, 2026-12-19); until then it is untested, not unsupported. A minor that kind and the Kubernetes project no longer maintain leaves the tests with the next release that drops it; the release notes name the tested versions.
