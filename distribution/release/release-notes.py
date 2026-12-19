@@ -6,12 +6,13 @@
 PUBLIC is the image packages' path (ghcr.io/xbp-europe/ingress-nginx), CHARTS the chart repository's
 (ghcr.io/xbp-europe/charts). CHANGES (changes.py) adds the sections "Compatibility" (the Kubernetes versions
 tested, the upgrade notes) and "Security fixes" (the CVE and GHSA ids the commits since the previous release
-name). TRIVY_REPORTs (a refresh's, one per platform: verify-refresh.sh) add "Known issues": the fixable HIGH and
-CRITICAL findings outside the OS packages, in the binaries a refresh keeps (a build's gate fails on any). Reads
-GITHUB_SERVER_URL and GITHUB_REPOSITORY. Exit 0 ok, 2 usage.
+name). TRIVY_REPORTs (a build's or a refresh's, one per platform) add "Known issues": the fixable HIGH and CRITICAL
+findings left in the OS packages (a fix the distribution has not published for that architecture yet) and in
+the binaries (a refresh keeps them; a build's gate fails on any). Reads GITHUB_SERVER_URL and GITHUB_REPOSITORY. Exit 0 ok, 2 usage.
 """
 import json
 import os
+import re
 import sys
 
 
@@ -86,31 +87,54 @@ def main(argv):
     return 0
 
 
+def report_arch(path, report):
+    """The architecture a Trivy report is about: its image's, else one named in its path (build-arm64/...)."""
+    arch = ((report.get("Metadata") or {}).get("ImageConfig") or {}).get("architecture", "")
+    if not arch:
+        m = re.search(r"(amd64|arm64)", path)
+        arch = m.group(1) if m else "?"
+    return arch
+
+
 def known_findings(reports):
-    """The fixable HIGH/CRITICAL findings outside the OS packages of Trivy reports, once each across platforms."""
+    """The fixable HIGH/CRITICAL findings of Trivy reports (a build's or a refresh's, one per platform), once each:
+    in the OS packages, where every build and refresh installs the newest package, a fix that is still missing is
+    one the distribution has not published for that architecture yet (2026-12: Alpine's aarch64 builders stalled),
+    listed with its architectures; in the binaries, with their targets."""
     found = {}
     for path in reports:
-        for res in json.load(open(path, encoding="utf-8")).get("Results") or []:
-            if res.get("Class") == "os-pkgs":
-                continue
+        report = json.load(open(path, encoding="utf-8"))
+        arch = report_arch(path, report)
+        for res in report.get("Results") or []:
+            os_pkg = res.get("Class") == "os-pkgs"
             for v in res.get("Vulnerabilities") or []:
                 if v.get("Severity") in ("HIGH", "CRITICAL") and v.get("FixedVersion"):
-                    key = (v["VulnerabilityID"], v["PkgName"], v.get("InstalledVersion", ""))
-                    found.setdefault(key, {"id": v["VulnerabilityID"], "severity": v["Severity"], "pkg": v["PkgName"],
-                                           "installed": v.get("InstalledVersion", ""), "fixed": v["FixedVersion"],
-                                           "targets": set()})["targets"].add(res.get("Target", "?"))
+                    key = ("os" if os_pkg else "bin", v["VulnerabilityID"], v["PkgName"], v.get("InstalledVersion", ""))
+                    k = found.setdefault(key, {"kind": key[0], "id": v["VulnerabilityID"], "severity": v["Severity"],
+                                               "pkg": v["PkgName"], "installed": v.get("InstalledVersion", ""),
+                                               "fixed": v["FixedVersion"], "where": set()})
+                    k["where"].add(arch if os_pkg else res.get("Target", "?"))
     return [found[k] for k in sorted(found)]
 
 
 def known_section(known):
     if not known:
         return []
-    out = ["## Known issues", "",
-           "Found in the binaries this OS refresh keeps unchanged; the next build fixes them (an OS refresh cannot):", ""]
-    for k in known:
-        out.append(f"- {k['severity']} {k['id']}: {k['pkg']} {k['installed']}, fixed in {k['fixed']} "
-                   f"({', '.join(sorted(k['targets']))})")
-    return out + [""]
+    out = ["## Known issues", ""]
+    os_ = [k for k in known if k["kind"] == "os"]
+    bins = [k for k in known if k["kind"] == "bin"]
+    if os_:
+        out += ["In OS packages whose fix the distribution has not published for these architectures yet (the build "
+                "installs the newest package there is); an OS refresh brings it once it is out:", ""]
+        out += [f"- {k['severity']} {k['id']}: {k['pkg']} {k['installed']}, fixed in {k['fixed']} "
+                f"({', '.join(sorted(k['where']))})" for k in os_]
+        out += [""]
+    if bins:
+        out += ["In the binaries (an OS refresh keeps them unchanged; the next build fixes them):", ""]
+        out += [f"- {k['severity']} {k['id']}: {k['pkg']} {k['installed']}, fixed in {k['fixed']} "
+                f"({', '.join(sorted(k['where']))})" for k in bins]
+        out += [""]
+    return out
 
 
 def changes_sections(ch, repo):
