@@ -54,6 +54,11 @@
       "groupName": "Alpine"
     },
     {
+      "description": "Go in one PR: the golang images' patch releases and digests and Go's tools (govulncheck), so one Go security release is one build and one review (as NGF groups by ecosystem); a new Go minor still waits for approval below",
+      "matchPackageNames": ["golang", "golang.org/x/vuln"],
+      "groupName": "Go"
+    },
+    {
       "description": "A new Alpine or Go minor changes the base of every build: only on request from the dependency dashboard",
       "matchPackageNames": ["alpine", "golang"],
       "matchUpdateTypes": ["minor"],

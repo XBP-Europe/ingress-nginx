@@ -146,6 +146,7 @@ case_ "the staged record names both indexes and every platform digest" expect-ok
     and .geoip.release == \"2026-12\"' record.json"
 jq '.release_tag = "v1.15.19-dev.g473215ec"' build-amd64-473215ec.json > build-amd64-dev.json
 jq '.release_tag = "v1.15.19-dev.g473215ec"' build-arm64-473215ec.json > build-arm64-dev.json
+case_ "a record of one architecture is refused" expect-fail "$STAGE" record "$CI" "$BI" build-amd64-473215ec.json
 case_ "dev builds make no record" expect-fail "$STAGE" record "$CI" "$BI" build-amd64-dev.json build-arm64-dev.json
 case_ "builds of different commits make no record" expect-fail "$STAGE" record "$CI" "$BI" build-amd64-473215ec.json build-arm64-01234567.json
 CX="$("$STAGE" index "$S" mixed "$CA" "$(field .controller.digest build-arm64-01234567.json)" 2>>"$LOG")"

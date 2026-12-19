@@ -26,18 +26,18 @@ CRANE_VERSION=v0.22.1
 # renovate: datasource=github-releases depName=oras-project/oras
 ORAS_VERSION=v1.4.0
 # renovate: datasource=github-releases depName=sigstore/cosign
-COSIGN_VERSION=v3.1.6
+COSIGN_VERSION=v3.1.7
 case "$(uname -m)" in
   x86_64)
     A=amd64; CRANE_A=x86_64
     CRANE_SHA=0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
     ORAS_SHA=d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1
-    COSIGN_SHA=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6 ;;
+    COSIGN_SHA=51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe ;;
   aarch64 | arm64)
     A=arm64; CRANE_A=arm64
     CRANE_SHA=898c0cff975f898a33e8c4580bdafb0e7c02c7faa33374e946762f97c4ab7110
     ORAS_SHA=0791fc200831563e498638d30e8ee8aac20ad1da2610760120fe3f770e12a8a4
-    COSIGN_SHA=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334 ;;
+    COSIGN_SHA=c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977 ;;
   *) echo "no pinned tools for $(uname -m)" >&2; exit 1 ;;
 esac
 fetch crane  "https://github.com/google/go-containerregistry/releases/download/$CRANE_VERSION/go-containerregistry_Linux_$CRANE_A.tar.gz" \
