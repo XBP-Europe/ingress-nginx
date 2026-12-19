@@ -168,6 +168,11 @@ type Configuration struct {
 	// ModSecuritySnippet adds custom rules to modsecurity section of nginx configuration
 	ModsecuritySnippet string `json:"modsecurity-snippet"`
 
+	// ModsecurityStripRange removes the client's Range and If-Range from the requests that locations with
+	// ModSecurity on pass to their backends, so that a backend answers the complete response ModSecurity
+	// inspects, not a part of it (byte ranges are lost there: video seeking, download resume). Default false.
+	ModsecurityStripRange bool `json:"modsecurity-strip-range"`
+
 	// ClientHeaderBufferSize allows to configure a custom buffer
 	// size for reading client request header
 	// https://nginx.org/en/docs/http/ngx_http_core_module.html#client_header_buffer_size

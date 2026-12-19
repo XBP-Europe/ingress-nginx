@@ -333,6 +333,7 @@ var funcMap = text_template.FuncMap{
 	"buildOpentelemetryForLocation":      buildOpentelemetryForLocation,
 	"shouldLoadOpentelemetryModule":      shouldLoadOpentelemetryModule,
 	"buildModSecurityForLocation":        buildModSecurityForLocation,
+	"modSecurityActive":                  modSecurityActive,
 	"buildModSecurityForServer":          buildModSecurityForServer,
 	"buildMirrorLocations":               buildMirrorLocations,
 	"shouldLoadAuthDigestModule":         shouldLoadAuthDigestModule,
@@ -1589,6 +1590,18 @@ func shouldLoadOpentelemetryModule(c, s interface{}) bool {
 		}
 	}
 	return false
+}
+
+// modSecurityActive tells whether ModSecurity inspects a location: switched on in the ConfigMap or by the
+// location's annotation, and not switched off by the annotation (as buildModSecurityForLocation decides).
+// ModSecurity switched on in a snippet is not seen.
+//
+//nolint:gocritic // Ignore passing cfg by pointer error
+func modSecurityActive(cfg config.Configuration, location *ingress.Location) bool {
+	if location.ModSecurity.EnableSet && !location.ModSecurity.Enable {
+		return false
+	}
+	return cfg.EnableModsecurity || location.ModSecurity.Enable
 }
 
 //nolint:gocritic // Ignore passing cfg by pointer error

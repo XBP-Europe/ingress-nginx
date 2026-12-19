@@ -1398,6 +1398,11 @@ stream {
             # mitigate HTTPoxy Vulnerability
             # https://www.nginx.com/blog/mitigating-the-httpoxy-vulnerability-with-nginx/
             {{ $proxySetHeader }} Proxy                  "";
+            {{ if and $all.Cfg.ModsecurityStripRange (modSecurityActive $all.Cfg $location) }}
+            # modsecurity-strip-range: the backend answers the complete response, which ModSecurity inspects
+            {{ $proxySetHeader }} Range                  "";
+            {{ $proxySetHeader }} If-Range               "";
+            {{ end }}
 
             # Custom headers to proxied server
             {{ range $k, $v := $all.ProxySetHeaders }}
@@ -1482,6 +1487,10 @@ stream {
 
             {{ if (eq $location.BackendProtocol "FCGI") }}
             include /etc/nginx/fastcgi_params;
+            {{ if and $all.Cfg.ModsecurityStripRange (modSecurityActive $all.Cfg $location) }}
+            fastcgi_param HTTP_RANGE    "";
+            fastcgi_param HTTP_IF_RANGE "";
+            {{ end }}
             {{ end }}
             {{- if $location.FastCGI.Index -}}
             fastcgi_index {{ $location.FastCGI.Index | quote }};
