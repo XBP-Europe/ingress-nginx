@@ -488,6 +488,9 @@ To use an existing service that provides authentication the Ingress rule can be 
 nginx.ingress.kubernetes.io/auth-url: "URL to the authentication service"
 ```
 
+!!! warning "TLS to an https auth-url is not verified by default"
+    nginx does not check the certificate of an `https` auth-url (`proxy_ssl_verify` is off by default): whoever can intercept the way to the authentication service can answer for it. The auth subrequest verifies it only through the server's proxy SSL settings: set `nginx.ingress.kubernetes.io/proxy-ssl-secret` (with the CA that signed the service's certificate) and `nginx.ingress.kubernetes.io/proxy-ssl-verify: "on"` on the Ingress, and leave the ConfigMap key `proxy-ssl-location-only` unset, so that they apply to the whole server. A service in the cluster reached over plain `http` has the same exposure on the network between the pods.
+
 Additionally it is possible to set:
 
 * `nginx.ingress.kubernetes.io/auth-keepalive`:
