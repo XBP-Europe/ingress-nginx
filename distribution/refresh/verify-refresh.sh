@@ -40,8 +40,9 @@ git -C "$REPO" show "$SRC:images/nginx/rootfs/build.sh" > "$W/build.sh" || die "
 "$HERE/../image-manifest.sh" "$NEW" "$W/build.sh" "${DOCKER_PLATFORM#linux/}" || die "the refreshed image is not as intended"
 
 # Trivy reads the refreshed image from the registry by its digest, not from Docker: with the containerd image
-# store a pulled image can lack layer content, which it then cannot export (Docker 29.4.2, ubuntu-26.04 runner
-# image 20261207; distribution/ci/cve-check.sh). The staging package is private: Docker's login is lent read-only.
+# store a pull skips the layer blobs whose snapshot is already there, which it then cannot export (moby#49784,
+# fixed in Docker 29.9.0; the ubuntu-26.04 runners have 29.4.2; distribution/ci/cve-check.sh). The staging
+# package is private: Docker's login is lent read-only.
 [[ "$NEW" =~ @sha256:[0-9a-f]{64}$ ]] || die "the refreshed image is not named by its digest: $NEW"
 cfg="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
 [ -f "$cfg" ] || die "no Docker login ($cfg) for Trivy to read $NEW"
