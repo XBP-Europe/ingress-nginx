@@ -29,12 +29,12 @@ case "$(uname -m)" in
   x86_64)
     A=amd64
     KIND_SHA=aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
-    KUBECTL_SHA=ce77dd448bc306a1dee7b5913fa805b2dd1d6039340b8032b17be1b1c0c79f4d
+    KUBECTL_SHA=dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8
     HELM_SHA=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 ;;
   aarch64 | arm64)
     A=arm64
     KIND_SHA=20022bee6cfcd5086cb7234d218e3454e6090022f2a8f55d1fa7fcf42c3867a2
-    KUBECTL_SHA=3ad73beb978d0457a1f5368c79dd8bbc0b2205bce24ed74c7a14c305bb7b7beb
+    KUBECTL_SHA=266da77a984d697e61062c7e37ddfee81b95804913ea7e564a9188a04784d871
     HELM_SHA=4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637 ;;
   *) echo "no pinned tools for $(uname -m)" >&2; exit 1 ;;
 esac
