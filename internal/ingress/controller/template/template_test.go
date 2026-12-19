@@ -2104,6 +2104,34 @@ func TestModSecurityForLocation(t *testing.T) {
 	}
 }
 
+func TestModSecurityActive(t *testing.T) {
+	testCases := []struct {
+		description      string
+		isEnabledInCM    bool
+		isEnabledInLoc   bool
+		isEnableSetInLoc bool
+		expected         bool
+	}{
+		{"configmap enabled, no annotation", true, false, false, true},
+		{"configmap enabled, annotation enabled", true, true, true, true},
+		{"configmap enabled, annotation disabled", true, false, true, false},
+		{"configmap disabled, annotation enabled", false, true, true, true},
+		{"configmap disabled, annotation disabled", false, false, true, false},
+		{"configmap disabled, no annotation", false, false, false, false},
+	}
+	for _, tc := range testCases {
+		il := &ingress.Location{ModSecurity: modsecurity.Config{Enable: tc.isEnabledInLoc, EnableSet: tc.isEnableSetInLoc}}
+		if actual := modSecurityActive(config.Configuration{EnableModsecurity: tc.isEnabledInCM}, il); actual != tc.expected {
+			t.Errorf("%v: expected %v but returned %v", tc.description, tc.expected, actual)
+		}
+		// as buildModSecurityForLocation decides: off exactly when it renders nothing or "modsecurity off;"
+		d := buildModSecurityForLocation(config.Configuration{EnableModsecurity: tc.isEnabledInCM}, il)
+		if off := d == "modsecurity off;" || (d == "" && !tc.isEnabledInCM); off == tc.expected {
+			t.Errorf("%v: modSecurityActive %v disagrees with buildModSecurityForLocation %q", tc.description, tc.expected, d)
+		}
+	}
+}
+
 func TestBuildServerName(t *testing.T) {
 	testCases := []struct {
 		title    string
