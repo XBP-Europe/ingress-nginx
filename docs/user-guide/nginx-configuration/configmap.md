@@ -376,6 +376,9 @@ Disable IPV6 for nginx DNS resolver. _**default:**_ `false`; IPv6 resolving enab
 
 Enables underscores in header names. _**default:**_ is disabled
 
+!!! warning "High risk"
+    With underscores allowed, nginx gives `X_Foo` and `X-Foo` the same variable (`$http_x_foo`) and passes both to backends, so a client can send a header in the form a proxy or a backend does not expect (`X_Forwarded_For` next to a sanitized `X-Forwarded-For`; FastCGI backends see both as `HTTP_X_FOO`). nginx 1.31.11 fixed a buffer overflow on this path (CVE-2026-141132). Keep it off unless a backend needs such headers.
+
 ## enable-ocsp
 
 Enables [Online Certificate Status Protocol stapling](https://en.wikipedia.org/wiki/OCSP_stapling) (OCSP) support.
