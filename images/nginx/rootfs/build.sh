@@ -427,6 +427,9 @@ sed -i 's|SecAuditLogType Serial|SecAuditLogType Concurrent|g' /etc/nginx/modsec
 # Concurrent logging implies the log is stored in several files
 echo "SecAuditLogStorageDir /var/log/audit/" >> /etc/nginx/modsecurity/modsecurity.conf
 
+# this repository's rules for every ModSecurity deployment, with or without CRS (xbp/modsecurity-conf/: 200009)
+cat /xbp/modsecurity-conf/*.conf >> /etc/nginx/modsecurity/modsecurity.conf
+
 # Download owasp modsecurity crs
 cd /etc/nginx/
 

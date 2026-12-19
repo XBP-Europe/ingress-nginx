@@ -1,0 +1,57 @@
+---
+# The test-only rule 9449090 and its exclusion "!ARGS:/^xbp_ex/" (distribution/crs-tests/rules/xbp-test-rules.conf),
+# run with CRS's suite by run-crs-tests.sh: since libmodsecurity 3.0.18 a regex exclusion removes ARGS only, not
+# ARGS_NAMES (fifth review of other nginx-based controllers, item 9). Fails when the library changes the scope.
+meta:
+  author: "XBP Europe"
+  description: "Regex exclusion scope of SecRuleUpdateTargetById (libmodsecurity 3.0.18)"
+rule_id: 9449090
+tests:
+  - test_id: 9101
+    desc: "the excluded argument's value is not inspected"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: "localhost"
+            User-Agent: "OWASP CRS test agent"
+            Accept: "*/*"
+          method: GET
+          port: 80
+          uri: "/get?xbp_ex1=xbpcanary"
+          version: "HTTP/1.1"
+        output:
+          log:
+            no_expect_ids: [9449090]
+  - test_id: 9102
+    desc: "an argument name is still inspected: ARGS_NAMES is not excluded by !ARGS:/^xbp_ex/"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: "localhost"
+            User-Agent: "OWASP CRS test agent"
+            Accept: "*/*"
+          method: GET
+          port: 80
+          uri: "/get?xbp_exxbpcanary=1"
+          version: "HTTP/1.1"
+        output:
+          log:
+            expect_ids: [9449090]
+  - test_id: 9103
+    desc: "an argument the exclusion does not name is inspected"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: "localhost"
+            User-Agent: "OWASP CRS test agent"
+            Accept: "*/*"
+          method: GET
+          port: 80
+          uri: "/get?other=xbpcanary"
+          version: "HTTP/1.1"
+        output:
+          log:
+            expect_ids: [9449090]
