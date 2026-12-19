@@ -623,7 +623,8 @@ echo "Go binaries compiled with go$GO_VER"
 # One Trivy scan of the controller image (it contains the base, so this covers the OS packages too),
 # before anything of the controller is pushed. The JSON report lists all packages, so the CycloneDX
 # SBOM is converted from it rather than from a second scan. Fixable HIGH/CRITICAL findings fail the
-# build unless --allow-findings; unfixed ones are reported only (nothing to update to).
+# build unless --allow-findings; unfixed ones are reported only (nothing to update to), and so are OS
+# packages whose fix Alpine has not published for this architecture yet (see below).
 step "7/8 scan the controller image (Trivy)"
 REPORT_DIR="${REPORT_DIR:-$WORK/reports}"
 RD="$REPORT_DIR/$CONTROLLER_TAG"
@@ -652,7 +653,9 @@ for r in d.get("Results", []):
     for v in r.get("Vulnerabilities") or []:
         sev[v["Severity"]] += 1
         if v["Severity"] in ("HIGH", "CRITICAL") and v.get("FixedVersion"):
-            fix.append(f'{v["Severity"]} {v["VulnerabilityID"]} {v["PkgName"]} {v["InstalledVersion"]} -> {v["FixedVersion"]} ({r["Target"]})')
+            # class, package, installed version, the finding
+            fix.append("\t".join([r.get("Class", ""), v["PkgName"], v["InstalledVersion"],
+                f'{v["Severity"]} {v["VulnerabilityID"]} {v["PkgName"]} {v["InstalledVersion"]} -> {v["FixedVersion"]} ({r["Target"]})']))
 counts = ", ".join(f"{k} {sev[k]}" for k in ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN") if sev[k]) or "none"
 print(f"Trivy: {pkgs} packages, findings: {counts}", file=sys.stderr)
 print("\n".join(fix))
@@ -665,14 +668,65 @@ if [ "$PUSH" = 1 ]; then  # the base is published too, with its own SBOM; its pa
     die "Trivy could not make the SBOM of the base $BASE_IMAGE"
   echo "SBOM of the base: $RD/sbom-base.cdx.json"
 fi
+# An OS package whose fix Alpine has not yet published for this architecture cannot be fixed by a build: the
+# image's RUN steps `apk upgrade` to the newest version there is (2026-12: aarch64 kept busybox 1.38.0-r9 for
+# days while x86_64 had the fix). Such a finding waits for Alpine: reported, and in the report, not failed. It
+# does fail when Alpine's index, read now from the image's own repositories, has any other version of the
+# package than the image's (the build missed it), lacks the package, or cannot be read; and every other finding
+# (Go binaries) fails as before. The refresh picks the fix up once every architecture has it.
+blocking=""; waiting=""
 if [ -n "$fixable" ]; then
-  echo "$fixable" | sed 's/^/  /'
+  printf '%s\n' "$fixable" > "$RD/fixable.tsv"
+  if grep -q '^os-pkgs' "$RD/fixable.tsv"; then
+    repos="$(run 'cat /etc/apk/repositories')" || die "cannot read the image's /etc/apk/repositories"
+  else repos=""; fi
+  classified="$(python3 -I - "$ARCH" "$RD/fixable.tsv" "$repos" <<'PY'
+import io, sys, tarfile, urllib.request
+arch = {"amd64": "x86_64", "arm64": "aarch64"}[sys.argv[1]]
+rows = [l.split("\t", 3) for l in open(sys.argv[2]).read().splitlines() if l]
+repos = [l.strip() for l in sys.argv[3].splitlines() if l.strip().startswith("https://")]
+avail, err = {}, None
+if any(r[0] == "os-pkgs" for r in rows):
+    try:
+        if not repos:
+            raise ValueError("no https repository in /etc/apk/repositories")
+        for repo in repos:
+            url = f"{repo.rstrip('/')}/{arch}/APKINDEX.tar.gz"
+            with urllib.request.urlopen(url, timeout=60) as f:
+                data = f.read()
+            with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
+                text = t.extractfile("APKINDEX").read().decode()
+            for rec in text.split("\n\n"):
+                kv = dict(l.split(":", 1) for l in rec.splitlines() if len(l) > 1 and l[1] == ":")
+                if "P" in kv and "V" in kv:
+                    avail.setdefault(kv["P"], set()).add(kv["V"])
+    except Exception as e:
+        err = f"{type(e).__name__}: {e}"
+for cls, pkg, installed, line in rows:
+    if cls == "os-pkgs" and err is None and avail.get(pkg) == {installed}:
+        print(f"WAIT\t{line}: Alpine's {arch} index has {pkg} {installed} only")
+    elif cls == "os-pkgs":
+        have = ", ".join(sorted(avail.get(pkg, []))) or "none"
+        print(f"FAIL\t{line}: Alpine's {arch} index: {err or 'has ' + have}")
+    else:
+        print(f"FAIL\t{line}")
+PY
+)" || die "cannot classify the fixable findings"
+  blocking="$(sed -n 's/^FAIL\t//p' <<<"$classified")"; waiting="$(sed -n 's/^WAIT\t//p' <<<"$classified")"
+  rm -f "$RD/fixable.tsv"
+fi
+if [ -n "$waiting" ]; then
+  echo "$(echo "$waiting" | wc -l) fixable HIGH/CRITICAL findings wait for Alpine (not published for $ARCH yet; reported, not failed):"
+  echo "$waiting" | sed 's/^/  /'
+fi
+if [ -n "$blocking" ]; then
+  echo "$blocking" | sed 's/^/  /'
   if [ "$ALLOW_FINDINGS" = 1 ]; then
-    echo "WARNING: $(echo "$fixable" | wc -l) fixable HIGH/CRITICAL findings in $CONTROLLER_TAG (--allow-findings)"
+    echo "WARNING: $(echo "$blocking" | wc -l) fixable HIGH/CRITICAL findings in $CONTROLLER_TAG (--allow-findings)"
   else
-    die "$(echo "$fixable" | wc -l) fixable HIGH/CRITICAL findings in $CONTROLLER_REF (fix them, or --allow-findings for a trial)"
+    die "$(echo "$blocking" | wc -l) fixable HIGH/CRITICAL findings in $CONTROLLER_REF (fix them, or --allow-findings for a trial)"
   fi
-else
+elif [ -z "$waiting" ]; then
   echo "no fixable HIGH/CRITICAL findings"
 fi
 
