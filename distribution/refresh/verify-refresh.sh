@@ -39,9 +39,15 @@ git -C "$REPO" show "$SRC:distribution/smoke/snapshots/nginx.conf" > "$W/nginx.c
 git -C "$REPO" show "$SRC:images/nginx/rootfs/build.sh" > "$W/build.sh" || die "no build.sh in $SRC"
 "$HERE/../image-manifest.sh" "$NEW" "$W/build.sh" "${DOCKER_PLATFORM#linux/}" || die "the refreshed image is not as intended"
 
-docker run --rm --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)" -e HOME=/tmp \
-  -v /var/run/docker.sock:/var/run/docker.sock -v "$RD:/out" "$TRIVY_IMAGE" image --quiet --scanners vuln \
-  --list-all-pkgs --format json --output /out/trivy-report.json "$NEW" || die "Trivy scan failed"
+# Trivy reads the refreshed image from the registry by its digest, not from Docker: with the containerd image
+# store a pulled image can lack layer content, which it then cannot export (Docker 29.4.2, ubuntu-26.04 runner
+# image 20261207; distribution/ci/cve-check.sh). The staging package is private: Docker's login is lent read-only.
+[[ "$NEW" =~ @sha256:[0-9a-f]{64}$ ]] || die "the refreshed image is not named by its digest: $NEW"
+cfg="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
+[ -f "$cfg" ] || die "no Docker login ($cfg) for Trivy to read $NEW"
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$cfg:/tmp/.docker/config.json:ro" -v "$RD:/out" \
+  "$TRIVY_IMAGE" image --quiet --image-src remote --platform "$DOCKER_PLATFORM" --scanners vuln --list-all-pkgs \
+  --format json --output /out/trivy-report.json "$NEW" || die "Trivy scan failed"
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$RD:/out" "$TRIVY_IMAGE" convert --quiet \
   --format cyclonedx --output /out/sbom.cdx.json /out/trivy-report.json || die "no SBOM"
 python3 -I - "$RD/trivy-report.json" <<'PY'
