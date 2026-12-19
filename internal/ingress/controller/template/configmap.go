@@ -466,6 +466,7 @@ func ReadConfig(src map[string]string) config.Configuration {
 	if err != nil {
 		klog.Warningf("unexpected error merging defaults: %v", err)
 	}
+	to.SSLECDHCurve = sanitizeECDHCurve(to.SSLECDHCurve)
 
 	hash, err := hashstructure.Hash(to, hashstructure.FormatV1, &hashstructure.HashOptions{
 		TagName: "json",
@@ -477,6 +478,60 @@ func ReadConfig(src map[string]string) config.Configuration {
 	to.Checksum = fmt.Sprintf("%v", hash)
 
 	return to
+}
+
+// tlsGroups are the TLS group names of OpenSSL 3.5's default provider (lower case): the ones ssl-ecdh-curve can name
+var tlsGroups = sets.New[string](
+	"x25519mlkem768", "secp256r1mlkem768", "secp384r1mlkem1024", "mlkem512", "mlkem768", "mlkem1024",
+	"x25519", "x448", "secp256r1", "prime256v1", "p-256", "secp384r1", "p-384", "secp521r1", "p-521",
+	"brainpoolp256r1", "brainpoolp384r1", "brainpoolp512r1", "brainpoolp256r1tls13", "brainpoolp384r1tls13",
+	"brainpoolp512r1tls13", "ffdhe2048", "ffdhe3072", "ffdhe4096", "ffdhe6144", "ffdhe8192",
+)
+
+var ecdhCurveValue = regexp.MustCompile(`^[A-Za-z0-9_:?*/-]+$`)
+
+// sanitizeECDHCurve keeps ssl-ecdh-curve from failing every reload (xbp). nginx passes it to OpenSSL, which refuses
+// a list with an unknown name, and then nginx -t refuses every new configuration until the ConfigMap changes. In
+// a plain list of names, a name OpenSSL 3.5 is not known to have gets OpenSSL's "?" prefix (ignored if unknown,
+// used if known), and a list without one known name becomes "auto"; a value with other characters than a group
+// list has becomes "auto" too. A list in OpenSSL's own syntax (a name prefixed with ?, * or -, tuples with /,
+// DEFAULT) is passed as written.
+func sanitizeECDHCurve(v string) string {
+	v = strings.TrimSpace(v)
+	if strings.EqualFold(v, "auto") {
+		return v
+	}
+	if !ecdhCurveValue.MatchString(v) {
+		klog.Warningf("ssl-ecdh-curve %q is not a list of TLS group names: using auto", v)
+		return "auto"
+	}
+	names := make([]string, 0)
+	for _, n := range strings.Split(v, ":") {
+		if n == "" {
+			continue
+		}
+		if strings.ContainsAny(n[:1], "?*-") || strings.Contains(n, "/") || strings.EqualFold(n, "DEFAULT") {
+			return v
+		}
+		names = append(names, n)
+	}
+	known := 0
+	for i, n := range names {
+		if tlsGroups.Has(strings.ToLower(n)) {
+			known++
+		} else {
+			names[i] = "?" + n
+		}
+	}
+	if known == 0 {
+		klog.Warningf("ssl-ecdh-curve %q names no TLS group of OpenSSL 3.5: using auto", v)
+		return "auto"
+	}
+	out := strings.Join(names, ":")
+	if out != v {
+		klog.Warningf("ssl-ecdh-curve %q names groups OpenSSL 3.5 is not known to have: passed as %q, which OpenSSL ignores where unknown", v, out)
+	}
+	return out
 }
 
 func filterErrors(codes []int) []int {
