@@ -45,6 +45,11 @@ git -C "$REPO" show "$SRC:images/nginx/rootfs/build.sh" > "$W/build.sh" || die "
 [[ "$NEW" =~ @sha256:[0-9a-f]{64}$ ]] || die "the refreshed image is not named by its digest: $NEW"
 cfg="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
 [ -f "$cfg" ] || die "no Docker login ($cfg) for Trivy to read $NEW"
+# the login must be in the file itself: a credential helper (credsStore, credHelpers) is not in Trivy's container
+python3 -I - "$cfg" "${NEW%%/*}" <<'PY' || die "Docker's login for ${NEW%%/*} is not in $cfg (a credential helper?), so Trivy cannot read $NEW"
+import json, sys
+sys.exit(0 if json.load(open(sys.argv[1])).get("auths", {}).get(sys.argv[2], {}).get("auth") else 1)
+PY
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$cfg:/tmp/.docker/config.json:ro" -v "$RD:/out" \
   "$TRIVY_IMAGE" image --quiet --image-src remote --platform "$DOCKER_PLATFORM" --scanners vuln --list-all-pkgs \
   --format json --output /out/trivy-report.json "$NEW" || die "Trivy scan failed"
