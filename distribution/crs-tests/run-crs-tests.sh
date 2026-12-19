@@ -22,6 +22,8 @@
 # Results: distribution/crs-tests/work/<image tag>-<time>/ (ftw.log, summary.txt, error.log of nginx).
 # With CRS's tests run this repository's own, distribution/crs-tests/tests/*.yaml (same format; test ids from
 # 9001 on, so they never collide with CRS's own for the same rule), e.g. the libinjection regressions.
+# Test-only rules those cases need (rules/xbp-test-rules.conf, e.g. 9449090: the scope of a regex exclusion)
+# load after CRS's rules; they are not in the image.
 {  # parsed as a whole before it runs: bash reads a script while executing it, and editing a running
    # script made it execute shifted code
 set -euo pipefail
@@ -102,8 +104,10 @@ fi
   echo "Include /crs-test/plugins/*-before.conf"
   echo "Include /etc/nginx/owasp-modsecurity-crs/rules/*.conf"
   echo "Include /crs-test/plugins/*-after.conf"
+  echo "Include /crs-test/conf/xbp-test-rules.conf"   # test-only rules for this repository's own cases (rules/)
   [ -z "${EXTRA_MODSEC:-}" ] || echo "$EXTRA_MODSEC"
 } > "$OUT/conf/main.conf"
+cp "$HERE/rules/xbp-test-rules.conf" "$OUT/conf/"
 v="${CRS_VERSION#v}"
 {
   cat "$OUT/crs/crs-setup.conf.example"

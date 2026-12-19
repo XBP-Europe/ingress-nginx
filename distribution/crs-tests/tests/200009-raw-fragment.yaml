@@ -1,0 +1,41 @@
+---
+# This repository's rule 200009 (images/nginx/rootfs/xbp/modsecurity-conf/200009-raw-fragment.conf, in the image's
+# modsecurity.conf), run with CRS's suite by run-crs-tests.sh: a raw "#" in the request target is matched, an
+# encoded %23 is not (libmodsecurity PR #3852).
+meta:
+  author: "XBP Europe"
+  description: "Raw fragment in the request target, without CRS too"
+rule_id: 200009
+tests:
+  - test_id: 9201
+    desc: "raw # in the request target"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: "localhost"
+            User-Agent: "OWASP CRS test agent"
+            Accept: "*/*"
+          method: GET
+          port: 80
+          uri: "/get#/../admin"
+          version: "HTTP/1.1"
+        output:
+          log:
+            expect_ids: [200009]
+  - test_id: 9202
+    desc: "an encoded %23 is not matched"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: "localhost"
+            User-Agent: "OWASP CRS test agent"
+            Accept: "*/*"
+          method: GET
+          port: 80
+          uri: "/get?q=a%23b"
+          version: "HTTP/1.1"
+        output:
+          log:
+            no_expect_ids: [200009]

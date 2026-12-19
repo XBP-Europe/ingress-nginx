@@ -40,6 +40,9 @@ func FuzzValidateRegexPaths(f *testing.F) {
 		`/(?<n>a)|(?<n>b)`, `/((?<n>a)b)(c)\k<n>`, `/(?<n>a)\g<-1>`, `/(?<n>a)\g<n>`, `/(?<n>a)\g'n'`, `/(?<n>a)[\k<n>]`,
 		`/(?<n>a)(?P=n)1`, `/(?<n>a)(?x)#\k<n>(?P=n)`, `/[(?<n>](?'m'x)\g'm'`, `/\\\(?<n>x)`, `/(?<R>a)?(?(R)b|c)`,
 		`/(?<uri>.*)`, `/(a)(?P<n>b)(?P=n)`, `/api/v[0-9]+`, `/(a)(?x)#\k<n>(?P=n)`, `/(a)?(?(1)b|c)`,
+		// NGINX Gateway Fabric's seeds and cases (FuzzNginxRegexLocationPattern, path_regex_test.go, 2026-12)
+		`/users/(?<id>[0-9]+)/\k<id>`, `/(?:\k<j>|(a)(a)(a)(a)(a)(a)(a)(a)(a)(?<j>b))+`, `/(a)(?<n>b)(c)\k<n>`,
+		`/(?<n>a)\k<n>+`, `/(?n)(?<n>a)(b)\k<n>`,
 	} {
 		f.Add(p)
 	}
