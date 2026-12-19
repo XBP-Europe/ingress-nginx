@@ -397,6 +397,7 @@ owasp-modsecurity/ModSecurity mod_security2
 REVIEWED_COMMITS="
 openresty/lua-nginx-module f4183362baaa not taken: \"stricter security guards\" adds a NULL check of the request pointer to the FFI entry points of the ssl and proxy_ssl hooks; a call with a request behaves as before, lua-resty-core checks for a request before every such call, and only Lua that calls the C functions itself could pass none; it comes with the next lua-nginx-module release — 2026-12-12
 openresty/lua-nginx-module e19743f3e53b not taken: \"clean up abandoned Lua contexts across redirects and errors\" fixes Lua that waits (ngx.req.read_body, a cosocket, a light thread, a semaphore, ngx.location.capture) while nginx rejects the request body (413, 400) or an output filter finalizes or redirects the request; our Lua waits during a request only in the auth-keepalive external auth (ngx.location.capture without a body, finished before its ngx.exit), and its one ngx.req.read_body is the configuration endpoint on a unix socket with client-certificate TLS, which only the controller reaches; it comes with the next lua-nginx-module release — 2026-12-16
+openresty/stream-lua-nginx-module 069e61dbaa24 not taken: \"shdict:ttl() could return 0 or not found right after a key expired\" fixes only the stream shdict's ttl(); our Lua never calls :ttl( (it uses get, set and delete); it comes with the next stream-lua-nginx-module release — 2026-12-19
 "
 echo "==> fixes the vulnerability feeds miss: repository advisories, OpenResty masters"
 # repository -> the version we build: a build.sh tag (a commit pin counts as its <VAR>_TAG), else the tag of the
@@ -490,12 +491,47 @@ for line in master_pins.splitlines():
 ' "$adv_repos" "$master_pins" "$srcs"
 # information only (no WARNING): what nginx's own channels show before nginx.org's advisories page does
 info_nginx="$(curl -fsSL https://api.github.com/repos/nginx/nginx/releases/latest 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("tag_name",""))' 2>/dev/null || true)"
-info_f5="$(curl -fsSL https://raw.githubusercontent.com/nginx/kubernetes-ingress/main/Makefile 2>/dev/null | sed -n 's/^NGINX_OSS_VERSION[^=]*=[[:space:]]*//p' | head -1)"
+# F5's release branches get a new nginx first (2026-12-09: release-5.8 about 4 h before nginx.org, main 18 h after):
+# the highest NGINX_OSS_VERSION of main, the newest release-X.Y branch and the LTS branches
+f5_branches="main $(git ls-remote --heads https://github.com/nginx/kubernetes-ingress.git 'refs/heads/release-*' 2>/dev/null |
+  sed 's#.*refs/heads/##' | grep -E '^release-([0-9]+\.[0-9]+|[0-9]+-lts)$' | sort -V |
+  awk '/-lts$/ {print; next} {last = $0} END {if (last != "") print last}' || true)"
+info_f5="$(for b in $f5_branches; do
+  v="$(curl -fsSL "https://raw.githubusercontent.com/nginx/kubernetes-ingress/$b/Makefile" 2>/dev/null |
+    sed -n 's/^NGINX_OSS_VERSION[^=]*=[[:space:]]*//p' | head -1)"
+  [ -z "$v" ] || echo "$v ($b)"
+done | sort -V | tail -1)"
 info_free="$(curl -fsSL https://freenginx.org/en/security_advisories.html 2>/dev/null | python3 -c '
 import html, re, sys
 items = re.findall(r"<li>\s*<p>(.*?)</p>", sys.stdin.read(), re.S)
 print(re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", items[0]))).strip()[:140] if items else "")' 2>/dev/null || true)"
-echo "  info: nginx/nginx latest GitHub release ${info_nginx:-unknown}; F5 NIC builds nginx ${info_f5:-unknown} (NGINX_OSS_VERSION on main); freenginx's newest advisory: ${info_free:-unknown}"
+echo "  info: nginx/nginx latest GitHub release ${info_nginx:-unknown}; F5 NIC builds nginx ${info_f5:-unknown} (the highest NGINX_OSS_VERSION of main and its release branches); freenginx's newest advisory: ${info_free:-unknown}"
+
+# Alpine's architectures are built by separate hosts; when one stalls, its repository stops getting fixes (2026-12-15:
+# aarch64 froze while x86_64 went on, so arm64 builds kept busybox 1.38.0-r9 past four CVE fixes). The build reports
+# such findings as waiting for Alpine, not failed; this says how long they have been waiting.
+echo "==> Alpine's repositories: the architectures we build are current"
+alp="$(git -C "$REPO" show "$COMMIT:images/nginx/rootfs/Dockerfile" 2>/dev/null |
+  sed -n 's/^FROM alpine:\([0-9]\{1,\}\.[0-9]\{1,\}\)\..*/\1/p' | head -1)"
+apkindex_date() { # Alpine branch, architecture -> Last-Modified of main's APKINDEX (empty when unreadable)
+  curl -fsSI "https://dl-cdn.alpinelinux.org/alpine/v$1/main/$2/APKINDEX.tar.gz" 2>/dev/null | tr -d '\r' |
+    sed -n 's/^[Ll]ast-[Mm]odified: //p' | head -1
+}
+if [ -z "$alp" ]; then
+  warn "Alpine: no alpine:X.Y base in images/nginx/rootfs/Dockerfile, its repositories were not checked"
+else
+  x86="$(apkindex_date "$alp" x86_64)"; arm="$(apkindex_date "$alp" aarch64)"
+  if ! xs="$(date -u -d "$x86" +%s 2>/dev/null)" || ! as="$(date -u -d "$arm" +%s 2>/dev/null)" || [ -z "$x86" ] || [ -z "$arm" ]; then
+    warn "Alpine v$alp: cannot read the dates of main/APKINDEX (x86_64 '$x86', aarch64 '$arm'), the architectures were not compared"
+  else
+    lag=$(( (xs - as) / 3600 ))
+    if [ "$lag" -gt 48 ]; then
+      warn "Alpine v$alp: the aarch64 repository is $lag h behind x86_64 (main/APKINDEX of $arm vs $x86): arm64 images cannot get the fixes published since"
+    else
+      echo "  Alpine v$alp main: aarch64 is $lag h behind x86_64 (alert above 48 h)"
+    fi
+  fi
+fi
 
 echo "==> watched changes (a WARNING says what to check; remove the entry once assessed)"
 # Pull requests whose merge needs an assessment here: "<owner>/<repo>#<number> what to check". Open: an info
