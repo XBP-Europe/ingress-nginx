@@ -70,12 +70,15 @@ ANOTHER="$(git rev-parse HEAD)"
 mkdir -p distribution/vex
 printf '# test\n%s GHSA-2c3f-4g5h-6j7m\n%s CVE-2026-0002\n' "$ANOTHER" "$A" > distribution/vex/fixed-before-trailers
 git add distribution/vex; git commit -q -m "the fixes before the trailer"
+git commit -q --allow-empty -m "ci: a workflow change"
 git commit -q --allow-empty -m "feat: a changed default" -m "Body." -m "Xbp-Patch: 0021
 Xbp-Compat: the default of some-setting is now off; set it to keep the old behaviour"
 B="$(git rev-parse HEAD)"; git push -q "$R" main
 [ "$(release "$B" build publish)" = 17 ]
 "$CH" "$R" 17 > "$T/c17.json"
-check "17: previous 16, four commits" jqe "$T/c17.json" 'd["previous"]["n"] == 16 and d["commits"] == 4'
+check "17: previous 16, five commits, listed oldest first" jqe "$T/c17.json" '
+  (d["previous"]["n"] == 16 and d["commits"] == 5 and len(d["changes"]) == 5 and
+   d["changes"][0]["subject"] == "fix(nginx): a fix" and d["changes"][-1]["subject"] == "feat: a changed default")'
 check "17: fixed by the trailer and by the file, not what is only named or outside the range" jqe "$T/c17.json" '
   {f["id"]: len(f["commits"]) for f in d["fixed"]} == {"CVE-2026-141128": 1, "GHSA-2c3f-4g5h-6j7m": 1}'
 check "17: the CVE and GHSA ids, each with the commits naming it" jqe "$T/c17.json" '
@@ -93,13 +96,19 @@ r.update({"build_tag": "v1.15.19-xbp.g0", "base": {"version": "v2.2.26", "index_
 print(json.dumps(r))
 PY
 python3 -I "$NOTES" "$T/rec-notes.json" 17 4.15.7017 "$z" ghcr.io/x/ingress-nginx ghcr.io/x/charts "$T/c17.json" > "$T/notes17.md"
+check "17's notes: Changes lists the fixes, the feature and the untyped commit, with links" sh -c "
+  grep -qE '^- fix\(nginx\): a fix \(\[\`[0-9a-f]{12}\`\]\(https://github.com/.+/commit/[0-9a-f]{40}\)\)$' '$T/notes17.md' &&
+  grep -qF -- '- feat: a changed default (' '$T/notes17.md' && grep -qF -- '- the fixes before the trailer (' '$T/notes17.md' &&
+  grep -qF '([all 5 commits](' '$T/notes17.md'"
+check "  … and the CI commit only as a count" sh -c "
+  ! grep -qF 'a workflow change' '$T/notes17.md' && grep -qF -- '- and 1 commit(s) to CI, tooling and tests' '$T/notes17.md'"
 check "17's notes: Compatibility with the Kubernetes versions" grep -qF 'Tested in kind on Kubernetes 1.35 and 1.37' "$T/notes17.md"
 check "17's notes: the upgrade note" grep -qF -- '- the default of some-setting is now off' "$T/notes17.md"
 check "17's notes: Security fixes lists the three ids" sh -c "grep -c -E '^- (CVE|GHSA)-' '$T/notes17.md' | grep -qx 3"
 check "17's notes render with the sections in order" python3 -I -c '
 import sys
 s = open(sys.argv[1]).read()
-i = [s.index(h) for h in ("## Contents", "## Compatibility", "## Security fixes", "## Gate")]
+i = [s.index(h) for h in ("## Contents", "## Changes", "## Compatibility", "## Security fixes", "## Gate")]
 sys.exit(0 if i == sorted(i) else 1)' "$T/notes17.md"
 check "the notes without CHANGES have neither section" sh -c "
   python3 -I '$NOTES' '$T/rec-notes.json' 17 4.15.7017 '$z' ghcr.io/x/ingress-nginx ghcr.io/x/charts |
@@ -138,6 +147,17 @@ check "  … before the Gate; the notes without reports have no Known issues" sh
 [ "$(release "$B" refresh publish)" = 18 ]
 "$CH" "$R" 18 > "$T/c18.json"
 check "18, a refresh of 17's source: previous 17, no commits" jqe "$T/c18.json" 'd["previous"]["n"] == 17 and d["commits"] == 0'
+python3 -I - "$(record "$B" refresh)" > "$T/rec-notes18.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+r.update({"build_tag": "v1.15.19-xbp.g0", "base": {"version": "v2.2.26", "index_digest": r["index_digest"],
+          "platform_digests": r["platform_digests"]}, "certgen": dict(r["certgen"], tag="v1.6.9-p1",
+          platform_digests=r["platform_digests"]), "gate_checks": ["build"]})
+print(json.dumps(r))
+PY
+python3 -I "$NOTES" "$T/rec-notes18.json" 18 4.15.7018 "$z" ghcr.io/x/ingress-nginx ghcr.io/x/charts "$T/c18.json" > "$T/notes18.md"
+check "18's notes (a refresh): Changes says no source change, an OS refresh" grep -qF \
+  "No source change since release 17: this OS refresh rebuilds release 17's images" "$T/notes18.md"
 
 git checkout -q -b side "$A"; git commit -q --allow-empty -m "fix: on the side" -m "CVE-2026-1"
 S="$(git rev-parse HEAD)"; git push -q "$R" side

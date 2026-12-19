@@ -19,6 +19,8 @@ release. Between the two source commits:
     only names are in security, not here (release/openvex.py makes "fixed" statements of these);
   - kubernetes: the minor versions of the kind node images (kindest/node:vX.Y) the source commit's workflows
     and smoke test run on.
+  - changes: the commits themselves ({"commit", "subject"}, oldest first), for the notes' Changes section
+    ("commits" is their number).
 
 A chart-only release lists its commits like a build: release.yml makes one only when nothing since its
 images' release reaches the images (chart-only.sh), so they are the chart's, docs, tests and tooling, and no
@@ -151,6 +153,7 @@ def main(argv):
         "source_commit": src,
         "previous": previous,
         "commits": len(commits),
+        "changes": commits,
         "security": [{"id": k, "commits": v} for k, v in sorted(security.items())],
         "upgrade_notes": upgrade,
         "fixed": [{"id": k, "commits": v} for k, v in sorted(fixed.items())],
