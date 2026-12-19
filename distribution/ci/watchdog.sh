@@ -8,6 +8,10 @@
 #     public controller tag v<version>-xbp.<N> is the record's digest), abandoned or withdrawn;
 #   - no tracking issue ("CI: <workflow> failed", "Updates or vulnerabilities to assess") is open without the
 #     label acknowledged.
+#   - no workflow run of the last 26 h failed to start (startup_failure: it runs no job, its track-failure job
+#     neither, so no issue opens);
+#   - the newest release is at most 40 days old (the weekly OS refresh publishes when Alpine's packages or DB-IP's
+#     monthly database changed: older means that path published nothing while it should have).
 # The GitHub API through curl (the pipeline's agent has no gh). An answer that cannot be read (no network, a
 # refused token, any status but 200, a 404 where the thing must exist) is a MISS, never a pass.
 #
@@ -90,6 +94,40 @@ for n in $(sed -n 's#^xbp-rev/\([0-9]\{1,\}\)$#\1#p' <<<"$tags" | sort -n); do
   else bad "release $n: reserved $age h ago and neither published nor abandoned (finish it: release.yml with revision $n, or revision.sh abandon)"; fi
 done
 grep -q '^xbp-rev/' <<<"$tags" || ok "no release reservations yet"
+
+# ------------------------------------------------------------------ runs that never started
+# A run that fails before its first job (an invalid workflow, a pinned action no longer allowed, a missing reusable
+# workflow) runs nothing, its track-failure job included, so no issue opens: a scheduled workflow then shows up only
+# as a stale success above, a dispatched one (release.yml) not at all. The runs API cannot filter by this
+# conclusion: every run of the last 26 h (a page of 100 at a time, at most 10 pages).
+since="$(date -u -d "@$((NOW - 26 * 3600))" +%Y-%m-%dT%H:%M:%SZ)"
+failed=""; page=1; readable=1
+while :; do
+  rc=0; recent="$(api "repos/$REPO/actions/runs?created=%3E%3D$since&per_page=100&page=$page")" || rc=$?
+  [ "$rc" = 0 ] || { readable=0; break; }
+  failed+="$(jq -r '.workflow_runs[] | select(.conclusion == "startup_failure") | "\(.name) run \(.id) (\(.event), \(.created_at))"' <<<"$recent")"$'\n'
+  [ "$(jq '.workflow_runs | length' <<<"$recent")" -ge 100 ] && [ "$page" -lt 10 ] || break
+  page=$((page + 1))
+done
+if [ "$readable" = 0 ]; then bad "the workflow runs of the last 26 h cannot be read"
+elif [ -z "${failed//$'\n'/}" ]; then ok "no workflow run failed to start in the last 26 h"
+else
+  while read -r l; do [ -z "$l" ] || bad "$l never started (startup_failure): no job ran, no failure issue opened"; done <<<"$failed"
+fi
+
+# ------------------------------------------------------------------ the newest release
+rc=0; latest="$(api "repos/$REPO/releases/latest")" || rc=$?
+if [ "$rc" = 4 ]; then ok "no release published yet"
+elif [ "$rc" != 0 ]; then bad "the latest release cannot be read"
+else
+  pub="$(jq -r '.published_at // empty' <<<"$latest")"; rel="$(jq -r '.tag_name // empty' <<<"$latest")"
+  if [ -z "$pub" ]; then bad "the latest release $rel has no publication date"
+  else
+    days=$(( (NOW - $(epoch "$pub")) / 86400 ))
+    if [ "$days" -le 40 ]; then ok "newest release $rel published $days days ago"
+    else bad "newest release $rel published $days days ago, more than 40: the weekly OS refresh published nothing (os-refresh.yml)"; fi
+  fi
+fi
 
 # ------------------------------------------------------------------ tracking issues
 issues=""

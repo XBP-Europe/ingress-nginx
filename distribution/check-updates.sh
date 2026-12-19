@@ -215,7 +215,10 @@ echo "==> Go"
 go_ver="$(git -C "$REPO" show "$COMMIT:GOLANG_VERSION" 2>/dev/null | tr -d '[:space:]')"
 go_rel="$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' 2>/dev/null)"
 if [[ ! "$go_ver" =~ ^1\.[0-9]+\.[0-9]+$ ]]; then warn "GOLANG_VERSION of $SHORT is '$go_ver', not 1.x.y"
-elif [ -z "$go_rel" ]; then echo "  Go $go_ver (go.dev not readable)"
+elif [ -z "$go_rel" ]; then
+  # go.dev names Go's security point releases before the vulnerability database does: not reading it is a check
+  # that did not run, not "nothing new" (as nginx.org's advisories above)
+  warn "Go: go.dev's release list not readable, Go $go_ver not checked for a newer (security) patch release"
 else
   read -r go_patch go_line < <(echo "$go_rel" | python3 -c '
 import json, sys
@@ -226,7 +229,10 @@ same = [x for x in v if x.startswith(minor + ".")]
 print(max(same, key=key) if same else "-", max(v, key=key) if v else "-")' "${go_ver%.*}")
   # go.dev's release history says "includes security fixes to the A, B packages" for a security point release,
   # before (or without) an entry in the Go vulnerability database: named here, so a security release stands out
-  if [ -n "${go_patch#-}" ] && newer "$go_ver" "$go_patch"; then
+  if [ "${go_patch:--}" = - ]; then
+    # include=all lists every Go release, so the line we build is always there: none means the list's format changed
+    warn "Go: go.dev's release list names no Go ${go_ver%.*} release (format changed?), Go $go_ver not checked"
+  elif [ -n "${go_patch#-}" ] && newer "$go_ver" "$go_patch"; then
     go_sec="$(curl -fsSL https://go.dev/doc/devel/release 2>/dev/null | python3 -c '
 import html, re, sys
 have, newest = sys.argv[1], sys.argv[2]

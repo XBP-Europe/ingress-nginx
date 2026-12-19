@@ -8,7 +8,9 @@
 #     os-refresh added 10 days ago without a successful run, a refused token (HTTP 401) for os-refresh or for
 #     the issues, a reservation 10 h old that is neither published nor abandoned, a published release whose
 #     public tag is another digest, an unacknowledged tracking issue (also a refresh wait renamed after a
-#     week by track-wait.sh, not one in its first week); a pull request named "CI: …" is no tracking issue.
+#     week by track-wait.sh, not one in its first week); a pull request named "CI: …" is no tracking issue;
+#     a run of the last 26 h that never started (startup_failure), unreadable runs (HTTP 401), a newest release
+#     50 days old (none at all is in order).
 #
 #   distribution/ci/test-watchdog.sh
 set -euo pipefail
@@ -67,6 +69,9 @@ good() {
   done
   fx "repos/o/r/actions/workflows/os-refresh.yml" "{\"state\": \"active\", \"created_at\": \"$(iso $((NOW - 48 * 3600)))\"}"
   fx "repos/o/r/actions/workflows/os-refresh.yml/runs?event=schedule&status=success&per_page=1" '{"workflow_runs": []}'
+  fx "repos/o/r/actions/runs?created=%3E%3D$(iso $((NOW - 26 * 3600)))&per_page=100&page=1" \
+    "{\"workflow_runs\": [{\"name\": \"nightly\", \"id\": 1, \"event\": \"schedule\", \"conclusion\": \"success\", \"created_at\": \"$(iso $((NOW - 5 * 3600)))\"}]}"
+  fx "repos/o/r/releases/latest" "{\"tag_name\": \"controller-v1.15.19-xbp.16\", \"published_at\": \"$(iso $((NOW - 5 * 86400)))\"}"
   fx "repos/o/r/issues?state=open&per_page=100" '[
     {"number": 3, "title": "CI: nightly failed", "labels": [{"name": "acknowledged"}]},
     {"number": 4, "title": "CI: fix the nightly", "labels": [], "pull_request": {}},
@@ -115,6 +120,15 @@ case_ "a refresh wait in its first week is no alert" expect-ok
 good; fx "repos/o/r/issues?state=open&per_page=100" '[{"number": 8, "title": "CI: os-refresh: a refresh has waited more than a week", "labels": []}]'
 case_ "a refresh wait renamed after a week (track-wait.sh) is one" expect-fail "#8 CI: os-refresh: a refresh has waited more than a week: open, not acknowledged"
 good; case_ "in order again once 18 is abandoned" expect-ok
+good; fx "repos/o/r/actions/runs?created=%3E%3D$(iso $((NOW - 26 * 3600)))&per_page=100&page=1" \
+  "{\"workflow_runs\": [{\"name\": \"release\", \"id\": 9, \"event\": \"workflow_dispatch\", \"conclusion\": \"startup_failure\", \"created_at\": \"$(iso $((NOW - 3 * 3600)))\"}]}"
+case_ "a run that never started (startup_failure)" expect-fail "release run 9 (workflow_dispatch, .*) never started"
+good; status "repos/o/r/actions/runs?created=%3E%3D$(iso $((NOW - 26 * 3600)))&per_page=100&page=1" 401
+case_ "unreadable workflow runs are no pass" expect-fail "the workflow runs of the last 26 h cannot be read"
+good; fx "repos/o/r/releases/latest" "{\"tag_name\": \"controller-v1.15.19-xbp.16\", \"published_at\": \"$(iso $((NOW - 50 * 86400)))\"}"
+case_ "a newest release 50 days old" expect-fail "newest release controller-v1.15.19-xbp.16 published 50 days ago, more than 40"
+good; rm -f "$FIX/repos_o_r_releases_latest"
+case_ "no release yet is in order" expect-ok
 
 echo "$pass of $((pass + fail)) cases pass"
 [ "$fail" = 0 ]
