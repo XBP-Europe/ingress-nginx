@@ -17,9 +17,11 @@ limitations under the License.
 package tcpproxy
 
 import (
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
+	"time"
 
 	"k8s.io/klog/v2"
 
@@ -68,6 +70,39 @@ func (p *TCPProxy) Get(host string) *TCPServer {
 // variable so that tests can replace it.
 var getHostname = parser.GetHostname
 
+// clientHelloDeadline bounds the wait for the ClientHello, as nginx's
+// ssl_handshake_timeout does.
+const clientHelloDeadline = 60 * time.Second
+
+// readClientHello reads the client's first TLS record, its ClientHello, into
+// buf: what the first Read returns and, for a TLS handshake record, more until
+// the record is complete (at most buf). One Read is often not enough: with a
+// post-quantum key share (X25519MLKEM768) the ClientHello is larger than a TCP
+// segment, and the SNI parser cannot read the extensions of a record cut short,
+// so such a connection would go to the default server. Anything that is not a
+// TLS handshake is returned as the first Read returned it.
+func readClientHello(conn net.Conn, buf []byte) (int, error) {
+	n, err := conn.Read(buf)
+	if err != nil || n == 0 || buf[0] != tlsRecordTypeHandshake {
+		return n, err
+	}
+	for n < tlsHeaderLength && err == nil { // the header holds the record's length
+		var m int
+		m, err = conn.Read(buf[n:tlsHeaderLength])
+		n += m
+	}
+	if err != nil {
+		return n, err
+	}
+	want := min(tlsHeaderLength+int(binary.BigEndian.Uint16(buf[3:tlsHeaderLength])), len(buf))
+	for n < want && err == nil {
+		var m int
+		m, err = conn.Read(buf[n:want])
+		n += m
+	}
+	return n, err
+}
+
 // Handle reads enough information from the connection to extract the hostname
 // and open a connection to the passthrough server.
 func (p *TCPProxy) Handle(conn net.Conn) {
@@ -97,26 +132,21 @@ func (p *TCPProxy) Handle(conn net.Conn) {
 	// Thus, we need to allocate 5 + 16384 bytes
 	data := make([]byte, tlsHeaderLength+tlsMaxMessageLength)
 
-	length, err := io.ReadAtLeast(conn, data, tlsHeaderLength)
-	if err != nil {
+	// xbp: the whole ClientHello record, not only the first Read (readClientHello), within a deadline. A read
+	// that ends early (the deadline, the client closing) still passes on what came, as a single Read did.
+	if err := conn.SetReadDeadline(time.Now().Add(clientHelloDeadline)); err != nil {
+		klog.V(4).ErrorS(err, "Error setting a read deadline on the connection")
+	}
+	length, err := readClientHello(conn, data)
+	if derr := conn.SetReadDeadline(time.Time{}); derr != nil {
+		klog.V(4).ErrorS(derr, "Error clearing the read deadline of the connection")
+	}
+	if length == 0 {
 		klog.V(4).ErrorS(err, "Error reading data from the connection")
 		return
 	}
-
-	// Only trust the record length if this is a TLS handshake record.
-	// Anything else (for example plain HTTP sent to the TLS port) would make
-	// us wait for a length read from arbitrary bytes, which may never arrive;
-	// pass what we have to the default backend instead.
-	if data[0] == tlsRecordTypeHandshake {
-		// otherwise, ReadAtLeast may produce an index out of bounds
-		clientHelloLength := min(int(data[3])<<8+int(data[4]), tlsMaxMessageLength)
-
-		bLength, err := io.ReadAtLeast(conn, data[length:], tlsHeaderLength+clientHelloLength-length)
-		if err != nil {
-			klog.V(4).ErrorS(err, fmt.Sprintf("Error reading ClientHello of length %d from the connection", clientHelloLength))
-			return
-		}
-		length += bLength
+	if err != nil {
+		klog.V(4).InfoS("ClientHello incomplete", "bytes", length, "error", err)
 	}
 
 	proxy := p.Default
