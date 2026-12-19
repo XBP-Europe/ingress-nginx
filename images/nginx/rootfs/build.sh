@@ -565,6 +565,20 @@ export OTEL_TEMP_INSTALL=/tmp/otel
 mkdir -p ${OTEL_TEMP_INSTALL}
 
 cd ${BUILD_PATH}/opentelemetry-cpp-contrib-${OPENTELEMETRY_CONTRIB_COMMIT}/instrumentation/nginx
+# xbp: the module is compiled against this image's nginx, the patched and configured tree built above (its
+# objs/ngx_auto_config.h and the include paths of its objs/Makefile), not against what the module's nginx.cmake
+# fetches: http://nginx.org/download/nginx-<version>.tar.gz, over http and unverified, configured alone. Patches
+# that change nginx's structures would otherwise not be in the module's view of them (Chainguard's fork #76: no
+# spans on its 1.27.1). Both are configured --with-compat, so the module stays loadable.
+NGINX_TREE="$BUILD_PATH/nginx-$NGINX_VERSION"
+otel_incs="$(awk '/^ALL_INCS = /{f = 1} f {more = /\\$/; sub(/\\$/, ""); line = line " " $0; if (!more) exit}
+  END{n = split(line, a, /[ \t]+/); for (i = 1; i <= n; i++) if (a[i] == "-I") print a[i+1]; else if (a[i] ~ /^-I./) print substr(a[i], 3)}' \
+  "$NGINX_TREE/objs/Makefile" | while read -r d; do case "$d" in /*) echo "$d" ;; *) echo "$NGINX_TREE/$d" ;; esac; done)"
+if [ -z "$otel_incs" ] || ! grep -qx "$NGINX_TREE/objs" <<<"$otel_incs"; then
+  echo "no include paths with objs/ in $NGINX_TREE/objs/Makefile" >&2; exit 1
+fi
+{ echo 'add_custom_target(project_nginx)'; echo 'set(NGINX_INCLUDE_DIRS'; awk '{print "  " $0}' <<<"$otel_incs"; echo ')'; } > nginx.cmake
+cat nginx.cmake
 mkdir -p build
 cd build
 cmake -DCMAKE_BUILD_TYPE=Release \
