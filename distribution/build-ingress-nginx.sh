@@ -529,10 +529,11 @@ mod_out="$(run 'cd /etc/nginx/modules && { for m in *.so; do echo "load_module /
 lib_missing="$(run 'for f in /usr/bin/nginx /etc/nginx/modules/*.so $(find /usr/local/lib /usr/local/modsecurity/lib -name "*.so*" -type f 2>/dev/null); do ldd "$f" 2>&1 | grep -E "Error loading shared library|=> not found" | sed "s#^#$f: #"; done' || true)"
 [ -z "$lib_missing" ] || { echo "$lib_missing" >&2; die "missing shared libraries (ldd)"; }
 echo "all ${mod_out##*modules=} dynamic modules load into nginx; ldd finds no missing library"
-# OpenTelemetry must trace, not only load: opentelemetry-cpp-contrib's nginx.cmake compiles otel_ngx_module
+# OpenTelemetry must trace, not only load: opentelemetry-cpp-contrib's nginx.cmake would compile otel_ngx_module
 # against the headers of a stock nginx download, not this patched tree, so a patch that changes a struct the
-# module reads leaves it loading but declining every request: no span, an empty $opentelemetry_trace_id, no
-# traceparent upstream (chainguard-forks/ingress-nginx #76). A request through a location with
+# module reads would leave it loading but declining every request: no span, an empty $opentelemetry_trace_id, no
+# traceparent upstream (chainguard-forks/ingress-nginx #76). images/nginx/rootfs/build.sh compiles it against the
+# patched tree instead; this check proves the result. A request through a location with
 # `opentelemetry on` must reach its upstream with the trace ID nginx reports, and an incoming traceparent must
 # keep its trace ID. No collector runs; failed exports stay in the background.
 read -r -d '' otel_sh <<'EOF' || true
