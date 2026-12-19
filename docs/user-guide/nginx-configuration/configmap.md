@@ -628,6 +628,8 @@ __Note:__ ssl_prefer_server_ciphers directive will be enabled by default for htt
 
 Specifies a curve for ECDHE ciphers.
 
+A colon-separated list of TLS group names (OpenSSL 3.5, for example `X25519MLKEM768:X25519:secp256r1`), or `auto` (the default: OpenSSL's own list, which offers X25519MLKEM768 first). A name the controller does not know as an OpenSSL 3.5 group is passed with OpenSSL's `?` prefix, so OpenSSL ignores it if it is unknown instead of refusing the whole configuration; a list without one known name, or a value that is not a group list, becomes `auto`. Both are logged. A list in OpenSSL's own syntax (`?`, `*` or `-` prefixes, `/` tuples, `DEFAULT`) is passed as written.
+
 _References:_
 [https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_ecdh_curve](https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_ecdh_curve)
 

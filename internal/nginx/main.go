@@ -59,11 +59,16 @@ var StatusPath = "/nginx_status"
 // StreamPort defines the port used by NGINX for the NGINX stream configuration socket
 var StreamPort = 10247
 
+// statusRequestTimeout bounds a request to the internal status server (xbp)
+const statusRequestTimeout = 10 * time.Second
+
 // NewGetStatusRequest creates a new GET request to the internal NGINX status server
 func NewGetStatusRequest(path string) (statusCode int, data []byte, err error) {
 	url := fmt.Sprintf("http://127.0.0.1:%v%v", StatusPort, path)
 
-	client := http.Client{}
+	// xbp: bounded, so that a hung status server does not hang the health check, the metrics scrape or the
+	// reload confirmation (each caller retries or reports)
+	client := http.Client{Timeout: statusRequestTimeout}
 	res, err := client.Get(url)
 	if err != nil {
 		return 0, nil, err

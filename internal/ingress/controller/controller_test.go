@@ -505,6 +505,42 @@ func TestCheckWarning(t *testing.T) {
 		})
 	})
 
+	t.Run("an https auth-url without proxy SSL verification gets a warning", func(t *testing.T) {
+		defer func() {
+			ing.ObjectMeta.Annotations = map[string]string{}
+		}()
+		authURL := parser.GetAnnotationWithPrefix("auth-url")
+		cases := []struct {
+			name string
+			anns map[string]string
+			want bool
+		}{
+			{"http auth-url", map[string]string{authURL: "http://auth.example/check"}, false},
+			{"https auth-url, nothing set", map[string]string{authURL: "https://auth.example/check"}, true},
+			{"https auth-url, verify without secret", map[string]string{authURL: "https://auth.example/check", parser.GetAnnotationWithPrefix("proxy-ssl-verify"): "on"}, true},
+			{"https auth-url, verified", map[string]string{
+				authURL: " HTTPS://auth.example/check", parser.GetAnnotationWithPrefix("proxy-ssl-verify"): "on",
+				parser.GetAnnotationWithPrefix("proxy-ssl-secret"): "ns/ca",
+			}, false},
+		}
+		for _, c := range cases {
+			ing.ObjectMeta.Annotations = c.anns
+			warnings, err := nginx.CheckWarning(ing)
+			if err != nil {
+				t.Fatalf("%s: unexpected error %v", c.name, err)
+			}
+			got := false
+			for _, w := range warnings {
+				if strings.Contains(w, "does not verify the certificate of the authentication service") {
+					got = true
+				}
+			}
+			if got != c.want {
+				t.Errorf("%s: warning %v, want %v (warnings: %v)", c.name, got, c.want, warnings)
+			}
+		}
+	})
+
 	t.Run("When the ingress is marked as deleted", func(t *testing.T) {
 		ing.DeletionTimestamp = &metav1.Time{
 			Time: time.Now(),

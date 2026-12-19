@@ -317,6 +317,16 @@ func (n *NGINXController) CheckWarning(ing *networking.Ingress) ([]string, error
 		}
 	}
 
+	// xbp: nginx does not verify the certificate of an https auth-url (proxy_ssl_verify is off by default); the auth
+	// location sets none of its own, so only the server's proxy SSL settings verify it (docs: External Authentication)
+	if u := strings.TrimSpace(anns[parser.GetAnnotationWithPrefix("auth-url")]); strings.HasPrefix(strings.ToLower(u), "https://") {
+		verified := anns[parser.GetAnnotationWithPrefix("proxy-ssl-verify")] == "on" && anns[parser.GetAnnotationWithPrefix("proxy-ssl-secret")] != ""
+		if !verified || (n.store != nil && n.store.GetBackendConfiguration().ProxySSLLocationOnly) {
+			warnings = append(warnings, fmt.Sprintf("annotation %s uses https, but nginx does not verify the certificate of the authentication service: set %s and %s: \"on\" on this Ingress, with the ConfigMap key proxy-ssl-location-only unset",
+				parser.GetAnnotationWithPrefix("auth-url"), parser.GetAnnotationWithPrefix("proxy-ssl-secret"), parser.GetAnnotationWithPrefix("proxy-ssl-verify")))
+		}
+	}
+
 	// Add each validation as a single warning
 	// rikatz: I know this is somehow a duplicated code from CheckIngress, but my goal was to deliver fast warning on this behavior. We
 	// can and should, tho, simplify this in the near future

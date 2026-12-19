@@ -36,6 +36,28 @@ func TestFilterErrors(t *testing.T) {
 	}
 }
 
+func TestSanitizeECDHCurve(t *testing.T) {
+	for in, want := range map[string]string{
+		"auto":                             "auto",
+		"":                                 "auto",
+		"X25519MLKEM768:X25519:prime256v1": "X25519MLKEM768:X25519:prime256v1",
+		"X25519MLKEM768:x25519:nosuch":     "X25519MLKEM768:x25519:?nosuch",
+		"P-256:P-384":                      "P-256:P-384",
+		"X25519::secp384r1":                "X25519:secp384r1",
+		"nosuch:typo":                      "auto",
+		"?X25519MLKEM768:*X25519":          "?X25519MLKEM768:*X25519",
+		"X25519/secp256r1:DEFAULT":         "X25519/secp256r1:DEFAULT",
+		"X25519; include /etc/passwd":      "auto",
+	} {
+		if got := sanitizeECDHCurve(in); got != want {
+			t.Errorf("sanitizeECDHCurve(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := ReadConfig(map[string]string{"ssl-ecdh-curve": "X25519:nosuch"}).SSLECDHCurve; got != "X25519:?nosuch" {
+		t.Errorf("ReadConfig ssl-ecdh-curve = %q, want %q", got, "X25519:?nosuch")
+	}
+}
+
 func TestProxyTimeoutParsing(t *testing.T) {
 	testCases := map[string]struct {
 		input  string
