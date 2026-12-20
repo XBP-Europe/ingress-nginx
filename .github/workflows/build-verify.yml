@@ -97,6 +97,10 @@ jobs:
         # the daily check's tracking issue: what counts as new (drops `acknowledged`), gone or the same, against a stub gh
         if: ${{ !cancelled() }}
         run: distribution/ci/test-track-findings.sh
+      - name: Alpine edge override tests
+        # the packages one architecture takes from Alpine edge (images/nginx/rootfs/xbp/apk-overrides.sh), against a stub apk
+        if: ${{ !cancelled() }}
+        run: distribution/ci/test-apk-overrides.sh
       - name: published-image findings tests
         # the daily check's findings of every platform of a published index, one Trivy report each (trivy-findings.py)
         if: ${{ !cancelled() }}

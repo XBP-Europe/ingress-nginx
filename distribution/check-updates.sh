@@ -543,6 +543,36 @@ else
   fi
 fi
 
+# images/nginx/rootfs/xbp/apk-overrides: the packages one architecture takes from Alpine edge while its v3.25 builder
+# lags; a line can go (and must, so that the architecture follows v3.25 again) once v3.25 has its version or newer
+ovr="$(git -C "$REPO" show "$COMMIT:images/nginx/rootfs/xbp/apk-overrides" 2>/dev/null || true)"
+if [ -n "$ovr" ] && [ -n "$alp" ]; then
+  echo "==> Alpine edge overrides (images/nginx/rootfs/xbp/apk-overrides): still needed"
+  while read -r a name ver _; do
+    case "$a" in ''|'#'*) continue ;; amd64) apkarch=x86_64 ;; arm64) apkarch=aarch64 ;;
+      *) warn "Alpine edge override for $a: no such architecture"; continue ;; esac
+    idx="$T/apkindex-$alp-$apkarch"
+    [ -s "$idx" ] || curl -fsSL "https://dl-cdn.alpinelinux.org/alpine/v$alp/main/$apkarch/APKINDEX.tar.gz" 2>/dev/null |
+      tar -xzO APKINDEX > "$idx" 2>/dev/null || true
+    have="$(awk -v p="P:$name" '$0 == p { f = 1 } f && /^V:/ { print substr($0, 3); exit }' "$idx" 2>/dev/null)"
+    if [ -z "$have" ]; then
+      warn "Alpine edge override $a $name $ver: v$alp/main/$apkarch has no $name (index unreadable?), not compared"
+      continue
+    fi
+    # Alpine versions as apk orders these: the dotted version, then the -rN release
+    if python3 -I -c 'import re, sys
+def key(v):
+    m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)*)(?:_[a-z]+[0-9]*)?-r([0-9]+)", v)
+    if not m: sys.exit(2)
+    return [int(x) for x in m.group(1).split(".")], int(m.group(2))
+sys.exit(0 if key(sys.argv[1]) >= key(sys.argv[2]) else 1)' "$have" "$ver"; then
+      warn "Alpine edge override $a $name $ver can go: v$alp/main/$apkarch has $name $have (remove its line from images/nginx/rootfs/xbp/apk-overrides)"
+    else
+      echo "  $a $name: v$alp/main/$apkarch has $have, the override $ver is still needed"
+    fi
+  done <<< "$ovr"
+fi
+
 echo "==> watched changes (a WARNING says what to check; remove the entry once assessed)"
 # Pull requests whose merge needs an assessment here: "<owner>/<repo>#<number> what to check". Open: an info
 # line; merged or closed: a WARNING.

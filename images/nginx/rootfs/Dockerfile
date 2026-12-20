@@ -69,6 +69,12 @@ RUN apk update \
   chown -R www-data:www-data ${dir}; \
   done'
 
+# xbp: the packages one architecture takes from Alpine edge until its own v3.25 builder publishes them
+# (xbp/apk-overrides: which, why, and when a line goes); nothing on the others
+ARG TARGETARCH
+RUN --mount=type=bind,source=xbp,target=/tmp/xbp-apk \
+  sh /tmp/xbp-apk/apk-overrides.sh "${TARGETARCH}" /tmp/xbp-apk/apk-overrides
+
 EXPOSE 80 443
 
 CMD ["nginx", "-g", "daemon off;"]
