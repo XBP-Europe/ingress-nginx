@@ -24,7 +24,7 @@ libmodsecurity and OWASP CRS releases, and fixes from running it in production.
 - **Tested below the controller:** nginx's own test suite under AddressSanitizer and UndefinedBehaviorSanitizer
   ([`images/nginx/tests/`](images/nginx/tests/)), the OpenResty Lua modules' own tests
   ([`images/nginx/tests-lua/`](images/nginx/tests-lua/)) and ModSecurity's, with libmodsecurity's, under the
-  sanitizers, OWASP CRS's regression suite of 5,328 tests ([`distribution/crs-tests/`](distribution/crs-tests/)),
+  sanitizers, OWASP CRS's regression suite of 5,341 tests ([`distribution/crs-tests/`](distribution/crs-tests/)),
   and Go fuzzing of the annotation validators.
 - **Tested as it is deployed:** the full e2e suite, a smoke test in kind on Kubernetes 1.34 to 1.37, a Helm
   upgrade from the previous release under HTTP/1.1, HTTP/2 and WebSocket traffic in which no request may fail
@@ -43,8 +43,9 @@ libmodsecurity and OWASP CRS releases, and fixes from running it in production.
 
 Every release is built by [`release.yml`](.github/workflows/release.yml) on GitHub's runners from a commit of
 `main` or a `release-v*` branch, and published only after all of its gates passed. Releases share one number N;
-the git tag of a release is `controller-v<version>-xbp.<N>`, and its GitHub release lists its digests, what it
-passed and how to verify it.
+the git tag of a release is `controller-v<version>-xbp.<N>`. Its GitHub release notes list its digests, what
+changed since the previous release, the upgrade notes, the security fixes, the known issues on each architecture,
+what it passed and how to verify it.
 
 | What | Where |
 |---|---|
@@ -103,11 +104,18 @@ and how the change was tested.
   `proxy-buffer-size` exactly), tested by nginx-tests' `proxy_upgrade.t`.
 - lua-nginx-module, stream-lua and LuaJIT at reviewed master commits after OpenResty 1.31.9.1's, for the
   bugfixes since (`images/nginx/rootfs/build.sh`).
-- libmodsecurity 3.0.17 and OWASP CRS 4.31.0.
-- Alpine 3.24.4 for both build stages; GNU `patch` is not in the runtime image.
+- libmodsecurity 3.0.18 with ModSecurity-nginx 1.0.5, and OWASP CRS 4.31.0. Rule 200009 in `modsecurity.conf`
+  answers a raw `#` in the request target with 400 wherever ModSecurity runs with `SecRuleEngine On`, also
+  without CRS.
+- The OpenTelemetry module is compiled against this nginx tree, with its patches, not against a stock nginx
+  download.
+- Alpine 3.25.0 for both build stages, with the newest packages at build time; GNU `patch` is not in the runtime
+  image. When Alpine's builder for one architecture stalls, `xbp/apk-overrides` can take named packages for that
+  architecture from Alpine edge at an exact version and checksum, until the release's own repository has them
+  (none listed at the moment).
 
-**Controller** (each commit carries an `Xbp-Patch:` trailer;
-`git log --grep '^Xbp-Patch:' controller-v1.15.20..release-v1.15` lists them):
+**Controller** (one commit per change; `git log controller-v1.15.20..release-v1.15 -- internal cmd pkg
+rootfs/etc/nginx` lists them; the earlier ones also carry an `Xbp-Patch:` number):
 
 - `proxy-http-version: "2"` for HTTP/2 (h2c) backends; the default backend always uses HTTP/1.1, and no
   `Connection`/`Upgrade` headers go to HTTP/2 backends.
@@ -123,7 +131,15 @@ and how the change was tested.
 - A backend that is no longer of type ExternalName (its service deleted or changed) stops resolving its old
   external name, which kept sending its requests to the old target.
 - ModSecurity rules are loaded once per server instead of once per location, when its locations share them.
-- The TLS passthrough proxy recovers from a malformed ClientHello.
+- The TLS passthrough proxy reads a ClientHello that arrives in several TCP segments (post-quantum key shares)
+  and routes it by its SNI, closes a connection that sends none within 60 s, and recovers from a malformed one.
+- A request whose Host header names another host than its request line or HTTP/2's `:authority` is answered with
+  400 instead of reaching the backend with that Host (`allow-host-mismatch: "true"` restores the old behaviour).
+- `modsecurity-strip-range: "true"` (default off) removes `Range` and `If-Range` where ModSecurity is on, so that
+  response body rules see whole responses; byte ranges are then lost there.
+- An unknown group name in `ssl-ecdh-curve` no longer stops every configuration change; an Ingress whose https
+  `auth-url` is not verified gets an admission warning; the controller's status requests to nginx time out after
+  10 s.
 - The dynamic configuration (backends, servers, certificates, TCP/UDP) goes over mutually authenticated
   TLS 1.3 on Unix sockets in a 0700 directory, not over the loopback ports, which anything in the pod's network
   namespace could reach (ported from forkline/ingress-nginx, GHSA-6jvq-g3rh-vrh3).
