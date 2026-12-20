@@ -3,12 +3,6 @@
 # it, CHECKSUM the package's Q1 checksum in edge's APKINDEX when the line was written (the build checks it got that
 # build). A line can go once v3.25/main/<arch> has VERSION or newer: check-updates.sh warns, the build logs it.
 #
-# 2026-12-20: Alpine's v3.25 aarch64 builder has published nothing since 2026-12-15 12:49 UTC, so arm64 kept busybox
-# 1.38.0-r9 past four fixes: CVE-2026-124747 (HIGH, wget: heap overflow on an FTP resume), CVE-2025-60876 (wget:
-# header injection), CVE-2026-38753 (awk: use after free), CVE-2026-38755 (ash: unbounded function recursion).
-# Edge's aarch64 builds go on: its 1.38.0-r13 has the APKBUILD of aports 3.25-stable byte for byte (version,
-# patches, source checksums), links the same musl 1.2.6-r7 and OpenSSL 3.5.10-r0 as v3.25, and is signed by
-# Alpine's keys, which the image trusts.
-arm64 busybox 1.38.0-r13 Q1wDlo1O7EIf/y5eQckkbI6OFPEug=
-arm64 busybox-binsh 1.38.0-r13 Q1ebe/RVpDeRngisWi9BJF3LtTpl0=
-arm64 ssl_client 1.38.0-r13 Q17DQ+KIQzNZ3DbHPWNH5utPOs/PY=
+# History: 2026-12-20, busybox, busybox-binsh and ssl_client 1.38.0-r13 for arm64 (CVE-2026-124747, CVE-2025-60876,
+# CVE-2026-38753, CVE-2026-38755) while Alpine's v3.25 aarch64 builder published nothing (2026-12-15 12:49 UTC to
+# 2026-12-20 13:25 UTC); removed once v3.25/main/aarch64 had them. No line: nothing is taken from edge.
