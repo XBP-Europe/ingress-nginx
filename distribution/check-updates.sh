@@ -532,7 +532,11 @@ else
   else
     lag=$(( (xs - as) / 3600 ))
     if [ "$lag" -gt 48 ]; then
-      warn "Alpine v$alp: the aarch64 repository is $lag h behind x86_64 (main/APKINDEX of $arm vs $x86): arm64 images cannot get the fixes published since"
+      # the warning names only aarch64's last update, the same every day of the stall: the daily check tracks
+      # warnings by their text (track-findings.sh), and one with the growing hours would be "new" each day and
+      # drop the tracking issue's acknowledgement each day; the hours go to the log
+      warn "Alpine v$alp: the aarch64 repository has had no update since $arm while x86_64 went on (more than 48 h behind): arm64 images cannot get the fixes published since"
+      echo "  Alpine v$alp main: aarch64 is $lag h behind x86_64 (main/APKINDEX of $arm vs $x86)"
     else
       echo "  Alpine v$alp main: aarch64 is $lag h behind x86_64 (alert above 48 h)"
     fi
