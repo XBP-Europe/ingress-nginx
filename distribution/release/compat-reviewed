@@ -5,11 +5,12 @@
 #   base <tag> none|<note>     the upstream changes up to <tag> (controller-vX.Y.Z), after a rebase onto it
 #
 # Release 17 (added on 2026-12-12; its notes were corrected by hand)
-b366962be69edd01d0148344af19943c21d54482 none
-9c0ef85d3138a57b391dd5358b84c982dad6a9c6 none
-e0589f461d9ca2c6218d4b451810931569977ab6 The controller now sends its dynamic configuration to nginx over mutually authenticated TLS on Unix sockets under /tmp/nginx/configuration. A custom template (controller.customTemplate) must contain both new listeners, or the controller refuses it; take them from this release's nginx.tmpl. /configuration on 127.0.0.1:10246 answers 403 and the stream port 10247 is inert: a tool that posted to them must use the dbg tool of this release instead.
-695ef9196dfe76ffba5971e38137da6a69331340 A path with a named capture group, (?<name>…), (?P<name>…) or (?'name'…), is refused, whatever its pathType: the admission webhook rejects a new or changed Ingress with one, and the controller skips an existing one (Warning event InvalidRegexPath; it keeps that Ingress's last valid version while it runs, none after a restart). Replace named groups with unnamed ones and refer to them as $1, $2, … before upgrading.
+09873201b241b00ea72933b94244a087be121fa0 none
+c69ff9ceb85993a82d2565b5c18c236bcf7679ee none
+c9f88b4fdabb76fe1c51023d66329d91bda8a74b The controller now sends its dynamic configuration to nginx over mutually authenticated TLS on Unix sockets under /tmp/nginx/configuration. A custom template (controller.customTemplate) must contain both new listeners, or the controller refuses it; take them from this release's nginx.tmpl. /configuration on 127.0.0.1:10246 answers 403 and the stream port 10247 is inert: a tool that posted to them must use the dbg tool of this release instead.
+f2f69e31e120ea036bf0725bcd3a5042c4abac18 A path with a named capture group, (?<name>…), (?P<name>…) or (?'name'…), is refused, whatever its pathType: the admission webhook rejects a new or changed Ingress with one, and the controller skips an existing one (Warning event InvalidRegexPath; it keeps that Ingress's last valid version while it runs, none after a restart). Replace named groups with unnamed ones and refer to them as $1, $2, … before upgrading.
 # after release 17
-abbeacca71b42dee12c146876c637be93bc5d85c none
-04d72233da2f6d0172d4cedbc775e0f6878c9b92 none
+7aaee72fe2cdc602d7b3ef3c2da6c17a6bb93aeb none
+70cb90e51b3bf8adfadf3607481d645f70d54739 none
 base controller-v1.15.20 The recovery from a panic in the SSL passthrough handler (ours since release 16) is now Chainguard's own (#85): its log line reads "recovered from a panic while handling an SSL passthrough connection from …" (before: "recovered while handling …"); the ClientHello parser still gets only the bytes read. golang.org/x/net 0.64.0 is the base's own now: nothing changes.
+base controller-v1.15.21 Chainguard's go-openapi/swag/yamlutils 0.27.1 (CVE-2026-85280) replaces ours of release 18, the same version: nothing changes. The base also fixes its e2e test helper fastcgi-helloserver; the controller reports v1.15.21.
