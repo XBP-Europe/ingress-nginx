@@ -21,7 +21,9 @@
 #                                          oras create for signatures where a registry has no referrers API
 #                                          (ghcr.io); every other tag must be a version
 #   chart.sh push CHART_DIR OCI_PREFIX     helm package, then helm push to OCI_PREFIX (the chart lands at
-#                                          OCI_PREFIX/<name>); prints the pushed chart's digest
+#                                          OCI_PREFIX/<name>); prints the pushed chart's digest. A failed push
+#                                          is tried again with the same package: PUSH_ATTEMPTS (4) attempts,
+#                                          attempt x PUSH_RETRY_SECONDS (15) apart
 #
 # Needs helm (distribution/smoke/fetch-tools.sh), crane, git, jq, python3. REGISTRY_PLAIN_HTTP=1: a local
 # test registry. Exit 0 ok, 1 failed, 2 usage.
@@ -117,10 +119,18 @@ check_order() { # VERSION REPO
 }
 
 push() { # CHART_DIR OCI_PREFIX
-  local tmp out d
+  local tmp out d i n="${PUSH_ATTEMPTS:-4}"
   tmp="$(mktemp -d)"
   helm package "$1" -d "$tmp" >/dev/null || die "helm package $1 failed"
-  out="$(helm push "$tmp"/*.tgz "oci://$2" "${HELM_NET[@]}" 2>&1)" || { echo "$out" >&2; die "helm push failed"; }
+  # ghcr.io can fail a push once (release 24's first run: 'failed to perform "Tag" on destination: <digest>:
+  # not found' right after the upload); pushing the same package again is harmless
+  for i in $(seq 1 "$n"); do
+    out="$(helm push "$tmp"/*.tgz "oci://$2" "${HELM_NET[@]}" 2>&1)" && break
+    echo "$out" >&2
+    [ "$i" = "$n" ] && { rm -rf "$tmp"; die "helm push failed ($n attempts)"; }
+    echo "helm push to oci://$2: attempt $i failed, again in $((i * ${PUSH_RETRY_SECONDS:-15}))s" >&2
+    sleep "$((i * ${PUSH_RETRY_SECONDS:-15}))"
+  done
   rm -rf "$tmp"
   d="$(sed -n 's/^Digest: //p' <<<"$out")"
   is_digest "$d" || { echo "$out" >&2; die "helm push printed no digest"; }
