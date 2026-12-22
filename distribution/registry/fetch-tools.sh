@@ -24,7 +24,7 @@ fetch() { # name url sha256 [tar member]
 # renovate: datasource=github-releases depName=google/go-containerregistry
 CRANE_VERSION=v0.22.1
 # renovate: datasource=github-releases depName=oras-project/oras
-ORAS_VERSION=v1.4.0
+ORAS_VERSION=v1.5.0
 # renovate: datasource=github-releases depName=sigstore/cosign
 COSIGN_VERSION=v3.1.7
 case "$(uname -m)" in
