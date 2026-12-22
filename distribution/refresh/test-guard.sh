@@ -21,7 +21,7 @@ set -euo pipefail
 # along; with the classic store (Docker 28) builds have none. Our provenance comes from the release workflow.
 export BUILDX_NO_DEFAULT_ATTESTATIONS=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REGISTRY_IMAGE=registry:3.1.4@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2
+REGISTRY_IMAGE=registry:3.1.5@sha256:4462e9291b968e7103f505f94c7613450e6939a5e74809470b3984353f116e8e
 # its own pin, not the build's: it must stay older than Alpine's mirror when the other pins move (Renovate
 # leaves it alone), or a real refresh would find nothing to upgrade
 ALPINE=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
