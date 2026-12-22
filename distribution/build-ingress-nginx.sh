@@ -514,6 +514,12 @@ want_msc="$(sed -n 's/^export MODSECURITY_LIB_VERSION=//p' "$STAGE/build.sh")"
 have_msc="$(sed -n 's/.*libmodsecurity3 version \([0-9][0-9.]*[0-9]\).*/v\1/p' <<<"$crs_out" | head -1)"
 [ "$have_msc" = "$want_msc" ] || die "libmodsecurity is ${have_msc:-unknown}, build.sh pins $want_msc"
 echo "libmodsecurity $have_msc (as pinned)"
+# the CRS release in the image (each rule file's header "# OWASP CRS ver.X.Y.Z"), as build.sh pins it
+want_crs="$(sed -n 's/^export OWASP_MODSECURITY_CRS_VERSION=//p' "$STAGE/build.sh")"
+have_crs="$(run 'sed -n "s/^# OWASP CRS ver\.\([0-9][0-9.]*[0-9]\)$/v\1/p" /etc/nginx/owasp-modsecurity-crs/rules/REQUEST-901-INITIALIZATION.conf | head -1')"
+[ -n "$want_crs" ] || die "build.sh pins no OWASP CRS version"
+[ "$have_crs" = "$want_crs" ] || die "OWASP CRS is ${have_crs:-unknown}, build.sh pins $want_crs"
+echo "OWASP CRS $have_crs (as pinned)"
 # ModSecurity and nginx must use the same regex library: ModSecurity v3.0.16 flipped its default
 # from legacy PCRE to PCRE2, and nginx picks PCRE2 automatically when its headers are present.
 pcre_msc="$(run 'ldd /usr/local/modsecurity/lib/libmodsecurity.so.3' | grep -oE 'libpcre[^ ]*' | sort -u | tr '\n' ' ')"
@@ -791,8 +797,8 @@ if [ "$PUSH" = 1 ]; then
   COMMIT="$COMMIT" CONTROLLER_VERSION="$CONTROLLER_VERSION" RELEASE_TAG="$RELEASE_TAG" ARCH="$ARCH" \
   CONTROLLER_REF="$CONTROLLER_REF" DIGEST="$DIGEST" BASE_VERSION="$BASE_VERSION" BASE_IMAGE="$BASE_IMAGE" \
   BASE_TAG="$BASE_REF_LOCAL" GO_PIN="$GO_PIN" GEOIP="$GEOIP" DBIP_RELEASE="${DBIP_RELEASE:-}" \
-  DBIP_URL="${DBIP_URL:-}" DBIP_SHA256="${DBIP_SHA256:-}" NGINX_V="$want_ngx" MODSEC_V="${want_msc#v}" GO_V="$GO_VER" \
-  python3 -I - "$RD/build.json" <<'RECORD' ||
+  DBIP_URL="${DBIP_URL:-}" DBIP_SHA256="${DBIP_SHA256:-}" NGINX_V="$want_ngx" MODSEC_V="${want_msc#v}" CRS_V="${want_crs#v}" \
+  GO_V="$GO_VER" python3 -I - "$RD/build.json" <<'RECORD' ||
 import json, os, sys
 e = os.environ
 def ref(tagged, pinned):  # where it was pushed: repository, tag (if that tag is in the repository), digest
@@ -805,7 +811,7 @@ rec = {
     "base": dict(ref(e["BASE_TAG"], e["BASE_IMAGE"]), version=e["BASE_VERSION"]),
     "go_image": e["GO_PIN"],
     # the versions the verify step checked in the image (the release's descriptive tag)
-    "versions": {"nginx": e["NGINX_V"], "modsecurity": e["MODSEC_V"], "go": e["GO_V"]},
+    "versions": {"nginx": e["NGINX_V"], "modsecurity": e["MODSEC_V"], "crs": e["CRS_V"], "go": e["GO_V"]},
     "geoip": {"release": e["DBIP_RELEASE"], "url": e["DBIP_URL"], "sha256": e["DBIP_SHA256"]}
              if e["GEOIP"] == "1" else None,
     "sbom": {"controller": "sbom.cdx.json", "base": "sbom-base.cdx.json"},
