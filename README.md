@@ -104,7 +104,7 @@ and how the change was tested.
   `proxy-buffer-size` exactly), tested by nginx-tests' `proxy_upgrade.t`.
 - lua-nginx-module, stream-lua and LuaJIT at reviewed master commits after OpenResty 1.31.9.1's, for the
   bugfixes since (`images/nginx/rootfs/build.sh`).
-- libmodsecurity 3.0.19 with ModSecurity-nginx 1.0.6, and OWASP CRS 4.31.0. Rule 200009 in `modsecurity.conf`
+- libmodsecurity 3.0.19 with ModSecurity-nginx 1.0.6, and OWASP CRS 4.31.0. Rule 200009 of `modsecurity.conf` (ours, and libmodsecurity's own since 3.0.19)
   answers a raw `#` in the request target with 400 wherever ModSecurity runs with `SecRuleEngine On`, also
   without CRS.
 - The OpenTelemetry module is compiled against this nginx tree, with its patches, not against a stock nginx
