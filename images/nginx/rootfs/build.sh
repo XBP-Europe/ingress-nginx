@@ -431,8 +431,13 @@ sed -i 's|SecAuditLogType Serial|SecAuditLogType Concurrent|g' /etc/nginx/modsec
 # Concurrent logging implies the log is stored in several files
 echo "SecAuditLogStorageDir /var/log/audit/" >> /etc/nginx/modsecurity/modsecurity.conf
 
-# this repository's rules for every ModSecurity deployment, with or without CRS (xbp/modsecurity-conf/: 200009)
-cat /xbp/modsecurity-conf/*.conf >> /etc/nginx/modsecurity/modsecurity.conf
+# this repository's rules for every ModSecurity deployment, with or without CRS (xbp/modsecurity-conf/*.conf), after
+# the recommended file's; none at the moment: our 200009 (a raw "#" in the request target) is the recommended file's
+# own since libmodsecurity v3.0.19, and a second rule with its id makes nginx -t fail ("Rule id: 200009 is duplicated")
+for f in /xbp/modsecurity-conf/*.conf; do
+  [ -e "$f" ] || continue
+  cat "$f" >> /etc/nginx/modsecurity/modsecurity.conf
+done
 
 # Download owasp modsecurity crs
 cd /etc/nginx/

@@ -1,6 +1,6 @@
 ---
-# This repository's rule 200009 (images/nginx/rootfs/xbp/modsecurity-conf/200009-raw-fragment.conf, in the image's
-# modsecurity.conf), run with CRS's suite by run-crs-tests.sh: a raw "#" in the request target is matched, an
+# Rule 200009 of the image's modsecurity.conf (libmodsecurity's recommended file since v3.0.19; this repository's own
+# before, the same check), run with CRS's suite by run-crs-tests.sh: a raw "#" in the request target is matched, an
 # encoded %23 is not (libmodsecurity PR #3852).
 meta:
   author: "XBP Europe"
