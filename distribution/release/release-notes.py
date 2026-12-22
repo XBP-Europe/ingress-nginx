@@ -49,7 +49,9 @@ def main(argv):
             "--namespace ingress-nginx --create-namespace", "```", "",
             "## Contents", "",
             f"- Source: [`{c[:12]}`]({repo}/commit/{c}), controller {v}; the controller reports `{r['build_tag']}`.",
-            f"- nginx {ver.get('nginx', '?')}, libmodsecurity {ver.get('modsecurity', '?')}, Go {ver.get('go', '?')}.",
+            # crs: in the build records since release 25 (a refresh keeps its build's versions)
+            f"- nginx {ver.get('nginx', '?')}, libmodsecurity {ver.get('modsecurity', '?')}"
+            + (f", OWASP CRS {ver['crs']}" if ver.get("crs") else "") + f", Go {ver.get('go', '?')}.",
             f"- GeoIP: DB-IP IP to Country Lite {r['geoip']['release']} (CC BY 4.0, https://db-ip.com)."
             if r.get("geoip") else "- No GeoIP database.",
             ""]
