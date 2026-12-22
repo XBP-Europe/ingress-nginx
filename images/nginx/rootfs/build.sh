@@ -34,20 +34,24 @@ export MORE_HEADERS_VERSION=v0.42
 # Check for recent changes: https://github.com/atomx/nginx-http-auth-digest/compare/v1.0.0...master
 export NGINX_DIGEST_AUTH=v1.0.0
 
-# Check for recent changes: https://github.com/owasp-modsecurity/ModSecurity-nginx/compare/v1.0.5...master
-# v1.0.5 (2026-12-14) fixes 12 advisories, among them WAF bypasses through error_page and internal redirects and a
-# connection leak (DoS); the module now inspects in nginx's access phase (see its CHANGES for the behaviour changes).
-export MODSECURITY_VERSION=v1.0.5
+# Check for recent changes: https://github.com/owasp-modsecurity/ModSecurity-nginx/compare/v1.0.6...master
+# v1.0.6 (2026-12-21; signed tag, commit a09a58221eff) fixes 2 advisories: a denied request no longer reaches a
+# backend through error_page to a named location or post_action, nor a phase 4 deny's body after a failed If-Match.
+# v1.0.5 (2026-12-14) fixed 12 (bypasses through error_page and internal redirects, a connection leak) and moved
+# inspection to nginx's access phase. Behaviour changes: its CHANGES.
+export MODSECURITY_VERSION=v1.0.6
 
-# Check for recent changes: https://github.com/owasp-modsecurity/ModSecurity/compare/v3.0.18...v3/master
-# v3.0.18 (2026-12-14) fixes 18 advisories (multipart, regex and collection DoS, normalizePath, @ipMatch and
-# exclusion bypasses, phase 4 skipped, ...); v3.0.17 8, v3.0.16 CVE-2026-52747, v3.0.15 several buffer overflows.
+# Check for recent changes: https://github.com/owasp-modsecurity/ModSecurity/compare/v3.0.19...v3/master
+# v3.0.19 (2026-12-21) fixes 48 published advisories, 2 of them high (XML entity expansion and MULTIPART_PART_HEADERS
+# copies: CPU and memory DoS), most others bypasses in the multipart, XML and JSON parsers and the transformations;
+# its stricter parsers and refused configuration forms are behaviour changes (its release notes, our upgrade note).
+# v3.0.18 fixed 18, v3.0.17 8, v3.0.16 CVE-2026-52747, v3.0.15 several buffer overflows.
 # The tag (signed) must resolve to this commit.
-export MODSECURITY_LIB_VERSION=v3.0.18
-export MODSECURITY_LIB_COMMIT=98f35453fc7e555bf7e2a1ed663e4b908bbada55
+export MODSECURITY_LIB_VERSION=v3.0.19
+export MODSECURITY_LIB_COMMIT=3e7c72a5da28805b9b39b1f08da86eebe4b48aa1
 # libinjection in libmodsecurity: v4.0.3 instead of the v4.0.0 that v3.0.17 bundles (others/libinjection), for
 # GHSA-r97g-xfh2-h3jj (@detectXSS missed TAB, CR, &Tab; and &NewLine; in javascript: URLs; CRS 941100) and the
-# detection fixes of v4.0.1/v4.0.2. v3.0.18 bundles this very commit (ModSecurity PR #3789): the pin stays as the
+# detection fixes of v4.0.1/v4.0.2. v3.0.18 and v3.0.19 bundle this very commit (ModSecurity PR #3789): the pin stays as the
 # check that it does (and check-updates.sh watches libinjection by it). v4.0.3 is a lightweight tag: the commit decides.
 export MODSECURITY_LIBINJECTION_TAG=v4.0.3
 export MODSECURITY_LIBINJECTION_COMMIT=40946c5c6a0800a6d6c77d829635e66a6353a934
@@ -237,7 +241,7 @@ get_src 6f0e023e40149b19c8f9548a648ac53ac010e27829aee109abe88106609c041f \
 get_src f09851e6309560a8ff3e901548405066c83f1f6ff88aa7171e0763bd9514762b \
         "https://github.com/atomx/nginx-http-auth-digest/archive/$NGINX_DIGEST_AUTH.tar.gz" "nginx-http-auth-digest"
 
-get_src fd5031e53df5707a86c8e52bdc87565ab2c02511375fbfeb768aff1c177e7859 \
+get_src d9c8a6fd8b3d23a82255c53d06f2c5fac283f89058adb6ca6ffa5af9ed0c2d31 \
         "https://github.com/owasp-modsecurity/ModSecurity-nginx/archive/$MODSECURITY_VERSION.tar.gz" "ModSecurity-nginx"
 
 get_src e32400901de5761b8fa0d707c0464de8295e5bb66c463352fe9b6aacf4edcb0a \
