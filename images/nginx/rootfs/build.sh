@@ -56,10 +56,13 @@ export MODSECURITY_LIB_COMMIT=3e7c72a5da28805b9b39b1f08da86eebe4b48aa1
 export MODSECURITY_LIBINJECTION_TAG=v4.0.3
 export MODSECURITY_LIBINJECTION_COMMIT=40946c5c6a0800a6d6c77d829635e66a6353a934
 
-# Check for recent changes: https://github.com/coreruleset/coreruleset/compare/v4.31.0...main
-export OWASP_MODSECURITY_CRS_VERSION=v4.31.0
+# Check for recent changes: https://github.com/coreruleset/coreruleset/compare/v4.32.0...main
+# v4.32.0 (2026-12-22, signed tag) fixes 10 advisories (1 critical: a collection variable chain bypass; ReDoS in
+# 941160, 941310, 942190, 942330/942360-942362, 933210, 934200 and the RCE prefixes; an upload extension bypass);
+# rule 942190's exec ... xp_cmdshell and select ... user( checks moved to the new rule 942570.
+export OWASP_MODSECURITY_CRS_VERSION=v4.32.0
 # git clone -b has no checksum: the tag must resolve to this commit
-export OWASP_MODSECURITY_CRS_COMMIT=af4996c059bb1bdfc269f685b5c816d33027f242
+export OWASP_MODSECURITY_CRS_COMMIT=8721d76b6a308862871bf9ce7f00f4886a49da10
 
 # Check for recent changes: https://github.com/openresty/lua-nginx-module/compare/v0.10.28...master
 # A reviewed master commit after v0.10.32rc8 (2026-12-06; OpenResty's CI green): its 13 bugfixes up to 63ee6e1,
