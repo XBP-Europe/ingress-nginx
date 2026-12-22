@@ -146,7 +146,7 @@ esac
 BUILD_PLATFORM="linux/$ARCH"   # not named PLATFORM: the Makefile reads that variable
 # Alpine as images/nginx/rootfs/Dockerfile pins it, a multi-platform index: runs as linux/$ARCH to prove
 # emulation works.
-PLATFORM_PROBE_IMAGE=alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+PLATFORM_PROBE_IMAGE=alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 # Registry digest of a reference. From the "Digest:" line, not --format '{{.Manifest.Digest}}': older
 # buildx ignores --format and prints the whole description.
