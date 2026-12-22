@@ -37,7 +37,7 @@ FTW_VERSION=v2.8.0
 FTW_SHA256=05c764379ffe0d3ea9319b7123534720c101ced282696dfa1e385aedbe8782bd   # ftw_2.8.0_linux_amd64.tar.gz (the release's ftw-checksums.txt)
 ALBEDO=ghcr.io/coreruleset/albedo:0.3.0@sha256:843ed01d28f48b594dcc0278ea9403175a0bf40ec065432040b796f589e89507
 # only runs the static ftw binary in the nginx container's network namespace
-RUNNER=alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+RUNNER=alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 PROD_LIMITS=0
 usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 while [ $# -gt 0 ]; do

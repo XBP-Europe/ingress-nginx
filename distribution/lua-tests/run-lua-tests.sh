@@ -22,7 +22,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(git -C "$HERE" rev-parse --show-toplevel)"
 # Cleanup of the root-owned files run-in-docker.sh leaves in the staged copy.
-ALPINE=alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+ALPINE=alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 # luacov 0.17.0 from luarocks.org (lunarmodules); its src/ is the GitHub tag v0.17.0's
 LUACOV_ROCK=luacov-0.17.0-1.src.rock
 LUACOV_URL=https://luarocks.org/manifests/lunarmodules/$LUACOV_ROCK
