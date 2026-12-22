@@ -18,7 +18,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(git -C "$HERE" rev-parse --show-toplevel)"
-REGISTRY_IMAGE=registry:3.1.4@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2
+REGISTRY_IMAGE=registry:3.1.5@sha256:4462e9291b968e7103f505f94c7613450e6939a5e74809470b3984353f116e8e
 WORK="$HERE/work"; mkdir -p "$WORK"
 LOG="$WORK/test-chart-$(date -u +%Y%m%dT%H%M%S).log"
 "$HERE/../registry/fetch-tools.sh" "$WORK/bin" >/dev/null
