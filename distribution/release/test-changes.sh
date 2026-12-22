@@ -93,6 +93,7 @@ r = json.load(open(sys.argv[1]))
 r.update({"build_tag": "v1.15.19-xbp.g0", "base": {"version": "v2.2.26", "index_digest": r["index_digest"],
           "platform_digests": r["platform_digests"]}, "certgen": dict(r["certgen"], tag="v1.6.9-p1",
           platform_digests=r["platform_digests"]), "gate_checks": ["build"]})
+r["versions"] = {"nginx": "1.31.11", "modsecurity": "3.0.19", "crs": "4.32.0", "go": "1.27.5"}
 print(json.dumps(r))
 PY
 python3 -I "$NOTES" "$T/rec-notes.json" 17 4.15.7017 "$z" ghcr.io/x/ingress-nginx ghcr.io/x/charts "$T/c17.json" > "$T/notes17.md"
@@ -102,6 +103,12 @@ check "17's notes: Changes lists the fixes, the feature and the untyped commit, 
   grep -qF '([all 5 commits](' '$T/notes17.md'"
 check "  … and the CI commit only as a count" sh -c "
   ! grep -qF 'a workflow change' '$T/notes17.md' && grep -qF -- '- and 1 commit(s) to CI, tooling and tests' '$T/notes17.md'"
+check "17's notes: Contents names the versions, OWASP CRS among them" grep -qxF -- \
+  '- nginx 1.31.11, libmodsecurity 3.0.19, OWASP CRS 4.32.0, Go 1.27.5.' "$T/notes17.md"
+jq '.versions |= del(.crs)' "$T/rec-notes.json" > "$T/rec-notes-nocrs.json"
+check "  … and a record without it (before release 25) leaves it out" sh -c "
+  python3 -I '$NOTES' '$T/rec-notes-nocrs.json' 17 4.15.7017 '$z' ghcr.io/x/ingress-nginx ghcr.io/x/charts |
+  grep -qxF -- '- nginx 1.31.11, libmodsecurity 3.0.19, Go 1.27.5.'"
 check "17's notes: Compatibility with the Kubernetes versions" grep -qF 'Tested in kind on Kubernetes 1.35 and 1.37' "$T/notes17.md"
 check "17's notes: the upgrade note" grep -qF -- '- the default of some-setting is now off' "$T/notes17.md"
 check "17's notes: Security fixes lists the three ids" sh -c "grep -c -E '^- (CVE|GHSA)-' '$T/notes17.md' | grep -qx 3"
