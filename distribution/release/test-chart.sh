@@ -6,7 +6,8 @@
 #   - the release chart: its version, appVersion, and exactly the record's controller and certgen by digest;
 #     a missing or extra image fails; it renders as the dev chart but for version, appVersion and images, and a
 #     changed value does not;
-#   - pushed by digest; ordering against the published versions: the first release, above them, not below;
+#   - pushed by digest; a push that fails once is tried again, one that keeps failing fails; ordering against
+#     the published versions: the first release, above them, not below;
 #   - the chart attestation on the controller index: verified for its N, not for another N or another key, and
 #     refused for another index.
 #
@@ -90,6 +91,23 @@ case_ "the first release: no published chart to sort above" expect-ok "$CH" chec
 "$CH" push "$T/rel15/ingress-nginx" "$H/charts" >> "$LOG" 2>&1
 D16="$("$CH" push "$REL" "$H/staging/charts" 2>>"$LOG")"
 case_ "the pushed chart is that digest" expect-ok sh -c "[ \"\$(crane digest --insecure '$H/staging/charts/ingress-nginx:$("$CH" version HEAD 16)')\" = '$D16' ]"
+# a helm that fails the first push (ghcr.io failed release 24's first chart push), and one that always fails
+REAL_HELM="$(command -v helm)"; mkdir -p "$T/helm-once" "$T/helm-never"
+# shellcheck disable=SC2016  # "$1" and "$@" belong to the written script
+printf '#!/usr/bin/env bash\nif [ "$1" = push ] && [ ! -e %q ]; then touch %q; echo "Error: failed to perform \\"Tag\\" on destination" >&2; exit 1; fi\nexec %q "$@"\n' \
+  "$T/push-failed" "$T/push-failed" "$REAL_HELM" > "$T/helm-once/helm"
+# shellcheck disable=SC2016
+printf '#!/usr/bin/env bash\nif [ "$1" = push ]; then echo "Error: unavailable" >&2; exit 1; fi\nexec %q "$@"\n' "$REAL_HELM" > "$T/helm-never/helm"
+chmod +x "$T/helm-once/helm" "$T/helm-never/helm"
+# shellcheck disable=SC2317  # called by case_
+retried_push() {
+  local d
+  d="$(PATH="$T/helm-once:$PATH" PUSH_RETRY_SECONDS=0 "$CH" push "$REL" "$H/retry/charts")" || return 1
+  [ -e "$T/push-failed" ] || { echo "the first push did not fail"; return 1; }
+  [ "$(crane digest --insecure "$H/retry/charts/ingress-nginx:$("$CH" version HEAD 16)")" = "$d" ]
+}
+case_ "a push that fails once is tried again" expect-ok retried_push
+case_ "a push that keeps failing fails" expect-fail env PATH="$T/helm-never:$PATH" PUSH_ATTEMPTS=2 PUSH_RETRY_SECONDS=0 "$CH" push "$REL" "$H/never/charts"
 case_ "16 sorts above the published 15" expect-ok "$CH" check-order "$("$CH" version HEAD 16)" "$H/charts/ingress-nginx"
 case_ "14 does not" expect-fail "$CH" check-order "$("$CH" version HEAD 14)" "$H/charts/ingress-nginx"
 # a signature's tag where the registry has no referrers API (ghcr.io; release 17's first chart check met it)
