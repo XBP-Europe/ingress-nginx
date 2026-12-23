@@ -28,7 +28,7 @@ Product defaults, right for these images in any cluster; an environment may over
 | `controller.config.annotation-value-word-blocklist` | `load_module,lua_package,_by_lua,serviceaccount,/var/run/secrets` | the admission webhook refuses an annotation value with one of these words (module or Lua loading, the service account token); narrow, so ordinary snippets pass |
 | `controller.startupProbe` | `/healthz`, 5 s delay, 30 × 10 s | the chart's liveness probe killed starts still loading the first configuration with the CRS |
 | `controller.admissionWebhooks` | on, `failurePolicy: Fail` | validates annotations |
-| `controller.metrics.enabled`, `prometheusRule.rules` | on, 5 alert rules | the rules deploy when an environment enables `prometheusRule` (needs the Prometheus operator's CRDs) |
+| `controller.metrics.enabled`, `prometheusRule.rules` | on, 6 alert rules (tested by `test-rules.sh`) | the rules deploy when an environment enables `prometheusRule` (needs the Prometheus operator's CRDs) |
 | `controller.enableMimalloc` | `true` | as upstream |
 
 Not here (environment-specific): the Service (type, IP, `externalTrafficPolicy`, cloud annotations),

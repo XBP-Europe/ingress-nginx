@@ -1,0 +1,50 @@
+# Cases of the overlay's alert rules, run by distribution/chart/test-rules.sh (promtool test rules); rules.yaml
+# is generated there from distribution/chart/values.yaml.
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  # IngressNginxRequestsRefused: 400/403 that no backend answered, per host, more than 10 in 10 minutes.
+  - interval: 1m
+    input_series:
+      # a wave of WAF denials on one host, spread over two pods: 2 a minute, never a backend answer
+      - series: 'nginx_ingress_controller_requests{host="waf.example", ingress="app", method="GET", path="/", status="403", pod="p1"}'
+        values: '0+1x30'
+      - series: 'nginx_ingress_controller_requests{host="waf.example", ingress="app", method="GET", path="/", status="403", pod="p2"}'
+        values: '0+1x30'
+      # a backend answering 400, 3 a minute: each also in the upstream histogram
+      - series: 'nginx_ingress_controller_requests{host="api.example", ingress="api", method="POST", path="/", status="400", pod="p1"}'
+        values: '0+3x30'
+      - series: 'nginx_ingress_controller_response_duration_seconds_count{host="api.example", ingress="api", method="POST", path="/", status="400", pod="p1"}'
+        values: '0+3x30'
+      # the same label set answered by both: 5 a minute, 3 of them by the backend, 2 refused
+      - series: 'nginx_ingress_controller_requests{host="mix.example", ingress="mix", method="POST", path="/", status="400", pod="p1"}'
+        values: '0+5x30'
+      - series: 'nginx_ingress_controller_response_duration_seconds_count{host="mix.example", ingress="mix", method="POST", path="/", status="400", pod="p1"}'
+        values: '0+3x30'
+      # a few refusals: one every two minutes
+      - series: 'nginx_ingress_controller_requests{host="few.example", ingress="few", method="GET", path="/", status="403", pod="p1"}'
+        values: '0+0.5x30'
+      # not a refusal: 503 without a backend (no endpoints)
+      - series: 'nginx_ingress_controller_requests{host="down.example", ingress="down", method="GET", path="/", status="503", pod="p1"}'
+        values: '0+5x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: IngressNginxRequestsRefused
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              host: waf.example
+            exp_annotations:
+              summary: "waf.example: requests refused by ingress-nginx itself (400/403 no backend answered)"
+              description: &refused >-
+                More than 10 in 10 minutes, refused by ModSecurity (CRS 403, request-check 400), an allow-list or
+                the Host check, not by a backend: an attack, or a rule now refusing legitimate traffic (after an
+                update?). The denials and their rule ids: kubectl -n ingress-nginx logs
+                -l app.kubernetes.io/component=controller --since=15m | grep 'ModSecurity: Access denied'
+          - exp_labels:
+              severity: warning
+              host: mix.example
+            exp_annotations:
+              summary: "mix.example: requests refused by ingress-nginx itself (400/403 no backend answered)"
+              description: *refused
