@@ -108,6 +108,30 @@ controller:
             severity: warning
           annotations:
             summary: "{{ $labels.host }}: more than 20% of requests end with 5xx"
+        # Requests ingress-nginx itself refused with 400/403: ModSecurity (403 from the OWASP CRS, 400 from the
+        # 2000xx request checks), allow-lists, the Host check. A request a backend answered has an upstream
+        # response time, so it is in nginx_ingress_controller_response_duration_seconds_count too; the
+        # difference per label set is the controller's own answers, and `or` keeps label sets no backend ever
+        # answered (with that histogram excluded by --exclude-socket-metrics, every 400/403 counts). For waves
+        # (an attack, or a rule refusing legitimate traffic after an update): increase() does not see the first
+        # request of a new series (a new pod), so a single refusal stays quiet.
+        - alert: IngressNginxRequestsRefused
+          expr: >-
+            sum by (host) (
+              sum by (host, ingress, method, path, status) (increase(nginx_ingress_controller_requests{status=~"400|403"}[10m]))
+              - sum by (host, ingress, method, path, status) (increase(nginx_ingress_controller_response_duration_seconds_count{status=~"400|403"}[10m]))
+              or sum by (host, ingress, method, path, status) (increase(nginx_ingress_controller_requests{status=~"400|403"}[10m]))
+            ) > 10
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.host }}: requests refused by ingress-nginx itself (400/403 no backend answered)"
+            description: >-
+              More than 10 in 10 minutes, refused by ModSecurity (CRS 403, request-check 400), an allow-list or
+              the Host check, not by a backend: an attack, or a rule now refusing legitimate traffic (after an
+              update?). The denials and their rule ids: kubectl -n ingress-nginx logs
+              -l app.kubernetes.io/component=controller --since=15m | grep 'ModSecurity: Access denied'
         # Only NEWLY orphaned Ingresses (backend lost within the last 24h): on a cluster with scaled-down
         # dev/test apps, many Ingresses have no endpoints for good and would fire permanently. The gauge is 1 per
         # namespace/ingress/type (no-service, no-endpoint) while orphaned, 0 after; it is set per upstream,

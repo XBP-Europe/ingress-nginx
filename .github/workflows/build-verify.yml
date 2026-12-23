@@ -42,6 +42,10 @@ jobs:
       - name: chart version rules
         # the examples of plan §6: an upstream patch change, N = M - 1, the refusal at N = M, an M transition
         run: python3 -I distribution/chart/chart-version.py test && python3 -I distribution/chart/chart-version.py headroom 1
+      - name: chart alert rules
+        # the overlay's PrometheusRule rules load, and the cases of distribution/chart/rules-test.yaml fire or stay
+        # quiet as expected (promtool)
+        run: distribution/chart/test-rules.sh
 
   unit-tests:
     runs-on: ubuntu-26.04
