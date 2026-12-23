@@ -7,36 +7,53 @@ libmodsecurity and OWASP CRS releases, and fixes from running it in production.
 > The Kubernetes project [retired ingress-nginx](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/)
 > in March 2026, and [`kubernetes/ingress-nginx`](https://github.com/kubernetes/ingress-nginx) is archived. This
 > repository is based on [`chainguard-forks/ingress-nginx`](https://github.com/chainguard-forks/ingress-nginx)
-> `controller-v1.15.20`, which is based on `kubernetes/ingress-nginx`. It is not affiliated with the
+> `controller-v1.15.21`, which is based on `kubernetes/ingress-nginx`. It is not affiliated with the
 > Kubernetes project, the CNCF, F5 or Chainguard.
 >
 > If you do not run ingress-nginx yet, look at a [Gateway API](https://gateway-api.sigs.k8s.io/)
 > implementation instead.
 
-## At a glance
+## Benefits
 
-- **Current nginx:** nginx 1.31.11 (mainline) with OpenResty's nginx patch set
-  ([`build.sh`](images/nginx/rootfs/build.sh), [`patches/`](images/nginx/rootfs/patches/)); nginx security
-  releases are taken as they come out and released through the full gate.
+- **A drop-in replacement for the retired controller:** the chart keeps the upstream chart's name, value
+  structure and resource names, so an existing installation keeps its values file and upgrades in place
+  ([`distribution/chart/`](distribution/chart/README.md)). Images for linux/amd64 and linux/arm64, both built
+  and checked on native runners.
+- **Current components, security fixes as they come out:** nginx 1.31.11 (mainline) with OpenResty's Lua
+  modules and nginx patch set, libmodsecurity 3.0.19 with ModSecurity-nginx 1.0.6, OWASP CRS 4.32.0, Go 1.27.5
+  and Alpine 3.25.1 ([`build.sh`](images/nginx/rootfs/build.sh), [`patches/`](images/nginx/rootfs/patches/)).
+  Security releases of nginx, ModSecurity and the CRS are released through the full gate as soon as they are
+  out: CRS 4.32.0, with fixes for 10 advisories, was in a release on the day it was published.
 - **Verifiable releases:** keyless Sigstore signatures, SLSA provenance from an isolated workflow, GitHub
   artifact attestations, an SBOM and an OpenVEX document per release, on releases that cannot be changed
   afterwards; [VERIFY.md](VERIFY.md) shows how to check each, with tested Kyverno and policy-controller policies.
+  The image a release publishes is the one its gates tested; it is never rebuilt.
 - **Tested below the controller:** nginx's own test suite under AddressSanitizer and UndefinedBehaviorSanitizer
   ([`images/nginx/tests/`](images/nginx/tests/)), the OpenResty Lua modules' own tests
   ([`images/nginx/tests-lua/`](images/nginx/tests-lua/)) and ModSecurity's, with libmodsecurity's, under the
-  sanitizers, OWASP CRS's regression suite of 5,341 tests ([`distribution/crs-tests/`](distribution/crs-tests/)),
+  sanitizers, OWASP CRS's regression suite of 5,529 tests ([`distribution/crs-tests/`](distribution/crs-tests/)),
   and Go fuzzing of the annotation validators.
 - **Tested as it is deployed:** the full e2e suite, a smoke test in kind on Kubernetes 1.34 to 1.37, a Helm
   upgrade from the previous release under HTTP/1.1, HTTP/2 and WebSocket traffic in which no request may fail
-  ([`upgrade-under-traffic.sh`](distribution/smoke/upgrade-under-traffic.sh)), and a weekly performance
-  comparison with the latest release ([`distribution/perf/`](distribution/perf/)).
-- **Watched daily:** a vulnerability check of the sources and of the published images, including what an image
-  scanner cannot see in the nginx and ModSecurity code built from source
+  ([`upgrade-under-traffic.sh`](distribution/smoke/upgrade-under-traffic.sh)), the chart installed from the
+  release's own digests, and a weekly performance comparison with the latest release
+  ([`distribution/perf/`](distribution/perf/)).
+- **Watched daily:** a vulnerability check of the sources and of every platform of the published images,
+  including what an image scanner cannot see in the nginx and ModSecurity code built from source
   ([`cve-check.yml`](.github/workflows/cve-check.yml)); a weekly OS and GeoIP refresh, released through the same
   gate ([`os-refresh.yml`](.github/workflows/os-refresh.yml)).
+- **Release notes you can act on:** every release lists the versions it contains, every change since the previous
+  release, an upgrade note for each change that needs one, the security fixes it brings (also as OpenVEX) and
+  the known issues on each architecture, such as a fix Alpine has not published yet.
+- **Safer chart defaults:** a PodDisruptionBudget and a PriorityClass for the controller, time for the load
+  balancer to stop sending connections before a pod exits, a startup probe that allows for loading the CRS,
+  client IP headers not trusted, annotation values that load modules or Lua or read service account tokens
+  refused by the admission webhook, and six Prometheus alert rules tested with promtool (listed under
+  [What is different from the base](#what-is-different-from-the-base)).
 - **Fixes from running it in production:** reloads confirmed by nginx, a rejected configuration reported as an
   event on the Ingress that caused it, HTTP/2 (h2c) backends that can share an address with HTTP/1.1 ones, regex
-  paths validated before nginx sees them, and more: one commit each, listed in
+  paths validated before nginx sees them, TLS passthrough for post-quantum ClientHellos, the dynamic configuration
+  over authenticated Unix sockets, and more: one commit each, listed in
   [What is different from the base](#what-is-different-from-the-base).
 
 ## Releases
@@ -84,7 +101,7 @@ policy-controller, tested against a release.
 
 ## What is different from the base
 
-Branch `release-v1.15` is `controller-v1.15.20` plus one commit per change; each message gives the reasons
+Branch `release-v1.15` is `controller-v1.15.21` plus one commit per change; each message gives the reasons
 and how the change was tested.
 
 **nginx base image** (`images/nginx/rootfs/`):
@@ -109,12 +126,12 @@ and how the change was tested.
   without CRS.
 - The OpenTelemetry module is compiled against this nginx tree, with its patches, not against a stock nginx
   download.
-- Alpine 3.25.0 for both build stages, with the newest packages at build time; GNU `patch` is not in the runtime
+- Alpine 3.25.1 for both build stages, with the newest packages at build time; GNU `patch` is not in the runtime
   image. When Alpine's builder for one architecture stalls, `xbp/apk-overrides` can take named packages for that
   architecture from Alpine edge at an exact version and checksum, until the release's own repository has them
   (none listed at the moment).
 
-**Controller** (one commit per change; `git log controller-v1.15.20..release-v1.15 -- internal cmd pkg
+**Controller** (one commit per change; `git log controller-v1.15.21..release-v1.15 -- internal cmd pkg
 rootfs/etc/nginx` lists them; the earlier ones also carry an `Xbp-Patch:` number):
 
 - `proxy-http-version: "2"` for HTTP/2 (h2c) backends; the default backend always uses HTTP/1.1, and no
@@ -144,7 +161,28 @@ rootfs/etc/nginx` lists them; the earlier ones also carry an `Xbp-Patch:` number
   TLS 1.3 on Unix sockets in a 0700 directory, not over the loopback ports, which anything in the pod's network
   namespace could reach (ported from forkline/ingress-nginx, GHSA-6jvq-g3rh-vrh3).
 
-**Build:** Go 1.27.5 for the controller binaries; the `kube-webhook-certgen` base image is pinned by digest.
+**Helm chart** ([`distribution/chart/`](distribution/chart/README.md): the upstream chart plus an overlay of
+defaults and templates; its README lists each key and why):
+
+- Every image pinned by digest, the certgen of the admission webhook jobs included.
+- Defaults for these images in any cluster, each of which an environment can override: a PodDisruptionBudget
+  that a stuck pod cannot block, a PriorityClass (`preemptionPolicy: Never`, kept by Helm on rollback and
+  uninstall), a `preStop` wait and a 300 s grace period, a startup probe, `use-forwarded-headers` and
+  `enable-real-ip` off, the DB-IP GeoIP database of the image instead of a MaxMind download,
+  `error-log-level: info` (ModSecurity logs its findings at `[info]`), `annotation-value-word-blocklist`, and the
+  admission webhook with `failurePolicy: Fail`.
+- Six alert rules, deployed when an environment enables `prometheusRule`, and tested by
+  [`test-rules.sh`](distribution/chart/test-rules.sh) with promtool:
+  - `IngressNginxReloadFailed` (critical): the last reload failed, so no change goes live on any host;
+  - `IngressNginxControllerMissing` (critical): the controller reports no metrics;
+  - `IngressNginxHigh5xxRate`: more than 20 % of a host's requests end with 5xx;
+  - `IngressNginxRequestsRefused`: more than 10 requests in 10 minutes on a host answered 400/403 by the
+    controller itself (ModSecurity, an allow-list, the Host check) rather than by a backend;
+  - `IngressNginxOrphanedIngress`: an Ingress lost its backend within the last day;
+  - `IngressNginxCertificateExpiring`: a TLS certificate expires within 14 days.
+
+**Build:** Go 1.27.5 for the controller binaries; `kube-webhook-certgen` is built from this repository with the
+same Go on a distroless base pinned by digest (upstream's v1.6.9 carries an old Go with known vulnerabilities).
 
 ## Building and testing
 
