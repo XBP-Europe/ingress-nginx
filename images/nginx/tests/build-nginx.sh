@@ -124,8 +124,17 @@ if [[ "${MODSECURITY}" == 1 ]]; then
     make install > /dev/null
     if [[ "${MODSECURITY_CHECK}" == 1 ]]; then
       # leaks are not what this checks (libmodsecurity's unit tests do not free everything)
-      ASAN_OPTIONS=detect_leaks=0 make -j"$(nproc)" check > "${PREFIX}-modsecurity-check.log" 2>&1 ||
-        { tail -60 "${PREFIX}-modsecurity-check.log"; echo "libmodsecurity make check failed" >&2; exit 13; }
+      ASAN_OPTIONS=detect_leaks=0 make -j"$(nproc)" check > "${PREFIX}-modsecurity-check.log" 2>&1 || {
+        # which tests failed (the log's end is passing files and the summary): the files with failed cases, as
+        # test/custom-test-driver prints them, "(passed/failed/total): file", and each failed case's result line
+        # with its context from the test logs the harness keeps
+        echo "libmodsecurity make check: test files with failed cases:"
+        sed -E 's/\x1b\[[0-9;]*m//g' "${PREFIX}-modsecurity-check.log" | grep -E '^\( *[0-9]+/ *[1-9][0-9]*/ *[0-9]+\)' || true
+        echo "libmodsecurity make check: the failed cases:"
+        grep -rh -B 3 -A 12 --include='*.log' '^:test-result: FAIL' . 2>/dev/null | head -150 || true
+        grep -E '^# (TOTAL|PASS|FAIL|ERROR|XFAIL|SKIP):' "${PREFIX}-modsecurity-check.log" || true
+        echo "libmodsecurity make check failed" >&2; exit 13
+      }
       grep -E '^# (TOTAL|PASS|FAIL|ERROR|XFAIL|SKIP):' "${PREFIX}-modsecurity-check.log" || true
       # UBSan reports and goes on (-fsanitize-recover), so a test with a report still passes: a report anywhere
       # fails the check (the test harness keeps each test's output in a .log of its own)
