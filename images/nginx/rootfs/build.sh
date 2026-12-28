@@ -65,17 +65,20 @@ export OWASP_MODSECURITY_CRS_VERSION=v4.32.0
 export OWASP_MODSECURITY_CRS_COMMIT=8721d76b6a308862871bf9ce7f00f4886a49da10
 
 # Check for recent changes: https://github.com/openresty/lua-nginx-module/compare/v0.10.28...master
-# A reviewed master commit after v0.10.32rc8 (2026-12-06; OpenResty's CI green): its 13 bugfixes up to 63ee6e1,
-# without the ngx.resolve feature that follows. <VAR>_TAG names the newest tag a commit pin contains:
+# v0.10.32rc9 (2026-12-28), by its commit: since our previous pin (a reviewed master commit after v0.10.32rc8)
+# the Lua balancer keeps its own keepalive settings (with nginx patch 42, OpenResty's companion core patch),
+# abandoned Lua contexts are cleaned up across redirects and errors, stricter guards, and the ngx.resolve API
+# that lua-resty-core v0.1.35rc4 wraps (unused here). <VAR>_TAG names the newest tag a commit pin contains:
 # check-updates.sh reports a newer tag against it, which then replaces the commit.
-export LUA_NGX_VERSION=e1aaa8820032682aa66b7d25f742afcff71a58bc
-export LUA_NGX_VERSION_TAG=v0.10.32rc8
+export LUA_NGX_VERSION=95ef1f5ebeaed5d9191efd56532b26169cdfb49f
+export LUA_NGX_VERSION_TAG=v0.10.32rc9
 
 # Check for recent changes: https://github.com/openresty/stream-lua-nginx-module/compare/v0.0.16...master
-# master after v0.0.20rc4 (2026-12-07; OpenResty's CI green): 28 bugfixes; the last one (5a80f83, upstream TLS
-# verification) follows the core-resolver feature (925b2fb), which comes along unused.
-export LUA_STREAM_NGX_VERSION=5eaa91b4690f6e417efe41c4b7882ca0b03021c7
-export LUA_STREAM_NGX_VERSION_TAG=v0.0.20rc4
+# v0.0.20rc5 (2026-12-20), by its commit: the 28 bugfixes after v0.0.20rc4 we had (with the core-resolver feature,
+# 925b2fb, unused), and since then shdict:ttl() right after a key expired, stricter guards, and the downstream SSL
+# context shared by all SSL phases.
+export LUA_STREAM_NGX_VERSION=4012e81252a1770934add3483967d4936e9ea30a
+export LUA_STREAM_NGX_VERSION_TAG=v0.0.20rc5
 
 # Check for recent changes: https://github.com/openresty/lua-upstream-nginx-module/compare/v0.07...master
 export LUA_UPSTREAM_VERSION=v0.08
@@ -99,7 +102,8 @@ export LUA_RESTY_BALANCER=v0.05
 export LUA_RESTY_CACHE=v0.15
 
 # Check for recent changes: https://github.com/openresty/lua-resty-core/compare/v0.1.31...master
-export LUA_RESTY_CORE=v0.1.35rc3
+# v0.1.35rc4: the Lua side of lua-nginx-module v0.10.32rc9 (its ngx.resolve API)
+export LUA_RESTY_CORE=v0.1.35rc4
 
 # Check for recent changes: https://github.com/cloudflare/lua-resty-cookie/compare/f418d77082eaef48331302e84330488fdc810ef4...master
 export LUA_RESTY_COOKIE_VERSION=f418d77082eaef48331302e84330488fdc810ef4
@@ -247,10 +251,10 @@ get_src f09851e6309560a8ff3e901548405066c83f1f6ff88aa7171e0763bd9514762b \
 get_src d9c8a6fd8b3d23a82255c53d06f2c5fac283f89058adb6ca6ffa5af9ed0c2d31 \
         "https://github.com/owasp-modsecurity/ModSecurity-nginx/archive/$MODSECURITY_VERSION.tar.gz" "ModSecurity-nginx"
 
-get_src e32400901de5761b8fa0d707c0464de8295e5bb66c463352fe9b6aacf4edcb0a \
+get_src 53418d03fbb9e98629541980f699ec79395ed2723895bfb61a3099c994741550 \
         "https://github.com/openresty/lua-nginx-module/archive/$LUA_NGX_VERSION.tar.gz" "lua-nginx-module"
 
-get_src 93135054e188370e0239a1271250ab52faeee7709d5461709ad0f74baa12d0e0 \
+get_src ecb51ef1bfa4dd2c3aa5cc81f23814f28a53a7362b8e2abf931d60b6215e0dde \
         "https://github.com/openresty/stream-lua-nginx-module/archive/$LUA_STREAM_NGX_VERSION.tar.gz" "stream-lua-nginx-module"
 
 get_src 722620a74a8f75ac154691933d2ae4969b2173061476a3d3bf0de2b9891a0e45 \
@@ -271,7 +275,7 @@ get_src 8b3e17e8796f083228b89ddd013bcc688c7d15afcc721c70059fd4a8bf2355dc \
 get_src 8b2ff4edefc240dea0d3adb9dd065a42e8c09e06ba8bb0a188464cf76c9e4d06 \
         "https://github.com/openresty/lua-resty-balancer/archive/$LUA_RESTY_BALANCER.tar.gz" "lua-resty-balancer"
 
-get_src 1f0ee96bd3a36786ab9b5f4b2d20a64708f411794577f7f742b83e3a1c7e2353 \
+get_src 13b1245c93c5dda0868adc79e2539e08f7deb318c7d8aefe00b4aefd93e50592 \
         "https://github.com/openresty/lua-resty-core/archive/$LUA_RESTY_CORE.tar.gz" "lua-resty-core"
 
 get_src a99fb872aa731274ac70453cd4e6b2e0e8fb978893063d512ca67c7c332510e1 \

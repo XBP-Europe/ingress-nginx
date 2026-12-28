@@ -58,6 +58,7 @@ http/189-http2-subreq-error-wakeup.t
 http/192-lua-block-conf-dump.t
 http/193-ssl-trusted-store.t
 http/195-balancer-keepalive-pool-size.t
+http/198-balancer-default-keepalive.t
 http/200-pipe-fd-isolation.t
 http/200-ssl-key-log-permissions.t
 stream/002-content.t
