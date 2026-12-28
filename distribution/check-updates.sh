@@ -125,7 +125,9 @@ else
 fi
 # OpenResty's own bundle (util/mirror-tarballs of its newest release tag) as the reference for every C module
 # and Lua library the base build compiles in: the release tags above miss the libraries that keep older pins
-# (2026-11-23: lua-resty-dns, -lock, -string and lua-cjson were behind OpenResty 1.31.9.1).
+# (2026-11-23: lua-resty-dns, -lock, -string and lua-cjson were behind OpenResty 1.31.9.1). A pin behind the bundle
+# is a WARNING; one ahead of it (a newer release candidate taken on purpose and reviewed in build.sh, such as
+# lua-nginx-module v0.10.32rc9 with its companion core patch) is reported on the summary line.
 # build.sh variable : the repository's name in OpenResty's bundle (also used by the OSV.dev check below)
 OR_BUNDLE="NDK_VERSION:ngx_devel_kit SETMISC_VERSION:set-misc-nginx-module MORE_HEADERS_VERSION:headers-more-nginx-module
   LUA_NGX_VERSION:lua-nginx-module LUA_STREAM_NGX_VERSION:stream-lua-nginx-module LUA_UPSTREAM_VERSION:lua-upstream-nginx-module
@@ -145,7 +147,10 @@ bundle = {}  # repo name -> version, from "ver=X" followed by the download line 
 for m in re.finditer(r"^ver=(\S+)\n[^\n]*?(?:github\.com/[\w.-]+/|/)([\w.-]+?)(?:/(?:tarball|archive)|-\$ver)", mt, re.M):
     bundle.setdefault(m.group(2), m.group(1).strip("\"\x27"))
 names = dict(w.split(":") for w in sys.argv[4].split())
-same = []
+def ver(v):  # "v0.10.32rc9" -> ((0, 10, 32), 9), a release above its candidates; None for another form
+    m = re.fullmatch(r"v?(\d+(?:\.\d+)*)(?:rc(\d+))?", v)
+    return m and (tuple(int(x) for x in m.group(1).split(".")), int(m.group(2)) if m.group(2) else 1 << 30)
+same, ahead = [], []
 for var, repo in names.items():
     m = re.search(rf"^export {var}=(\S+)", ours, re.M)
     pin = m and m.group(1)
@@ -156,8 +161,10 @@ for var, repo in names.items():
     if not pin or not want:
         print(f"  OpenResty {or_tag} bundle: {repo}: we build {pin or chr(45)}, bundle {want or chr(45)}"); continue
     if pin.lstrip("v") == want.lstrip("v"): same.append(repo)
+    elif ver(pin) and ver(want) and ver(pin) > ver(want): ahead.append(f"{repo} {pin} (bundle {want})")
     else: print(f"WARNING: OpenResty {or_tag} bundles {repo} {want} (we build {pin})")
-print(f"  OpenResty {or_tag} bundle: {len(same)} of {len(names)} modules as we build them")
+newer = ("; newer here, reviewed in build.sh: " + ", ".join(ahead)) if ahead else ""
+print(f"  OpenResty {or_tag} bundle: {len(same)} of {len(names)} modules as we build them{newer}")
 ' "$or_tag" <(echo "$or_mt") "$T/build.sh" "$OR_BUNDLE"
 fi
 dl="$(curl -fsSL https://nginx.org/en/download.html 2>/dev/null)"
