@@ -197,6 +197,38 @@ ok_ "a GeoIP-only refresh builds, with an empty .apk set" geoip_only
 CC="$S@$(jq -r .refresh.digest "$T/out-current/build.json" 2>/dev/null || echo none)"
 case_ "the GeoIP-only refresh passes" pass 0 "" "$BC" "$CC" "$T/out-current/apk-set"
 ok_ "the same baseline with its own database: nothing to refresh, nothing pushed" nothing_to_refresh
+# a copy of the baseline that fails (the staging package being created by the other architecture's job) is tried
+# again, its error shown without credentials; one that keeps failing ends the refresh after its attempts
+REAL_CRANE="$(command -v crane)"; mkdir -p "$T/crane-once" "$T/crane-never"
+FAKE_ERR='PUT https://registry/v2/x/manifests/y: DENIED: Bearer abcdefghij.klmnopqrstuvwxyz token=supersecret123 ghs_0123456789abcdefghijABCDEFGHIJ'
+cat > "$T/crane-once/crane" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" push "*) if [ ! -e '$T/copy-failed' ]; then touch '$T/copy-failed'; echo '$FAKE_ERR' >&2; exit 1; fi ;; esac
+exec '$REAL_CRANE' "\$@"
+EOF
+cat > "$T/crane-never/crane" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" push "*) echo '$FAKE_ERR' >&2; exit 1 ;; esac
+exec '$REAL_CRANE' "\$@"
+EOF
+chmod +x "$T/crane-once/crane" "$T/crane-never/crane"
+retried_copy() {
+  PATH="$T/crane-once:$PATH" COPY_RETRY_SECONDS=0 GEOIP_DIR="$T/geoip-new" \
+    "$HERE/build-refresh.sh" "$BC" "$ARCH" "$S-retry" refresh-retry "$T/out-retry" > "$T/retry.txt" 2>&1 ||
+    { cat "$T/retry.txt"; return 1; }
+  cat "$T/retry.txt"; [ -e "$T/copy-failed" ] && grep -q 'attempt 1 of 5 failed: .*\[redacted\]' "$T/retry.txt" &&
+    ! grep -q -E 'abcdefghij|klmnopqrst|supersecret123|ghs_0123' "$T/retry.txt" && [ -e "$T/out-retry/build.json" ]
+}
+failing_copy() {
+  if PATH="$T/crane-never:$PATH" COPY_ATTEMPTS=2 COPY_RETRY_SECONDS=0 GEOIP_DIR="$T/geoip-new" \
+    "$HERE/build-refresh.sh" "$BC" "$ARCH" "$S-never" refresh-never "$T/out-never" > "$T/never.txt" 2>&1; then
+    cat "$T/never.txt"; return 1
+  fi
+  cat "$T/never.txt"; grep -q 'cannot copy the baseline into .* (2 attempts)' "$T/never.txt" &&
+    ! grep -q -E 'abcdefghij|supersecret123|ghs_0123' "$T/never.txt"
+}
+ok_ "a baseline copy that fails once is tried again, its error redacted" retried_copy
+ok_ "one that keeps failing ends the refresh after its attempts" failing_copy
 
 # the .apk set
 mkdir -p "$T/set-missing" "$T/set-extra"; cp "$T/out-libs/apk-set/"*.apk "$T/set-missing/"; rm "$T/set-missing/$lib-"*.apk
