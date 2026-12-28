@@ -29,6 +29,13 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 die() { echo "ERROR: $*" >&2; exit 1; }
 step() { printf '\n==> %s\n' "$*"; }
+# a registry's error, fit for a public log: its last lines, with bearer/basic credentials, GitHub tokens, JWTs and
+# token=/password=/secret= values replaced (a tool once printed a credential helper's token in an error)
+redact() {
+  tail -n 3 | sed -E 's/(Bearer|Basic|bearer|basic)[ =]+[A-Za-z0-9._~+/=-]+/\1 [redacted]/g;
+    s/gh[pousr]_[A-Za-z0-9]{20,}/[redacted]/g; s/eyJ[A-Za-z0-9._-]{20,}/[redacted]/g;
+    s/((token|password|secret)["]?[=:][ ]*["]?)[^"&, ]+/\1[redacted]/Ig'
+}
 [ $# = 5 ] || { sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2; exit 2; }
 BASE="$1"; ARCH="$2"; REPO="$3"; TAG="$4"; RD="$5"
 [[ "$BASE" =~ ^[^@]+@sha256:[0-9a-f]{64}$ ]] || die "BASELINE must be <repository>@sha256:<64 hex>"
@@ -113,9 +120,20 @@ python3 -I "$HERE/refresh.py" image "$W/base-manifest.json" "$W/base-config.json
 NEW="$(cat "$W/digest")"
 # the baseline into $REPO from a local copy (OCI layout), not crane copy: a copy within one registry mounts the
 # blobs from the source repository, and ghcr.io refuses that into a package that does not exist yet (staging is
-# deleted after every release, release/delete-staging.sh; see build-ingress-nginx.sh push_image)
-crane "${CRANE[@]}" pull --format=oci "$BASE" "$W/baseline" >/dev/null 2>&1 &&
-  crane "${CRANE[@]}" push "$W/baseline" "$REPO@$base_digest" >/dev/null 2>&1 || die "cannot copy the baseline into $REPO"
+# deleted after every release, release/delete-staging.sh; see build-ingress-nginx.sh push_image). Both
+# architectures' jobs push into that package at once, the first push creates it, and a push can fail meanwhile
+# (2026-12-28, 16 s after the other job created the package): a failed copy is tried again, its error shown redacted
+n="${COPY_ATTEMPTS:-5}"
+for i in $(seq 1 "$n"); do
+  if [ -e "$W/baseline/index.json" ] || out="$(crane "${CRANE[@]}" pull --format=oci "$BASE" "$W/baseline" 2>&1 >/dev/null)"; then
+    out="$(crane "${CRANE[@]}" push "$W/baseline" "$REPO@$base_digest" 2>&1 >/dev/null)" && break
+  else
+    rm -rf "$W/baseline"
+  fi
+  echo "copying the baseline into $REPO: attempt $i of $n failed: $(redact <<< "$out" | tr '\n' ' ')" >&2
+  [ "$i" = "$n" ] && die "cannot copy the baseline into $REPO ($n attempts)"
+  sleep "$((i * ${COPY_RETRY_SECONDS:-15}))"
+done
 oras blob push "${ORAS[@]}" "$REPO@$LAYER" "$W/layer.tar.gz" >/dev/null || die "cannot push the layer"
 oras blob push "${ORAS[@]}" "$REPO@sha256:$(sha256sum "$W/config.json" | cut -d' ' -f1)" "$W/config.json" >/dev/null ||
   die "cannot push the config"
