@@ -119,8 +119,11 @@ and how the change was tested.
 - One nginx fix from after 1.31.11, as patch 41: `upstream_upgrade_buffer_hang` (nginx `33add65cffda`: an
   upgraded connection such as a WebSocket no longer stalls when the backend's 101 response header fills
   `proxy-buffer-size` exactly), tested by nginx-tests' `proxy_upgrade.t`.
-- lua-nginx-module, stream-lua and LuaJIT at reviewed master commits after OpenResty 1.31.9.1's, for the
-  bugfixes since (`images/nginx/rootfs/build.sh`).
+- lua-nginx-module v0.10.32rc9, stream-lua v0.0.20rc5 and lua-resty-core v0.1.35rc4 (OpenResty's release
+  candidates after 1.31.9.1, for the bugfixes since) and LuaJIT at a reviewed master commit
+  (`images/nginx/rootfs/build.sh`), with OpenResty's companion core patch as patch 42:
+  `upstream_keepalive_opt_out` (a Lua balancer keeps its own keepalive settings rather than nginx's default pool,
+  which nginx 1.29.7 introduced; an explicit `keepalive`, which ingress-nginx always sets, is unchanged).
 - libmodsecurity 3.0.19 with ModSecurity-nginx 1.0.6, and OWASP CRS 4.32.0. Rule 200009 of `modsecurity.conf` (ours, and libmodsecurity's own since 3.0.19)
   answers a raw `#` in the request target with 400 wherever ModSecurity runs with `SecRuleEngine On`, also
   without CRS.
