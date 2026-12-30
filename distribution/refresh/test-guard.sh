@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # The refresh guard's test suite (plan §9.5), on real refreshes built by build-refresh.sh from real baselines:
 # alpine:3.24.4 (pinned by digest, older than its mirror) with controller-like files at the protected paths and
-# an old GeoIP database. Baseline "libs" already has the updates of busybox and apk-tools, so its refresh upgrades
-# libraries only and runs no script or trigger; baseline "busybox" does not, so its refresh runs busybox's
-# scripts and trigger. Then:
-#   - the libraries-only refresh passes; the busybox refresh is manual (the system account its script appends,
-#     the reviewed rule) and nothing else; a refresh that removes a package is manual;
+# an old GeoIP database. Baseline "libs" already has every update but those of libcrypto3, libssl3 and zlib, so its
+# refresh upgrades those libraries only and runs no script or trigger; baseline "busybox" has none of the updates,
+# so its refresh runs busybox's scripts and trigger. Then:
+#   - the libraries-only refresh runs no script or trigger and passes; the busybox refresh is manual (the system
+#     account its script appends, the reviewed rule) and nothing else; a refresh that removes a package is manual;
 #   - a GeoIP-only refresh (baseline "current", every package up to date) builds with an empty .apk set and
 #     passes; that baseline with its own database has nothing to refresh;
 #   - each bad candidate (fixtures.py: the refresh with one thing changed) fails at the step the plan names.
@@ -74,7 +74,9 @@ EOF
   echo "$S@$(crane digest --insecure "$S:baseline-$1")"
 }
 echo "baselines and their refreshes (apk from Alpine's mirror) ..."
-BL="$(baseline libs 'apk upgrade --no-cache busybox busybox-binsh ssl_client apk-tools libapk')"; BB="$(baseline busybox)"
+# all but the libraries: any other update can run a script or trigger (musl-utils' files in /usr/bin set off
+# busybox's trigger since musl 1.2.6-r5), and the cases that need a refresh without one would lose their premise
+BL="$(baseline libs 'apk upgrade --no-cache --ignore libcrypto3 libssl3 zlib')"; BB="$(baseline busybox)"
 for b in libs busybox; do
   v="BL"; [ "$b" = busybox ] && v="BB"
   GEOIP_DIR="$T/geoip-new" "$HERE/build-refresh.sh" "${!v}" "$ARCH" "$S" "refresh-$b" "$T/out-$b" >> "$LOG" 2>&1 ||
@@ -114,6 +116,13 @@ bad() { # NAME STEP TEXT BASE MUTATION...: the libs refresh (or BASE's) changed 
 }
 
 case_ "the libraries-only refresh passes" pass 0 "" "$BL" "$CL"
+if jq -e '.scripts_ran == []' "$T/v.json" >/dev/null; then
+  pass=$((pass + 1)); echo "ok    the libraries-only refresh runs no script or trigger"
+else # the premise of "an unowned new file when no script or trigger ran"
+  fail=$((fail + 1))
+  echo "FAIL  the libraries-only refresh runs no script or trigger (it ran $(jq -c .scripts_ran "$T/v.json"):" \
+    "one of the libraries' updates now runs it: take that library off baseline libs' --ignore list)"
+fi
 case_ "the busybox refresh is manual: the system account its script appends" manual 3 "reviewed rule: system accounts" \
   "$BB" "$CB" "$T/out-busybox/apk-set"
 lib="$(grep -m1 -E '^(zlib|libcrypto3)$' < <(jq -r '.packages.upgraded | keys[]' "$T/out-libs/build.json"))"
