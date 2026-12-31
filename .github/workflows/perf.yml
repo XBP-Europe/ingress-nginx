@@ -2,7 +2,9 @@
 # Ingress Controller) of main's latest nightly build against the latest published release, in one kind cluster
 # on one runner: reload time (change → live, the controller's own reload), throughput and latency at a fixed
 # rate for a CRS host and a plain host, memory. Two rounds, A B A B, medians. The numbers compare the two
-# images on the same machine, not absolute capacity; the summary goes to the job summary and the artifact.
+# images on the same machine, not absolute capacity; the summary goes to the job summary and the artifact. Then
+# start-up at scale (distribution/perf/startup-scale.sh) for the nightly: 300 and 1,000 Ingresses applied at once,
+# controller restarts, time to Ready and to the last Ingress, reloads, memory.
 # The nightly's images come from its images-amd64 artifact (kept one day): the newest successful nightly on
 # main whose artifact still exists. Pull requests that change this workflow or the perf script run it too.
 name: perf
@@ -26,7 +28,7 @@ concurrency:
 jobs:
   compare:
     runs-on: ubuntu-26.04
-    timeout-minutes: 120
+    timeout-minutes: 210
     permissions:
       contents: read
       actions: read  # the nightly run's artifact
@@ -92,6 +94,14 @@ jobs:
           ROUNDS=2 distribution/perf/run-perf.sh "$RELEASE" "$NIGHTLY"
           s="$(find distribution/perf/work -mindepth 2 -maxdepth 2 -name summary.md | sort | tail -1)"
           { echo "### perf: latest release vs main's nightly"; echo; cat "$s"; } >> "$GITHUB_STEP_SUMMARY"
+      - name: start-up at scale (main's nightly, 300 and 1,000 Ingresses)
+        env:
+          NIGHTLY: ${{ steps.images.outputs.nightly }}
+        run: |
+          set -euo pipefail
+          distribution/perf/startup-scale.sh "$NIGHTLY"
+          s="$(find distribution/perf/work -mindepth 2 -maxdepth 2 -path '*/startup-*/summary.md' | sort | tail -1)"
+          { echo; echo "### perf: start-up at scale"; echo; cat "$s"; } >> "$GITHUB_STEP_SUMMARY"
       - name: results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
