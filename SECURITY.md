@@ -16,6 +16,19 @@ anything is published.
 
 A CVE that is already public and that a scanner reports in one of our images can go to a normal issue.
 
+### What is in scope
+
+For nginx itself we follow [nginx's threat model](https://nginx.org/en/security_threat_model.html) (updated
+2026-12-24): client traffic, backend responses and DNS answers are untrusted input, while the configuration and
+the code loaded into nginx (Lua, third-party modules) are trusted. In this distribution the controller writes that
+configuration from Kubernetes objects, so our trust boundary sits one step earlier: an Ingress, its annotations
+and the Secrets it names come from whoever may create them in their namespace. A way for such objects to stop
+nginx from serving other hosts, or to reach another namespace's backends or Secrets, is in scope here even where
+nginx's model treats the resulting configuration as trusted. Snippet annotations, which hand raw nginx
+configuration to the Ingress author, are the exception: they are off by default, and whoever enables them trusts
+every author who can use them. The Lua code and modules we build are ours to fix, even though nginx's model counts
+them as trusted loaded code.
+
 ## What to expect
 
 Best effort, without an SLA or response times. We track vulnerabilities in the components we build and
