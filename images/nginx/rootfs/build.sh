@@ -42,8 +42,9 @@ export NGINX_DIGEST_AUTH=v1.0.0
 export MODSECURITY_VERSION=v1.0.6
 
 # Check for recent changes: https://github.com/owasp-modsecurity/ModSecurity/compare/v3.0.19...v3/master
-# v3.0.19 (2026-12-21) fixes 48 published advisories, 2 of them high (XML entity expansion and MULTIPART_PART_HEADERS
-# copies: CPU and memory DoS), most others bypasses in the multipart, XML and JSON parsers and the transformations;
+# v3.0.19 (2026-12-21) fixes 53 published advisories, 6 of them high (CPU and memory DoS through XML entity expansion,
+# MULTIPART_PART_HEADERS copies and JSON/XML ancestor keys; FILES and ARGS bypasses through filename* and nested
+# multipart/mixed uploads), most others bypasses in the multipart, XML and JSON parsers and the transformations;
 # its stricter parsers and refused configuration forms are behaviour changes (its release notes, our upgrade note).
 # v3.0.18 fixed 18, v3.0.17 8, v3.0.16 CVE-2026-52747, v3.0.15 several buffer overflows.
 # The tag (signed) must resolve to this commit.
