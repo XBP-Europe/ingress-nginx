@@ -985,6 +985,91 @@ EOF
     check "HTTP/2 + HTTP/1.1 Ingresses on one backend" "" "mix-h2/mix-h1 not live: $(mixp h2) / $(mixp h1)"
   fi
   k -n demo delete ingress mix-h2 mix-h1 --ignore-not-found >/dev/null 2>&1
+  # The same for TLS: an Ingress with backend-protocol HTTPS and a plain-HTTP one on the same pod:port. The backend
+  # speaks only TLS (port 8443): the HTTPS Ingress must always get 200 over TLS, the plain one always the backend's
+  # 400 ("plain HTTP request was sent to HTTPS port", after which the backend closes the connection). Sharing one
+  # keep-alive pool per backend address, a plain request could be sent over a TLS connection the HTTPS Ingress left
+  # in the pool and get 200: a crossed connection. "keepalive … local" (xbp patch 0012) keeps each location's own.
+  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=tls-app.demo.svc" -keyout "$WORK/tls-app.key" \
+    -out "$WORK/tls-app.crt" >/dev/null 2>&1
+  k -n demo create secret tls tls-app --cert "$WORK/tls-app.crt" --key "$WORK/tls-app.key" --dry-run=client -o yaml | k apply -f - >/dev/null
+  cat <<EOF | k apply -f - >/dev/null
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: tls-app, namespace: demo}
+data:
+  default.conf: |
+    server {
+      listen 8443 ssl;
+      ssl_certificate /tls/tls.crt;
+      ssl_certificate_key /tls/tls.key;
+      keepalive_requests 100000;
+      location / { add_header X-Backend-TLS on always; return 200 "tls\n"; }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tls-app, namespace: demo}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: tls-app}}
+  template:
+    metadata: {labels: {app: tls-app}}
+    spec:
+      containers:
+      - name: nginx
+        image: $BACKEND_IMAGE
+        imagePullPolicy: IfNotPresent
+        ports: [{containerPort: 8443}]
+        volumeMounts: [{name: conf, mountPath: /etc/nginx/conf.d}, {name: tls, mountPath: /tls}]
+      volumes: [{name: conf, configMap: {name: tls-app}}, {name: tls, secret: {secretName: tls-app}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: tls-app, namespace: demo}
+spec: {selector: {app: tls-app}, ports: [{port: 8443, targetPort: 8443}]}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: mixs-tls, namespace: demo, annotations: {nginx.ingress.kubernetes.io/backend-protocol: "HTTPS"}}
+spec: {ingressClassName: nginx, rules: [{host: mixs-tls.$HOST, http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: tls-app, port: {number: 8443}}}}]}}]}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata: {name: mixs-plain, namespace: demo}
+spec: {ingressClassName: nginx, rules: [{host: mixs-plain.$HOST, http: {paths: [{path: /, pathType: Prefix, backend: {service: {name: tls-app, port: {number: 8443}}}}]}}]}
+EOF
+  k -n demo rollout status deploy/tls-app --timeout=120s >/dev/null 2>&1
+  tlsp() { curl -sk -o /dev/null --max-time 10 --resolve "mixs-$1.$HOST:$PF_HTTPS:127.0.0.1" -w '%{http_code} %header{x-backend-tls}' "https://mixs-$1.$HOST:$PF_HTTPS/"; }
+  tlslive=""; for _ in $(seq 1 $((60 * slow))); do [ "$(tlsp tls)" = "200 on" ] && [ "$(tlsp plain)" = "400 " ] && { tlslive=1; break; }; sleep 1; done
+  if [ -n "$tlslive" ]; then
+    for _ in $(seq 1 $((120 * slow))); do   # no reload in flight (as for the h2c pair above)
+      case "$(k -n ingress-nginx logs "$CPOD" --since=60s 2>/dev/null |
+              grep -aE 'backend reload required|Backend successfully reloaded|Unexpected failure reloading the backend' | tail -1)" in
+        *'reload required'*) sleep 0.25 ;;
+        *) break ;;
+      esac
+    done
+    # 1000 requests, 8 at a time, alternating: the TLS Ingress fills every worker's pool between plain requests
+    seq 1 1000 | xargs -P 8 -I{} sh -c 'case $(( {} % 2 )) in 0) h=tls ;; *) h=plain ;; esac
+      curl -sk -o /dev/null --max-time 10 --resolve "mixs-$h.'"$HOST:$PF_HTTPS"':127.0.0.1" -w "$h %{http_code} %header{x-backend-tls}\n" "https://mixs-$h.'"$HOST:$PF_HTTPS"'/"' \
+      > "$WORK/mixs-$tag.txt"
+    awk '$2 != "000"' "$WORK/mixs-$tag.txt" > "$WORK/mixs-final-$tag.txt"   # no answer (port-forward): asked again
+    while read -r h _; do echo "$h $(tlsp "$h")" >> "$WORK/mixs-final-$tag.txt"; done < <(awk '$2 == "000"' "$WORK/mixs-$tag.txt")
+    awk '!(($1=="tls" && $2==200 && $3=="on") || ($1=="plain" && $2==400 && NF==2))' "$WORK/mixs-final-$tag.txt" > "$WORK/mixs-bad-$tag.txt"
+    tlsbad="$(wc -l < "$WORK/mixs-bad-$tag.txt")"; tlscrossed="$(awk '$1=="plain" && $2==200' "$WORK/mixs-bad-$tag.txt" | wc -l)"
+    tlsdetail="$tlsbad of $(wc -l < "$WORK/mixs-final-$tag.txt") requests wrong, $tlscrossed plain requests answered over a TLS connection"
+    [ "$tlsbad" = 0 ] || tlsdetail="$tlsdetail; $(sort "$WORK/mixs-bad-$tag.txt" | uniq -c | sort -rn | head -3 | awk '{$1=$1}1' | paste -sd ';' -)"
+    if grep -qE '^\s*keepalive [0-9]+ local;' "$WORK/nginx-$tag.conf"; then
+      check "HTTPS + HTTP Ingresses on one pod:port" "$([ "$tlsbad" = 0 ] && echo ok)" "$tlsdetail"
+    else
+      printf '  INFO  %-44s %s\n' "HTTPS + HTTP on one pod:port (known bad)" "$tlsdetail; the controller lacks keepalive local (xbp patch 0012)"
+    fi
+  else
+    check "HTTPS + HTTP Ingresses on one pod:port" "" "mixs-tls/mixs-plain not live as expected: '$(tlsp tls)' / '$(tlsp plain)'"
+  fi
+  k -n demo delete ingress mixs-tls mixs-plain --ignore-not-found >/dev/null 2>&1
+  k -n demo delete deploy/tls-app svc/tls-app configmap/tls-app secret/tls-app --ignore-not-found >/dev/null 2>&1
   if [ "${H2C:-0}" = 1 ]; then
     # HTTP/2 from nginx to the backend (h2c). Without "keepalive … local" (xbp patch 0012) ingress-nginx kept
     # upstream connections alive in one pool per backend address, shared by every location on it, and nginx
