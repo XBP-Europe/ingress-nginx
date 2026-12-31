@@ -531,6 +531,26 @@ print(("/" + "/".join(out) + ("/" if p.endswith("/") and out else "")) if t else
   IL="$(k -n ingress-nginx logs "$CPOD" --since-time="$idle0" 2>/dev/null)"
   ir="$(grep -c 'Backend successfully reloaded' <<<"$IL")"; is="$(grep -c 'Configuration changes detected' <<<"$IL")"
   check "no reload while nothing changes"   "$([ "$ir" = 0 ] && echo ok)" "60 s without a change: $ir reload(s), $is sync(s) that saw changes"
+  # Churn that must not reload either (NGF #6530, NIC #11695: changes to objects the configuration does not use
+  # rendered a new configuration): for about 60 s a ConfigMap, a Secret and a Service no Ingress uses change every
+  # 2 s, and app's endpoints change (scaled to 2 and back: endpoints reach the Lua balancer without a reload).
+  churn0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; churnbad=0
+  k -n demo scale deploy/app --replicas=2 >/dev/null 2>&1
+  for i in $(seq 1 30); do
+    k -n demo create configmap xbp-churn --from-literal=n="$i" --dry-run=client -o yaml | k apply -f - >/dev/null
+    k -n demo create secret generic xbp-churn --from-literal=n="$i" --dry-run=client -o yaml | k apply -f - >/dev/null
+    k -n demo create service clusterip xbp-churn --tcp="$((8000 + i)):80" --dry-run=client -o yaml | k apply -f - >/dev/null
+    [ "$i" = 15 ] && k -n demo scale deploy/app --replicas=1 >/dev/null 2>&1
+    [ "$(curl -sk -o /dev/null --max-time 8 $S -w '%{http_code}' https://$HOST:$PF_HTTPS/portal/login.do)" = 200 ] || churnbad=$((churnbad + 1))
+    sleep 2
+  done
+  CL="$(k -n ingress-nginx logs "$CPOD" --since-time="$churn0" 2>/dev/null)"
+  cr="$(grep -c 'Backend successfully reloaded' <<<"$CL")"; cs="$(grep -c 'Configuration changes detected' <<<"$CL")"
+  check "no reload while unused objects change" "$([ "$cr" = 0 ] && [ "$churnbad" = 0 ] && echo ok)" \
+    "30 changes each of an unused ConfigMap, Secret and Service, app scaled 1-2-1: $cr reload(s), $cs sync(s) that saw changes, app not 200 $churnbad time(s)"
+  k -n demo delete configmap/xbp-churn secret/xbp-churn service/xbp-churn --ignore-not-found >/dev/null 2>&1
+  k -n demo rollout status deploy/app --timeout=120s >/dev/null 2>&1
+  for _ in $(seq 1 30); do [ "$(k -n demo get pods -l app=app --no-headers 2>/dev/null | wc -l)" = 1 ] && break; sleep 2; done
   # Reload race (seen in production): one kubectl call on two Ingresses = two syncs 0.1 s apart; the
   # second rewrote nginx.conf in place while the master still parsed the first ([emerg] on every pod).
   # xbp patch 0004 writes atomically and waits until the new workers run each configuration.
