@@ -115,6 +115,57 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  smoke-k8s-next:
+    # the kind smoke on the next Kubernetes minor before kind releases a node image for it: the staging image kind's
+    # main branch uses (pkg/apis/config/defaults/image.go, pinned by digest there and here). Nightly only and not
+    # gating (continue-on-error): an early warning, not a release condition. Replaced by kindest/node:v1.38.x once
+    # kind releases it, and then part of smoke-k8s.
+    if: inputs.images != 'staged'
+    continue-on-error: true
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Docker Hub through mirror.gcr.io
+        # Google's Docker Hub cache: no Docker Hub token, so no rate limit or login outage (the script says how)
+        run: distribution/ci/docker-hub-mirror.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: images-amd64
+          path: ${{ runner.temp }}/images
+      - name: the images
+        env:
+          IMAGES: ${{ inputs.images }}
+          GH_TOKEN: ${{ github.token }}
+        run: distribution/ci/suite-images.sh "$IMAGES" "$RUNNER_TEMP/images"
+      - name: smoke test in kind (Kubernetes 1.38, kind's staging node image)
+        env:
+          NODE_IMAGE: gcr.io/k8s-staging-kind/node:v1.38.0@sha256:d9355c0efbe76d6e2c61bc00986953fa048bfdf987cecb4480de8080029ad770
+          DIAG_DIR: ${{ runner.temp }}/smoke-diag
+        run: |
+          { read -r controller; read -r _; } < "$RUNNER_TEMP/images/images.txt"
+          distribution/smoke/fetch-tools.sh "$RUNNER_TEMP/bin"
+          PATH="$RUNNER_TEMP/bin:$PATH" KIND="$RUNNER_TEMP/bin/kind" distribution/smoke/kind-smoke.sh "$controller"
+      - name: result (not gating)
+        if: always()
+        env:
+          OUTCOME: ${{ job.status }}
+        run: |
+          echo "Kubernetes 1.38 (kind's staging node image, not gating): $OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+      - name: the smoke test's evidence
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-diag-k8s-next
+          path: ${{ runner.temp }}/smoke-diag
+          retention-days: 14
+          if-no-files-found: ignore
+
   lua-modules:
     # lua-nginx-module's and stream-lua-nginx-module's own tests (a curated set, Test::Nginx::Socket) against
     # the commit's nginx and patch series under AddressSanitizer, with build.sh's Lua modules and libraries
