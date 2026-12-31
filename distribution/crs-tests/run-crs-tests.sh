@@ -19,7 +19,8 @@
 # X-CRS-Test header, CRS's test plugins, and CRS's nginx overrides (tests/regression/nginx-overrides.yaml).
 # The tests come from the CRS commit build.sh pins (git, verified like the build); go-ftw is the version
 # CRS's workflow uses at that tag, pinned by sha256. Nothing is pushed; no cluster.
-# Results: distribution/crs-tests/work/<image tag>-<time>/ (ftw.log, summary.txt, error.log of nginx).
+# Results: distribution/crs-tests/work/<image tag>-<time>/ (ftw.log, summary.txt, error.log of nginx). summary.txt
+# also counts CRS's nginx overrides and warns when a CRS update adds some (OVERRIDES_KNOWN).
 # With CRS's tests run this repository's own, distribution/crs-tests/tests/*.yaml (same format; test ids from
 # 9001 on, so they never collide with CRS's own for the same rule), e.g. the libinjection regressions.
 # Test-only rules those cases need (rules/xbp-test-rules.conf, e.g. 9449090: the scope of a regex exclusion)
@@ -200,6 +201,29 @@ print(n)
 COUNT
 )"
 ran="$(sed 's/\x1b\[[0-9;]*m//g' "$OUT/ftw.log" | grep -aoE 'run [0-9]+ total tests' | grep -oE '[0-9]+' | tail -1)"
+# CRS's nginx overrides (tests/regression/nginx-overrides.yaml) change the expected result of tests for nginx (a
+# status nginx answers itself, a request it refuses before ModSecurity sees it): each is a test that no longer checks
+# its rule as written. Their number is recorded; a CRS update that adds some is a warning to read the new reasons,
+# then raise OVERRIDES_KNOWN. CRS v4.32.0: 21 entries, 59 tests.
+OVERRIDES_KNOWN=59
+read -r ovr_entries ovr_tests < <(python3 -I - "$OUT/crs/tests/regression/nginx-overrides.yaml" <<'OVR' || echo "? ?"
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+lists = re.findall(r"^\s*test_ids:\s*\[([^\]]*)\]", text, re.M)
+if len(lists) != len(re.findall(r"^\s*test_ids:", text, re.M)):
+    sys.exit("a test_ids list that is not written on one line: count it by hand")
+print(len(re.findall(r"^\s*- rule_id:", text, re.M)), sum(len(re.findall(r"\d+", m)) for m in lists))
+OVR
+)
+ovr_line="CRS's nginx overrides: $ovr_entries entries, $ovr_tests tests (known: $OVERRIDES_KNOWN)"
+if [ "$ovr_tests" = "?" ]; then
+  ovr_warn="the nginx overrides could not be counted"
+elif [ "$ovr_tests" -gt "$OVERRIDES_KNOWN" ]; then
+  ovr_warn="CRS's nginx overrides grew from $OVERRIDES_KNOWN to $ovr_tests tests: read the new entries' reasons in tests/regression/nginx-overrides.yaml, then raise OVERRIDES_KNOWN"
+elif [ "$ovr_tests" -lt "$OVERRIDES_KNOWN" ]; then
+  ovr_line="$ovr_line; fewer than known: lower OVERRIDES_KNOWN to $ovr_tests"
+fi
+if [ -n "${ovr_warn:-}" ] && [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::warning title=CRS nginx overrides::$ovr_warn"; fi
 if [ -z "${FTW_ARGS:-}" ] && [ "${ran:-0}" != "$expected" ]; then
   echo "ERROR: go-ftw ran ${ran:-no} tests, the test files have $expected" >&2; rc=1
 fi
@@ -207,6 +231,8 @@ fi
   echo "image=$IMAGE commit=${COMMIT:0:8} crs=$CRS_VERSION ($CRS_COMMIT) go-ftw=$FTW_VERSION tests=${ran:-?}/$expected prod-limits=$PROD_LIMITS${EXTRA_MODSEC:+ extra='$EXTRA_MODSEC'} ftw-exit=$rc time=$(( $(date +%s) - start ))s"
   sed 's/\x1b\[[0-9;]*m//g' "$OUT/ftw.log" | grep -aiE 'run [0-9]+ total tests|skipped|passed|failed|ignored|forced' | tail -8 || true
   echo "PCRE limit errors in the error log: $(grep -ac 'PCRE limits exceeded\|MSC_PCRE_LIMITS_EXCEEDED' "$OUT/logs/error.log" || true)"
+  echo "$ovr_line"
+  [ -z "${ovr_warn:-}" ] || echo "WARNING: $ovr_warn"
 } | tee "$OUT/summary.txt"
 exit "$rc"
 }
