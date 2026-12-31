@@ -89,7 +89,7 @@ Each script's header has its options; results go to the script's `work/` directo
 
 | Script | What | Needs |
 |---|---|---|
-| `smoke/kind-smoke.sh IMAGE` | the chart with this overlay in kind, the synthetic inputs in `smoke/inputs/`; routing, headers, cookies, GeoIP, ModSecurity, client certificates, reloads, a rejected snippet, recovery, and the checks of our controller changes; the generated `nginx.conf` must equal `smoke/snapshots/nginx.conf` (`UPDATE_SNAPSHOT=1` after a reviewed change); with `DIAG_DIR`, a failed check keeps its evidence (controller logs, `nginx.conf`, Ingresses, events), which the workflows upload as the artifact `smoke-diag-*` | kind, kubectl, helm (`smoke/fetch-tools.sh DIR` fetches pinned ones) |
+| `smoke/kind-smoke.sh IMAGE` | the chart with this overlay in kind, the synthetic inputs in `smoke/inputs/`; routing, headers, cookies, GeoIP, ModSecurity, client certificates, reloads, a rejected snippet and rejected proxy-buffer annotations, recovery, and the checks of our controller changes; the generated `nginx.conf` must equal `smoke/snapshots/nginx.conf` (`UPDATE_SNAPSHOT=1` after a reviewed change); with `DIAG_DIR`, a failed check keeps its evidence (controller logs, `nginx.conf`, Ingresses, events), which the workflows upload as the artifact `smoke-diag-*` | kind, kubectl, helm (`smoke/fetch-tools.sh DIR` fetches pinned ones) |
 | `smoke/upgrade-under-traffic.sh FROM_VERSION IMAGE` | a helm upgrade from a published chart (release N-1; with `FROM_CHART=https://kubernetes.github.io/ingress-nginx` and `4.15.1`, the last chart of kubernetes/ingress-nginx) to IMAGE with the commit's chart, in kind, two replicas, under HTTP/1.1, h2 and WebSocket traffic: every request must succeed (`suites.yml`, so also the release gate); `UPGRADE_SET='--set controller.updateStrategy.type=Recreate'` is the negative control | Docker, kind, helm, python3 |
 | `smoke/nginx-t-snapshot.sh IMAGE` | `nginx -t` on the snapshot in the image, no cluster (step 6 of the build) | Docker |
 | `smoke/kind-load.sh KIND CLUSTER [--nodes N] IMAGE...` | loads images into a kind cluster for the Docker host's platform only (`docker save --platform`, then `kind load image-archive`), which Docker's containerd image store needs; used by the kind-based scripts above and by e2e and perf | Docker, kind |
@@ -155,6 +155,13 @@ modules come with each new Chainguard release (below), the nginx build's sources
   (`/tmp/nginx/xbp-last-good.conf`). A `modsecurity-snippet` replaces the base `modsecurity.conf`: include
   it first, and for blocking write `SecRuleEngine On` after the Include (the Include sets DetectionOnly, and the
   later setting wins; the smoke test checks both orders).
+- **Proxy buffers** have the same effect without any snippet: nginx checks `proxy-buffers-number`,
+  `proxy-buffer-size` and `proxy-busy-buffers-size` together (at least 2 buffers; the busy size, by default twice
+  the buffer size, at least the buffer size and at most all buffers minus one), the controller only each value's
+  type. `proxy-buffers-number: "2"` alone, or a busy size of 64k next to the default 4 buffers of 4k, makes nginx
+  refuse every new configuration until the Ingress is fixed, and unlike a snippet it gets no Warning event: nginx
+  reports these values at the end of the `http` block, outside any location, so the reason is only in the controller
+  log and `/tmp/nginx/xbp-last-failed.txt`. Use at least 3 buffers, or set the busy size within those bounds.
 - **HTTP/2 to a backend** (`proxy-http-version: "2"`, h2c): the Ingresses of one backend Service may use
   different versions, each location reuses only its own keep-alive connections (`keepalive … local`, xbp
   patch 0012). Releases without it shared one pool per backend address, where mixed versions broke each
