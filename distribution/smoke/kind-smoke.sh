@@ -431,6 +431,35 @@ PY
   done
   echo "$wlog" > "$WORK/modsecurity-every-location.log"
   check "ModSecurity on every location (XSS)" "$([ -z "$wmiss" ] && echo ok)" "$(wc -w <<< "$wuris") URIs$([ -n "$wmiss" ] && echo ", no warning for:$wmiss")"
+  # Blocking mode from a snippet (GHSA-rhq8: with configuration loaded in pieces, libmodsecurity before 3.0.19 kept
+  # the first SecRuleEngine, 3.0.19 the later one). waf-on as hosts that block: the snippet includes modsecurity.conf
+  # (DetectionOnly) and then sets SecRuleEngine On, the CRS file follows; an XSS request must get 403 and an ordinary
+  # one 200. waf-on-first sets SecRuleEngine On before the Include, whose later DetectionOnly wins: it must stay
+  # DetectionOnly (200). Both pin the semantics a libmodsecurity update could change.
+  phv="$(python3 -c "import json;print(json.load(open('$WORK/ing-app.json'))['annotations'].get('nginx.ingress.kubernetes.io/proxy-http-version','1.1'))")"
+  for w in on on-first; do
+    if [ "$w" = on ]; then wsnip='Include /etc/nginx/modsecurity/modsecurity.conf\nSecRuleEngine On'; else wsnip='SecRuleEngine On\nInclude /etc/nginx/modsecurity/modsecurity.conf'; fi
+    cat <<WAF | k apply -f - >/dev/null
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: waf-$w
+  namespace: demo
+  annotations:
+    nginx.ingress.kubernetes.io/enable-modsecurity: "true"
+    nginx.ingress.kubernetes.io/enable-owasp-core-rules: "true"
+    nginx.ingress.kubernetes.io/proxy-http-version: "$phv"
+    nginx.ingress.kubernetes.io/modsecurity-snippet: "$wsnip"
+spec: {ingressClassName: nginx, rules: [{host: waf-$w.$HOST, http: {paths: [{path: /portal/, pathType: Prefix, backend: {service: {name: app, port: {number: 8080}}}}]}}]}
+WAF
+  done
+  wafc() { curl -sk -o /dev/null --max-time 8 --resolve "waf-$1.$HOST:$PF_HTTPS:127.0.0.1" -w '%{http_code}' "https://waf-$1.$HOST:$PF_HTTPS/portal/$2"; }
+  xss='?q=%3Cscript%3Ealert(1)%3C/script%3E'
+  for _ in $(seq 1 $((60 * slow))); do [ "$(wafc on login.do)" = 200 ] && [ "$(wafc on-first login.do)" = 200 ] && break; sleep 1; done
+  won="$(wafc on "$xss")"; wok="$(wafc on login.do)"; wfirst="$(wafc on-first "$xss")"
+  check "ModSecurity On after the Include blocks" "$([ "$won" = 403 ] && [ "$wok" = 200 ] && echo ok)" "XSS $won, ordinary request $wok (Include modsecurity.conf, then SecRuleEngine On)"
+  check "SecRuleEngine before the Include: Detection" "$([ "$wfirst" = 200 ] && echo ok)" "XSS $wfirst (SecRuleEngine On, then Include: modsecurity.conf's DetectionOnly wins)"
+  k -n demo delete ingress waf-on waf-on-first --ignore-not-found >/dev/null 2>&1
   # External authentication (auth-url): an nginx 1.30.5 build passed this smoke test while every worker
   # segfaulted on auth-url requests (Lua RC modules vs nginx 1.30). Same backend Service as app, so the
   # Ingress takes app's proxy-http-version (all Ingresses of one backend alike).

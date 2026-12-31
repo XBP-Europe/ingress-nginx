@@ -1,0 +1,24 @@
+---
+# Rule 200017 of the image's modsecurity.conf ("Request target without a path", libmodsecurity 3.0.19's recommended
+# file) cannot match behind nginx: nginx answers a request target without a path with 400 before ModSecurity sees it.
+# Pinned so that a change of nginx's parsing shows here.
+meta:
+  author: "XBP Europe"
+  description: "Request target without a path: nginx answers 400 first (rule 200017)"
+rule_id: 200017
+tests:
+  - test_id: 9001
+    desc: "GET ?a=b: 400 from nginx"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: "localhost"
+            User-Agent: "OWASP CRS test agent"
+            Accept: "*/*"
+          method: GET
+          port: 80
+          uri: "?a=b"
+          version: "HTTP/1.1"
+        output:
+          status: 400
