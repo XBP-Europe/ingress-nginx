@@ -152,7 +152,8 @@ modules come with each new Chainguard release (below), the nginx build's sources
   (`kubectl describe ingress NAME`), and every controller pod keeps the rejected configuration and the
   reason in `/tmp/nginx/xbp-last-failed.conf` and `.txt`, next to the last good one
   (`/tmp/nginx/xbp-last-good.conf`). A `modsecurity-snippet` replaces the base `modsecurity.conf`: include
-  it first.
+  it first, and for blocking write `SecRuleEngine On` after the Include (the Include sets DetectionOnly, and the
+  later setting wins; the smoke test checks both orders).
 - **HTTP/2 to a backend** (`proxy-http-version: "2"`, h2c): the Ingresses of one backend Service may use
   different versions, each location reuses only its own keep-alive connections (`keepalive … local`, xbp
   patch 0012). Releases without it shared one pool per backend address, where mixed versions broke each
