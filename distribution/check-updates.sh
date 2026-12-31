@@ -20,7 +20,8 @@
 #    connector, libinjection, Mbed TLS, CRS, OpenResty's modules) against the versions we build, fix-like
 #    commits on OpenResty's masters after our pins, the packages of Go's security point releases (go.dev's
 #    release history, before the vulndb), and, as information, nginx's GitHub release, F5's NGINX_OSS_VERSION
-#    and freenginx's newest advisory. GH_TOKEN, if set, for the GitHub API.
+#    and freenginx's newest advisory; Angie's security fixes that are not ported from nginx (ANGIE_REVIEWED).
+#    GH_TOKEN, if set, for the GitHub API.
 # 4c. watched changes: pull requests whose merge needs an assessment (WATCH_PRS) and pins that must not move
 #    past a version before something is checked (WATCH_PINS).
 # 5. digest-pinned images (distribution/, .github/, the nginx and certgen Dockerfiles; distribution/go-image
@@ -631,6 +632,39 @@ for line in sys.argv[1].splitlines():
     else:
         print(f"  watch: {var} {have} (at most {ver} until checked: {what})")
 ' "$watch_pins"
+
+# Angie (webserver-llc/angie, an nginx fork) labels fixes "**Security**" in its release notes, sometimes before nginx
+# fixes the same code: Angie 1.12.7 (2026-12-16) shipped the SSL-shutdown connection-reuse fix that nginx master took
+# as bf52e2adfa on 2026-12-29. An entry "ported from nginx" is nginx's own (its advisories are checked above); every
+# other one of a release after ANGIE_REVIEWED is a WARNING until it is checked against nginx master and our build and
+# ANGIE_REVIEWED moves to that release.
+ANGIE_REVIEWED=Angie-1.12.8
+echo "==> Angie's security fixes that are not from nginx (releases after $ANGIE_REVIEWED)"
+python3 -c '
+import json, os, re, sys, urllib.request
+token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+req = urllib.request.Request("https://api.github.com/repos/webserver-llc/angie/releases?per_page=20",
+                             headers={"Accept": "application/vnd.github+json"})
+if token: req.add_header("Authorization", "Bearer " + token)
+try:
+    releases = json.load(urllib.request.urlopen(req, timeout=30))
+except Exception as e:
+    print(f"WARNING: Angie releases not readable ({e}): its security fixes were not checked"); sys.exit(0)
+def key(tag): return tuple(int(x) for x in re.findall(r"\d+", tag))
+reviewed, newest, n = key(sys.argv[1]), "", 0
+for r in releases:
+    tag = r.get("tag_name", "")
+    if r.get("draft") or r.get("prerelease") or not tag.startswith("Angie-"): continue
+    newest = max(newest, tag, key=lambda t: key(t) if t else ())
+    if key(tag) <= reviewed: continue
+    for line in (r.get("body") or "").splitlines():
+        if line.startswith("**Security**") and "ported from nginx" not in line:
+            text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", line.split(":", 1)[-1]).strip()
+            print(f"WARNING: {tag}: a security fix not from nginx, check it against nginx master and our build: {text[:180]}")
+            n += 1
+shown = newest or "unknown"
+print(f"  Angie: newest release {shown}, {n} security fix(es) not from nginx after {sys.argv[1]}")
+' "$ANGIE_REVIEWED"
 
 echo "==> digest-pinned images (tag moved to a new digest, or a newer version is out)"
 # Every NAME:TAG@sha256 in the commit's tooling, workflows and Dockerfiles (distribution/go-image is the

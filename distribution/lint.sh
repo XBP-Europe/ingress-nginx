@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Static checks of the distribution tooling (run in CI; run locally before committing): ShellCheck on every
 # script under distribution/, YAML syntax of distribution/ and .github/, JSON syntax of distribution/ and .github/,
-# luacheck on the controller's Lua (rootfs/etc/nginx/lua, .luacheckrc, as upstream's hack/verify-lualint.sh),
+# luacheck on the controller's Lua (rootfs/etc/nginx/lua, .luacheckrc, as upstream's hack/verify-lualint.sh) and no
+# shared-dict incr() in it,
 # actionlint on the workflows (with ShellCheck on their run: blocks), and whether each job calling one of our
 # reusable workflows grants the permissions its jobs ask for (ci/workflow-permissions.py: GitHub refuses such a
 # run at startup, which nothing else catches).
@@ -32,6 +33,13 @@ echo "==> luacheck (rootfs/etc/nginx/lua)"
 docker run --rm -v "$PWD:/mnt" -w /mnt "$LUACHECK" --codes \
   --globals lua_ingress configuration balancer monitor certificate tcp_udp_configuration tcp_udp_balancer \
   --no-max-comment-line-length -q rootfs/etc/nginx/lua/ || rc=1
+echo "==> no shared-dict incr() in the controller's Lua"
+# shdict:incr() with an init value can add a key that get() then cannot find after a crc32 collision
+# (lua-nginx-module #2573, stream-lua-nginx-module #438, open on 2026-12-31). The controller's Lua does not use
+# incr(), so the bug does not reach it; this keeps it so until our build has the fix (the tests may use it).
+if git grep -n -E ':incr[[:space:]]*\(' -- 'rootfs/etc/nginx/lua/' ':!rootfs/etc/nginx/lua/test/'; then
+  echo "shared-dict incr() in the controller's Lua (above): see lua-nginx-module #2573 first"; rc=1
+fi
 echo "==> actionlint (.github/workflows)"
 docker run --rm -v "$PWD:/repo" -w /repo "$ACTIONLINT" -no-color || rc=1
 echo "==> reusable workflows: each caller grants what the called workflow's jobs ask for"
