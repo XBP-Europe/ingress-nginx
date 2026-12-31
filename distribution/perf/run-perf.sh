@@ -52,6 +52,10 @@ if [ -z "$CHART" ]; then
 fi
 [ -d "$CHART" ] || { echo "chart not found at $CHART" >&2; exit 1; }
 k() { kubectl --kubeconfig "$KCFG" "$@"; }
+# Stops a port-forward started as `k … port-forward … & PF=$!`: $! is the subshell that runs the function k, and
+# killing only that leaves kubectl running with the port, so the next port-forward fails ("address already in
+# use") and requests keep reaching the pod the old one forwards to (startup-scale's first CI run, 2026-12-31).
+pf_stop() { [ -n "${1:-}" ] || return 0; pkill -P "$1" 2>/dev/null || true; kill "$1" 2>/dev/null || true; wait "$1" 2>/dev/null || true; }
 step() { printf '\n==> %s\n' "$*"; }
 USER_CTX="$(kubectl config current-context 2>/dev/null || true)"
 now_ms() { date +%s%3N; }
@@ -237,7 +241,7 @@ print(new[0] if new and not old else "")' "$IMAGE")"; [ -n "$CPOD" ] && break; s
       k get pods,svc,endpointslices,ingress -A -o wide; k -n ingress-nginx logs "$CPOD" -c controller --tail=60
     } > "$diag" 2>&1
     echo "ingresses not served:" >&2; tail -n 100 "$diag" | sed 's/^/  /' >&2
-    kill $PF; OVERALL=1; continue
+    pf_stop "$PF"; OVERALL=1; continue
   fi
   sleep 8   # let the initial reloads finish
   echo "  $(k get ingress -n demo --no-headers | wc -l) ingresses served; last initial reload $(reload_ms) ms"
@@ -271,7 +275,7 @@ print(new[0] if new and not old else "")' "$IMAGE")"; [ -n "$CPOD" ] && break; s
   done
   mem_load="$(mem_mib)"
   printf '  memory after load: %s MiB\n' "$mem_load"
-  kill $PF 2>/dev/null; wait $PF 2>/dev/null
+  pf_stop "$PF"
   python3 - "$OUT/result-$round-$(echo "$tag" | tr -c 'A-Za-z0-9.-' _).json" "$IMAGE" "$round" "$mem_reload" "$mem_load" \
     "${live[*]}" "${rel[*]}" "${scen[@]}" <<'PY'
 import json, sys

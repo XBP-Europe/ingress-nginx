@@ -45,6 +45,10 @@ cleanup() {
 }
 trap cleanup EXIT
 k() { kubectl --kubeconfig "$KCFG" "$@"; }
+# Stops a port-forward started as `k … port-forward … & PF=$!`: $! is the subshell that runs the function k, and
+# killing only that leaves kubectl running with the port, so the next port-forward fails ("address already in
+# use") and requests keep reaching the pod the old one forwards to (startup-scale's first CI run, 2026-12-31).
+pf_stop() { [ -n "${1:-}" ] || return 0; pkill -P "$1" 2>/dev/null || true; kill "$1" 2>/dev/null || true; wait "$1" 2>/dev/null || true; }
 
 # what the record allows: the controller's and certgen's index and platform digests
 mapfile -t ALLOWED < <(jq -r '[.index_digest, .platform_digests[], .certgen.index_digest, .certgen.platform_digests[]] | .[]' "$RECORD" | sort -u)
@@ -142,7 +146,7 @@ echo "the admission webhook refuses a blocklisted annotation word: $(sed -n 's/.
 k -n ingress-nginx port-forward svc/xbp-ingress-nginx-controller 18080:80 > "$W/pf.log" 2>&1 & PF=$!
 code=""
 for _ in $(seq 1 30); do code="$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: gate.example' http://127.0.0.1:18080/valid || true)"; [ "$code" = 503 ] && break; sleep 1; done
-kill "$PF" 2>/dev/null || true
+pf_stop "$PF"
 [ "$code" = 503 ] || die "the controller answered $code for an Ingress without endpoints, not 503"
 echo "the controller routes: 503 for the Ingress without endpoints"
 
