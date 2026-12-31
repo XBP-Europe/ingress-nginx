@@ -10,8 +10,12 @@
 #
 #   distribution/smoke/upgrade-under-traffic.sh FROM_VERSION TO_IMAGE
 #     FROM_VERSION  the chart version of release N-1 in oci://ghcr.io/xbp-europe/charts/ingress-nginx
-#                   (its images by digest, pulled by the kind node)
+#                   (its images by digest, pulled by the kind node), or in FROM_CHART
 #     TO_IMAGE      the controller image of N (local, loaded into kind); its chart: build-chart.sh of COMMIT
+#   FROM_CHART=REF  where FROM_VERSION comes from: an OCI chart reference, or the URL of a Helm repository
+#                   (its chart ingress-nginx). FROM_CHART=https://kubernetes.github.io/ingress-nginx with
+#                   FROM_VERSION 4.15.1 upgrades from the last chart of kubernetes/ingress-nginx, the way most
+#                   installations come to this distribution               [oci://ghcr.io/xbp-europe/charts/ingress-nginx]
 #   COMMIT=REV      the chart of N from that commit                                              [HEAD]
 #   CERTGEN=IMAGE   N's kube-webhook-certgen (loaded into kind)                [the image N's chart pins]
 #   SECONDS_BEFORE=20 SECONDS_AFTER=20   traffic before the upgrade and after its rollout
@@ -32,6 +36,11 @@ REPO="$(git -C "$HERE" rev-parse --show-toplevel)"
 [ $# = 2 ] || { sed -n '2,/^# Results/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 FROM_VERSION="$1"; TO_IMAGE="$2"
 CHART_REPO=oci://ghcr.io/xbp-europe/charts/ingress-nginx
+FROM_CHART="${FROM_CHART:-$CHART_REPO}"
+case "$FROM_CHART" in
+  https://*) from_ref=(ingress-nginx --repo "$FROM_CHART") ;;   # a Helm repository
+  *)         from_ref=("$FROM_CHART") ;;                        # an OCI reference
+esac
 BIN="$HERE/bin"; export PATH="$BIN:$PATH"
 for t in kind kubectl helm docker python3; do command -v "$t" >/dev/null || { echo "missing $t (distribution/smoke/fetch-tools.sh)" >&2; exit 1; }; done
 FORTIO_PIN="$(sed -n 's/^FORTIO_PIN=//p' "$REPO/distribution/perf/run-perf.sh")"; FORTIO="${FORTIO_PIN%@*}"
@@ -54,10 +63,10 @@ for i in "$BACKEND_IMAGE" "$FORTIO_PIN"; do docker image inspect "$i" >/dev/null
 docker tag "$FORTIO_PIN" "$FORTIO"
 for i in "$BACKEND_IMAGE" "$FORTIO" "$TO_IMAGE" ${CERTGEN:+"$CERTGEN"}; do "$HERE/kind-load.sh" kind "$CLUSTER" "$i" >/dev/null; done
 
-step "release N-1: chart $FROM_VERSION, two replicas"
+step "release N-1: chart $FROM_VERSION from $FROM_CHART, two replicas"
 common=(--set controller.replicaCount=2 --set controller.service.type=ClusterIP
         --set controller.admissionWebhooks.enabled=true --wait --timeout 300s)
-helm --kubeconfig "$KCFG" install ingress-nginx "$CHART_REPO" --version "$FROM_VERSION" -n ingress-nginx --create-namespace \
+helm --kubeconfig "$KCFG" install ingress-nginx "${from_ref[@]}" --version "$FROM_VERSION" -n ingress-nginx --create-namespace \
   "${common[@]}" >/dev/null
 from_image="$(k -n ingress-nginx get deploy ingress-nginx-controller -o jsonpath='{.spec.template.spec.containers[0].image}')"
 echo "N-1 controller: $from_image"
@@ -218,6 +227,6 @@ for e in w["errors"]:
 sys.exit(1 if bad else 0)
 RESULTS
 cat "$OUT/summary.txt"
-echo "from $from_image (chart $FROM_VERSION) to $TO_IMAGE: $([ "$fail" = 0 ] && echo PASS || echo FAIL)" | tee -a "$OUT/summary.txt"
+echo "from $from_image (chart $FROM_VERSION, $FROM_CHART) to $TO_IMAGE: $([ "$fail" = 0 ] && echo PASS || echo FAIL)" | tee -a "$OUT/summary.txt"
 exit "$fail"
 }
