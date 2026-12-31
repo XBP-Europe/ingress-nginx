@@ -53,9 +53,9 @@ RUN apt-get update \
     zlib1g-dev \
   && rm -rf /var/lib/apt/lists/*
 
-# Check for recent changes: https://github.com/nginx/nginx-tests/compare/2dc600e42378aecc67f033000b9f15cadad2bd12...master
-ARG NGINX_TESTS_COMMIT=2dc600e42378aecc67f033000b9f15cadad2bd12
-ARG NGINX_TESTS_SHA256=a29aeb7b644fea4fff8546ffe352ba4a7f5fd4e6f87ffcaea9ad8ae711d1834c
+# Check for recent changes: https://github.com/nginx/nginx-tests/compare/e58585462434eef96da3348d75956e7e34e0454a...master
+ARG NGINX_TESTS_COMMIT=e58585462434eef96da3348d75956e7e34e0454a
+ARG NGINX_TESTS_SHA256=094ee7d9cb9eacdd5fc506a9e6ff74ee171bfc449ff5d1a72494c57db6bf7be5
 
 RUN curl -fsSL -o /tmp/nginx-tests.tar.gz \
     "https://github.com/nginx/nginx-tests/archive/${NGINX_TESTS_COMMIT}.tar.gz" \
