@@ -33,8 +33,9 @@ libmodsecurity and OWASP CRS releases, and fixes from running it in production.
   ([`images/nginx/tests-lua/`](images/nginx/tests-lua/)) and ModSecurity's, with libmodsecurity's, under the
   sanitizers, OWASP CRS's regression suite of 5,538 tests ([`distribution/crs-tests/`](distribution/crs-tests/)),
   and Go fuzzing of the annotation validators.
-- **Tested as it is deployed:** the full e2e suite, a smoke test in kind on Kubernetes 1.34 to 1.37, a Helm
-  upgrade from the previous release under HTTP/1.1, HTTP/2 and WebSocket traffic in which no request may fail
+- **Tested as it is deployed:** the full e2e suite, a smoke test in kind on Kubernetes 1.34 to 1.37, Helm
+  upgrades from the previous release and from the last kubernetes/ingress-nginx chart (4.15.1) under HTTP/1.1,
+  HTTP/2 and WebSocket traffic in which no request may fail
   ([`upgrade-under-traffic.sh`](distribution/smoke/upgrade-under-traffic.sh)), the chart installed from the
   release's own digests, and a weekly performance comparison with the latest release
   ([`distribution/perf/`](distribution/perf/)).
