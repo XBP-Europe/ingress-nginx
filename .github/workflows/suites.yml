@@ -1,8 +1,8 @@
 # The test suites that run after a build (plan §8), all on amd64: the repository's full e2e suite in kind
 # (no known failures), OWASP CRS's regression suite against the controller image, nginx's own tests (with
 # ModSecurity's) under AddressSanitizer and UndefinedBehaviorSanitizer and the Lua modules' own tests under
-# AddressSanitizer (built from the commit, not taken from an image), and the upgrade from the latest release
-# under traffic. nightly.yml calls it on the images its
+# AddressSanitizer (built from the commit, not taken from an image), and the upgrades from the latest release
+# and from the last chart of kubernetes/ingress-nginx under traffic. nightly.yml calls it on the images its
 # build-verify run kept (images: artifact); release.yml calls it as part of the gate on the staged images
 # (images: staged: the digests of the run's staged record, pulled by digest with
 # distribution/release/stage.sh pull), so a release passes exactly the nightly's suites.
@@ -205,11 +205,16 @@ jobs:
           if-no-files-found: ignore
 
   upgrade:
-    # a helm upgrade from the latest published release (its chart) to this build (the chart of the commit) in kind
-    # under HTTP/1.1, h2 and WebSocket traffic, two controller replicas: every request succeeds
-    # (smoke/upgrade-under-traffic.sh; NGF's NFR upgrade, KIC's upgrade_test.go)
+    # a helm upgrade to this build (the chart of the commit) in kind under HTTP/1.1, h2 and WebSocket traffic, two
+    # controller replicas: every request succeeds (smoke/upgrade-under-traffic.sh; NGF's NFR upgrade, KIC's
+    # upgrade_test.go). From the latest published release (its chart), and from the last chart of
+    # kubernetes/ingress-nginx (4.15.1, retired upstream), the way most installations come to this distribution.
     runs-on: ubuntu-26.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        from: [release, upstream]
     permissions:
       contents: read
       packages: read
@@ -237,16 +242,26 @@ jobs:
       - name: tools
         run: distribution/smoke/fetch-tools.sh distribution/smoke/bin
       - name: upgrade under traffic
+        env:
+          FROM: ${{ matrix.from }}
         run: |
           set -euo pipefail
-          from="$(distribution/smoke/bin/helm show chart oci://ghcr.io/xbp-europe/charts/ingress-nginx | sed -n 's/^version: //p')"
-          echo "from the latest published chart $from"
+          if [ "$FROM" = upstream ]; then
+            # prepared as distribution/chart/README.md says: upstream's preStop shuts nginx down at once, so its pods
+            # refuse connections while they leave (7 of 1376 WebSocket connects without the preparation)
+            export FROM_CHART=https://kubernetes.github.io/ingress-nginx FROM_VALUES=distribution/smoke/upgrade/upstream-prepared.yaml
+            from=4.15.1
+            echo "from the last chart of kubernetes/ingress-nginx, $from, with our preStop pause"
+          else
+            from="$(distribution/smoke/bin/helm show chart oci://ghcr.io/xbp-europe/charts/ingress-nginx | sed -n 's/^version: //p')"
+            echo "from the latest published chart $from"
+          fi
           distribution/smoke/upgrade-under-traffic.sh "$from" "$(head -1 "$RUNNER_TEMP/images/images.txt")"
       - name: results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: upgrade-results
+          name: upgrade-results-${{ matrix.from }}
           path: |
             distribution/smoke/work/upgrade-*/summary.txt
             distribution/smoke/work/upgrade-*/*.log

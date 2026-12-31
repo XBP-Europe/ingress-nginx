@@ -1,0 +1,11 @@
+# Values for an installation of the kubernetes/ingress-nginx chart before it switches to this distribution's chart:
+# the pause before /wait-shutdown that our chart sets (distribution/chart/values.yaml). Upstream's preStop runs
+# /wait-shutdown at once, so its pods close their listeners while traffic still reaches them; the switch replaces
+# them with their own preStop. Applied with the upstream chart first (helm upgrade --reuse-values -f this file),
+# the switch loses no request (distribution/chart/README.md, "Switching from the kubernetes/ingress-nginx chart").
+controller:
+  terminationGracePeriodSeconds: 300
+  lifecycle:
+    preStop:
+      exec:
+        command: ["/bin/sh", "-c", "sleep 30; /wait-shutdown"]

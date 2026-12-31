@@ -35,6 +35,30 @@ Not here (environment-specific): the Service (type, IP, `externalTrafficPolicy`,
 replicas, resources, node/zone spread, init containers and volumes, the log format and other ConfigMap keys,
 ServiceMonitor/PrometheusRule enablement and their labels.
 
+## Switching from the kubernetes/ingress-nginx chart
+
+Same release name, namespace and values file; only the chart changes:
+
+```sh
+helm upgrade ingress-nginx oci://ghcr.io/xbp-europe/charts/ingress-nginx --version <chart version> \
+  -n ingress-nginx -f your-values.yaml
+```
+
+Upstream's pods run `/wait-shutdown` as soon as they are told to stop, without our pause, so they close their
+listeners while the Service still sends them connections. During the switch the old pods leave with their own
+settings: like every rolling restart of upstream's pods, it refuses a few connections (from chart 4.15.1, two
+replicas under load: 7 of 1376 WebSocket connects, 1 of 11,200 requests over HTTP/1.1 and over HTTP/2). To keep
+the switch itself clean, give the upstream release the pause first, at a quiet time (that rollout still stops the
+old pods without it), then switch:
+
+```sh
+helm upgrade ingress-nginx ingress-nginx --repo https://kubernetes.github.io/ingress-nginx --version <current> \
+  -n ingress-nginx --reuse-values -f distribution/smoke/upgrade/upstream-prepared.yaml
+```
+
+The nightly and the release gate run this switch from chart 4.15.1, prepared so, under HTTP/1.1, HTTP/2 and
+WebSocket traffic with two replicas: no request may fail ([`upgrade-under-traffic.sh`](../smoke/upgrade-under-traffic.sh)).
+
 ## Build, test, change
 
 ```sh
