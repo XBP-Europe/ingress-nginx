@@ -16,6 +16,8 @@
 #                   (its chart ingress-nginx). FROM_CHART=https://kubernetes.github.io/ingress-nginx with
 #                   FROM_VERSION 4.15.1 upgrades from the last chart of kubernetes/ingress-nginx, the way most
 #                   installations come to this distribution               [oci://ghcr.io/xbp-europe/charts/ingress-nginx]
+#   FROM_VALUES=FILE  a values file for the install of N-1, e.g. upgrade/upstream-prepared.yaml (the upstream
+#                   chart with our preStop pause, as distribution/chart/README.md says to switch)
 #   COMMIT=REV      the chart of N from that commit                                              [HEAD]
 #   CERTGEN=IMAGE   N's kube-webhook-certgen (loaded into kind)                [the image N's chart pins]
 #   SECONDS_BEFORE=20 SECONDS_AFTER=20   traffic before the upgrade and after its rollout
@@ -67,7 +69,7 @@ step "release N-1: chart $FROM_VERSION from $FROM_CHART, two replicas"
 common=(--set controller.replicaCount=2 --set controller.service.type=ClusterIP
         --set controller.admissionWebhooks.enabled=true --wait --timeout 300s)
 helm --kubeconfig "$KCFG" install ingress-nginx "${from_ref[@]}" --version "$FROM_VERSION" -n ingress-nginx --create-namespace \
-  "${common[@]}" >/dev/null
+  ${FROM_VALUES:+-f "$FROM_VALUES"} "${common[@]}" >/dev/null
 from_image="$(k -n ingress-nginx get deploy ingress-nginx-controller -o jsonpath='{.spec.template.spec.containers[0].image}')"
 echo "N-1 controller: $from_image"
 
