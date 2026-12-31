@@ -645,6 +645,72 @@ PYB
     "served during the refused reloads: $([ -n "$frz_live" ] && echo yes || echo 'no (waits until the recovery)')"
   check "broken snippet: renewal live after recovery" "$([ -n "$frz_after" ] && echo ok)" "the certificate renewed during the refused reloads is served: $([ -n "$frz_after" ] && echo yes || echo 'NO (lost)')"
   ingress_yaml app | k apply -f - >/dev/null
+  # Proxy buffer annotations that nginx refuses, without any snippet: the controller checks each value only for
+  # its type, nginx checks them together ("proxy_busy_buffers_size" must be at least the buffer size and at most
+  # (number - 1) x size; unset, it is 2 x size). proxy-buffers-number "2" with the default busy size, and a busy
+  # size of 64k next to 4 buffers of 4k. Both annotations are Low risk, so allowed with snippets off. As for the
+  # broken snippet, the webhook (no nginx -t) accepts them and nginx refuses the reload; while such an Ingress
+  # stays, every other change waits. Counted: the refusal for that reason, traffic unaffected, recovery after
+  # removal; recorded: whether patch 0006's event names the Ingress (it cannot, below). A webhook that rejects them
+  # (validation that rejects exactly what nginx rejects) counts as a pass and skips the rest.
+  bufn=0
+  for bv in proxy-buffers-number=2 proxy-busy-buffers-size=64k; do
+    bufn=$((bufn + 1)); bk="${bv%%=*}"; bval="${bv#*=}"; bname="smoke-buf-$bufn"; blabel="$bk \"$bval\""
+    bm="$(python3 - "$HOST" "$bname" "$bk" "$bval" <<'PYF'
+import json,sys
+host,name,key,val=sys.argv[1:]
+print(json.dumps({"apiVersion":"networking.k8s.io/v1","kind":"Ingress","metadata":{"name":name,"namespace":"demo",
+ "annotations":{"nginx.ingress.kubernetes.io/"+key:val}},
+ "spec":{"ingressClassName":"nginx","rules":[{"host":name+"."+host,"http":{"paths":[{"path":"/","pathType":"Prefix",
+ "backend":{"service":{"name":"app","port":{"number":8080}}}}]}}]}}))
+PYF
+)"
+    for _ in $(seq 1 24); do   # idle first, as for the broken snippet
+      grep -aq 'Configuration changes detected' <<<"$(k -n ingress-nginx logs "$CPOD" --since=20s 2>/dev/null)" || break; sleep 10
+    done
+    since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    out="$(echo "$bm" | k apply -f - 2>&1)"
+    if echo "$out" | has -i denied; then
+      check "$blabel: refused" ok "rejected at admission: $(echo "$out" | tail -1 | cut -c1-110)"
+      continue
+    fi
+    printf '  INFO  %-44s %s\n' "$blabel: admission webhook" "accepted"
+    refused=""; for _ in $(seq 1 $((120 * slow))); do
+      grep -aqE 'Error reloading NGINX|\[emerg\]|Rejected NGINX configuration kept' <<<"$(k -n ingress-nginx logs "$CPOD" --since-time="$since" 2>/dev/null)" && { refused=1; break; }; sleep 2
+    done
+    BL="$(k -n ingress-nginx logs "$CPOD" --since-time="$since" 2>/dev/null)"
+    why="$(grep -aoE '"proxy_busy_buffers_size" must be [a-z ]+"proxy_buffers"[a-z ]*|there must be at least 2 "proxy_buffers"' <<<"$BL" | head -1)"
+    check "$blabel: reload refused" "$([ -n "$refused" ] && [ -n "$why" ] && echo ok)" \
+      "$([ -n "$refused" ] && echo "nginx: ${why:-refused, but not for the proxy buffers}" || echo "no reload error seen ($(grep -ac 'Configuration changes detected' <<<"$BL") syncs, $(grep -ac 'NGINX runs the new configuration' <<<"$BL") confirmed)")"
+    during="$(curl -sk -o /dev/null --max-time 8 $S -w '%{http_code}' https://$HOST:$PF_HTTPS/portal/login.do)"
+    check "$blabel: traffic unaffected" "$([ "$during" = 200 ] && echo ok)" "app $during during the refused reloads"
+    ev=""; for _ in $(seq 1 15); do
+      ev="$(k -n demo get events --field-selector involvedObject.kind=Ingress,involvedObject.name=$bname,reason=ConfigurationRejected \
+        -o jsonpath='{.items[0].message}' 2>/dev/null)"; [ -n "$ev" ] && break; sleep 2
+    done
+    # nginx checks these values when it merges the http block and names the block's closing line, outside any
+    # location: patch 0006 cannot trace that line to the Ingress (an admission check of the values is the remedy)
+    if grep -q 'nginx.conf line [0-9]*, in a location of this Ingress' <<<"$ev"; then
+      check "$blabel: event on the Ingress" ok "$ev"
+    else
+      printf '  INFO  %-44s %s\n' "$blabel: event on the Ingress" \
+        "none: nginx names the end of the http block (line $(grep -aoE 'Rejected configuration traced to line [0-9]+' <<<"$BL" | head -1 | grep -oE '[0-9]+$' || echo '?')), outside any location"
+    fi
+    # a valid change while the Ingress stays: it waits (every reload is refused); it must go live after the removal
+    snip="$(python3 -c "import json;print(json.load(open('$WORK/ing-app.json'))['annotations']['nginx.ingress.kubernetes.io/configuration-snippet'])")"
+    k -n demo annotate ingress app --overwrite "nginx.ingress.kubernetes.io/configuration-snippet=${snip}more_set_headers \"X-Smoke-Buffers: $bufn\";
+" >/dev/null
+    if [ "$bufn" = 1 ]; then
+      meanwhile=""; for _ in $(seq 1 10); do hdr https://$HOST:$PF_HTTPS/portal/login.do | has -i "^x-smoke-buffers: $bufn" && { meanwhile=1; break; }; sleep 2; done
+      printf '  INFO  %-44s %s\n' "$blabel: other changes meanwhile" \
+        "$([ -n "$meanwhile" ] && echo 'a valid change went live while it stayed' || echo 'a valid change waited 20 s: every reload refused while it stays')"
+    fi
+    k -n demo delete ingress "$bname" --ignore-not-found >/dev/null 2>&1
+    recovered=""; for _ in $(seq 1 $((30 * slow))); do hdr https://$HOST:$PF_HTTPS/portal/login.do | has -i "^x-smoke-buffers: $bufn" && { recovered=1; break; }; sleep 2; done
+    after="$(curl -sk -o /dev/null --max-time 8 $S -w '%{http_code}' https://$HOST:$PF_HTTPS/portal/login.do)"
+    check "$blabel: recovers after removal" "$([ -n "$recovered" ] && [ "$after" = 200 ] && echo ok)" "the change made meanwhile live: $([ -n "$recovered" ] && echo yes || echo no), app $after"
+    ingress_yaml app | k apply -f - >/dev/null
+  done
   # CVE-2026-116472 (fixed in the base): an Ingress whose mirror-target is the controller's own
   # /configuration endpoint. Unpatched, a client's POST with the body [] is mirrored there and replaces every
   # backend with none (503 on every host until the next sync); patched, each mirrored request carries
