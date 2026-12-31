@@ -22,6 +22,26 @@ Signatures and attestations are Sigstore bundles (v0.3) stored as OCI 1.1 referr
 `.sig` or `.att` tags. Verify them with cosign 3 (tested with 3.1.6); older tools that look only for tags find
 nothing.
 
+### Client versions for Sigstore's move to P-384 keys
+
+Sigstore is moving its trust root and its service keys (Fulcio, Rekor) to ECDSA P-384. Its staging root moved on
+2026-12-18 ([root-signing-staging #511](https://github.com/sigstore/root-signing-staging/issues/511)); the
+production move has no announced date ([root-signing #1796](https://github.com/sigstore/root-signing/issues/1796)).
+After it, a client too old to read the new root fails every verification, and an admission policy built on such a
+client refuses every image. Sigstore's minimum versions
+([sigstore-conformance #440](https://github.com/sigstore/sigstore-conformance/issues/440)):
+
+| Tool | Reads a P-384 trust root from | Verifies against P-384 service keys from |
+|---|---|---|
+| cosign | v3.0.0 | v3.1.7 |
+| `gh attestation verify` | v2.54.0 | v2.108.0 |
+| Sigstore policy-controller | v0.15.0 | not stated yet |
+
+Use cosign v3.1.7 or later (the release workflow signs with v3.1.7), and do not pass `--ca-roots` or set
+`SIGSTORE_ROOT_FILE`: those override paths fall back to an older TUF client that cannot read a P-384 root.
+Kyverno is not on Sigstore's list; this page will say which Kyverno versions verify against the P-384 root once we
+have tested them.
+
 ## What each image carries
 
 | Image | On the index (the digest in the chart and the release notes) | On each platform image |
