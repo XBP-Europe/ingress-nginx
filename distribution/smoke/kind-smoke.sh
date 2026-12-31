@@ -567,20 +567,29 @@ print(("/" + "/".join(out) + ("/" if p.endswith("/") and out else "")) if t else
   # Churn that must not reload either (NGF #6530, NIC #11695: changes to objects the configuration does not use
   # rendered a new configuration): for about 60 s a ConfigMap, a Secret and a Service no Ingress uses change every
   # 2 s, and app's endpoints change (scaled to 2 and back: endpoints reach the Lua balancer without a reload).
-  churn0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; churnbad=0
+  # A request that fails counts, except a 502 nginx logs as "upstream sent goaway" (H2C=1): the stopping backend
+  # pod closed an idle HTTP/2 connection with GOAWAY while nginx reused it, and nginx answers 502 instead of
+  # retrying the request the backend never processed (nginx/nginx#1431; "invalid_header" in proxy-next-upstream
+  # retries a GET, not a POST). Shown as INFO until nginx retries it.
+  churn0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; churnbad=0; churn502=0; churncodes=""
   k -n demo scale deploy/app --replicas=2 >/dev/null 2>&1
   for i in $(seq 1 30); do
     k -n demo create configmap xbp-churn --from-literal=n="$i" --dry-run=client -o yaml | k apply -f - >/dev/null
     k -n demo create secret generic xbp-churn --from-literal=n="$i" --dry-run=client -o yaml | k apply -f - >/dev/null
     k -n demo create service clusterip xbp-churn --tcp="$((8000 + i)):80" --dry-run=client -o yaml | k apply -f - >/dev/null
     [ "$i" = 15 ] && k -n demo scale deploy/app --replicas=1 >/dev/null 2>&1
-    [ "$(curl -sk -o /dev/null --max-time 8 $S -w '%{http_code}' https://$HOST:$PF_HTTPS/portal/login.do)" = 200 ] || churnbad=$((churnbad + 1))
+    code="$(curl -sk -o /dev/null --max-time 8 $S -w '%{http_code}' https://$HOST:$PF_HTTPS/portal/login.do)"
+    [ "$code" = 200 ] || { churnbad=$((churnbad + 1)); churncodes="$churncodes $code (request $i)"; }
+    [ "$code" = 502 ] && churn502=$((churn502 + 1))
     sleep 2
   done
   CL="$(k -n ingress-nginx logs "$CPOD" --since-time="$churn0" 2>/dev/null)"
   cr="$(grep -c 'Backend successfully reloaded' <<<"$CL")"; cs="$(grep -c 'Configuration changes detected' <<<"$CL")"
-  check "no reload while unused objects change" "$([ "$cr" = 0 ] && [ "$churnbad" = 0 ] && echo ok)" \
-    "30 changes each of an unused ConfigMap, Secret and Service, app scaled 1-2-1: $cr reload(s), $cs sync(s) that saw changes, app not 200 $churnbad time(s)"
+  cga502="$(grep -c 'upstream sent goaway' <<<"$CL")"; [ "$cga502" -gt "$churn502" ] && cga502="$churn502"
+  check "no reload while unused objects change" "$([ "$cr" = 0 ] && [ "$((churnbad - cga502))" = 0 ] && echo ok)" \
+    "30 changes each of an unused ConfigMap, Secret and Service, app scaled 1-2-1: $cr reload(s), $cs sync(s) that saw changes, requests not 200: $churnbad${churncodes:+ (${churncodes# })}"
+  [ "$cga502" = 0 ] || printf '  INFO  %-44s %s\n' "backend scale-down over HTTP/2" \
+    "$cga502 request(s) 502 'upstream sent goaway': the backend's GOAWAY, not retried (nginx/nginx#1431)"
   k -n demo delete configmap/xbp-churn secret/xbp-churn service/xbp-churn --ignore-not-found >/dev/null 2>&1
   k -n demo rollout status deploy/app --timeout=120s >/dev/null 2>&1
   for _ in $(seq 1 30); do [ "$(k -n demo get pods -l app=app --no-headers 2>/dev/null | wc -l)" = 1 ] && break; sleep 2; done
