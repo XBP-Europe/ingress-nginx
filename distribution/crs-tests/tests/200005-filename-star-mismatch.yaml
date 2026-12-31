@@ -1,0 +1,58 @@
+---
+# Rule 200005 of the image's modsecurity.conf (an internal ModSecurity error flag), run with CRS's suite by
+# run-crs-tests.sh: since libmodsecurity 3.0.19 a part whose filename and filename* differ sets such a flag, so
+# blocking hosts deny it (.NET clients send both; uploads from them need an exclusion when the names differ).
+# The same name in both does not.
+meta:
+  author: "XBP Europe"
+  description: "Multipart: filename and filename* that differ (rule 200005)"
+rule_id: 200005
+tests:
+  - test_id: 9001
+    desc: "filename a.txt, filename* b.txt"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: "localhost"
+            User-Agent: "OWASP CRS test agent"
+            Content-Type: multipart/form-data; boundary=boundary
+            Accept: "*/*"
+          method: POST
+          port: 80
+          uri: "/post"
+          version: "HTTP/1.1"
+          data: |
+            --boundary
+            Content-Disposition: form-data; name="f"; filename="a.txt"; filename*=UTF-8''b.txt
+            Content-Type: text/plain
+
+            v
+            --boundary--
+        output:
+          log:
+            expect_ids: [200005]
+  - test_id: 9002
+    desc: "the same name in filename and filename*"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: "localhost"
+            User-Agent: "OWASP CRS test agent"
+            Content-Type: multipart/form-data; boundary=boundary
+            Accept: "*/*"
+          method: POST
+          port: 80
+          uri: "/post"
+          version: "HTTP/1.1"
+          data: |
+            --boundary
+            Content-Disposition: form-data; name="f"; filename="a.txt"; filename*=UTF-8''a.txt
+            Content-Type: text/plain
+
+            v
+            --boundary--
+        output:
+          log:
+            no_expect_ids: [200005]
