@@ -157,7 +157,25 @@ modules come with each new Chainguard release (below), the nginx build's sources
   different versions, each location reuses only its own keep-alive connections (`keepalive … local`, xbp
   patch 0012). Releases without it shared one pool per backend address, where mixed versions broke each
   other: there, switch every Ingress of the backend in one change. No websockets over h2c.
-- **Rate limits** (`limit-rps`, `limit-connections`) count per controller pod.
+- **Rate limits** (`limit-rps`, `limit-connections`) count per controller pod: with three replicas a client gets up
+  to three times the limit. Refused requests get 503, not 429, unless the controller ConfigMap sets
+  `limit-req-status-code` and `limit-conn-status-code` (429 tells clients to back off).
+- **CORS:** `enable-cors: "true"` alone answers every origin (`Access-Control-Allow-Origin: *`) together with
+  `Access-Control-Allow-Credentials: true`, the default. Browsers refuse credentials with `*`, so a site that needs
+  cookies breaks, while any site can read the responses that need none. Set `cors-allow-origin` to the origins that
+  need access, and `cors-allow-credentials: "false"` where no cookies are needed.
+- **`auth-signin`:** the return address (`rd=`) is built from the request's Host header. On a wildcard or default
+  host that is whatever the client sent, so let the sign-in service accept only your own domains (oauth2-proxy:
+  `--whitelist-domain`). For several sign-ins at once (browser tabs, parallel API calls), oauth2-proxy's
+  `--cookie-csrf-per-request` keeps them from overwriting each other's CSRF cookie.
+- **ModSecurity rule ids** of your own rules (`modsecurity-snippet`): take them from 1 to 99,999, the range
+  ModSecurity keeps for local rules. CRS uses 900,000 to 999,999 and ModSecurity's recommended configuration 200,000
+  and up; an id CRS already has makes nginx refuse the configuration ("Rule id: 942100 is duplicated"), as an
+  invalid snippet does.
+- **`use-forwarded-headers`** (controller ConfigMap, off in our chart): turn it on only behind a proxy that replaces
+  the `X-Forwarded-*` headers itself. With it, nginx takes the client's `X-Forwarded-Proto` as the scheme, so
+  `https` on a plain-HTTP request skips the HTTPS redirect (`ssl-redirect` and `force-ssl-redirect`), and
+  `X-Forwarded-Host` becomes the host of redirects.
 - **GeoIP rules** must exempt private and pod addresses, and pages that show the result must credit DB-IP.
 - **A change is live** when every controller pod has logged `NGINX runs the new configuration`.
 
