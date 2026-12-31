@@ -7,7 +7,7 @@ libmodsecurity and OWASP CRS releases, and fixes from running it in production.
 > The Kubernetes project [retired ingress-nginx](https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/)
 > in March 2026, and [`kubernetes/ingress-nginx`](https://github.com/kubernetes/ingress-nginx) is archived. This
 > repository is based on [`chainguard-forks/ingress-nginx`](https://github.com/chainguard-forks/ingress-nginx)
-> `controller-v1.15.21`, which is based on `kubernetes/ingress-nginx`. It is not affiliated with the
+> `controller-v1.15.22`, which is based on `kubernetes/ingress-nginx`. It is not affiliated with the
 > Kubernetes project, the CNCF, F5 or Chainguard.
 >
 > If you do not run ingress-nginx yet, look at a [Gateway API](https://gateway-api.sigs.k8s.io/)
@@ -52,9 +52,8 @@ libmodsecurity and OWASP CRS releases, and fixes from running it in production.
   [What is different from the base](#what-is-different-from-the-base)).
 - **Fixes from running it in production:** reloads confirmed by nginx, a rejected configuration reported as an
   event on the Ingress that caused it, HTTP/2 (h2c) backends that can share an address with HTTP/1.1 ones, regex
-  paths validated before nginx sees them, TLS passthrough for post-quantum ClientHellos, the dynamic configuration
-  over authenticated Unix sockets, and more: one commit each, listed in
-  [What is different from the base](#what-is-different-from-the-base).
+  paths validated before nginx sees them, the dynamic configuration over authenticated Unix sockets, and more:
+  one commit each, listed in [What is different from the base](#what-is-different-from-the-base).
 
 ## Releases
 
@@ -101,7 +100,7 @@ policy-controller, tested against a release.
 
 ## What is different from the base
 
-Branch `release-v1.15` is `controller-v1.15.21` plus one commit per change; each message gives the reasons
+Branch `release-v1.15` is `controller-v1.15.22` plus one commit per change; each message gives the reasons
 and how the change was tested.
 
 **nginx base image** (`images/nginx/rootfs/`):
@@ -134,7 +133,7 @@ and how the change was tested.
   architecture from Alpine edge at an exact version and checksum, until the release's own repository has them
   (none listed at the moment).
 
-**Controller** (one commit per change; `git log controller-v1.15.21..release-v1.15 -- internal cmd pkg
+**Controller** (one commit per change; `git log controller-v1.15.22..release-v1.15 -- internal cmd pkg
 rootfs/etc/nginx` lists them; the earlier ones also carry an `Xbp-Patch:` number):
 
 - `proxy-http-version: "2"` for HTTP/2 (h2c) backends; the default backend always uses HTTP/1.1, and no
@@ -151,8 +150,9 @@ rootfs/etc/nginx` lists them; the earlier ones also carry an `Xbp-Patch:` number
 - A backend that is no longer of type ExternalName (its service deleted or changed) stops resolving its old
   external name, which kept sending its requests to the old target.
 - ModSecurity rules are loaded once per server instead of once per location, when its locations share them.
-- The TLS passthrough proxy reads a ClientHello that arrives in several TCP segments (post-quantum key shares)
-  and routes it by its SNI, closes a connection that sends none within 60 s, and recovers from a malformed one.
+- The TLS passthrough proxy waits at most 60 s for the ClientHello and closes a connection that sends none (the
+  base, which reads a ClientHello that arrives in several TCP segments too, waits without limit); one that stays
+  incomplete still goes to the default backend, and the SNI parser sees only the bytes read.
 - A request whose Host header names another host than its request line or HTTP/2's `:authority` is answered with
   400 instead of reaching the backend with that Host (`allow-host-mismatch: "true"` restores the old behaviour).
 - `modsecurity-strip-range: "true"` (default off) removes `Range` and `If-Range` where ModSecurity is on, so that
