@@ -100,8 +100,12 @@ for p in json.load(sys.stdin)["items"]:
 ready() { [ "$(k -n ingress-nginx get pod "$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
 reloads() { k -n ingress-nginx logs "$1" -c controller --since-time="$2" 2>/dev/null | grep -c 'Backend successfully reloaded'; }
 mem_mib() { k -n ingress-nginx exec "$1" -c controller -- cat /sys/fs/cgroup/memory.current 2>/dev/null | awk '{printf "%.0f", $1/1048576}'; }
+# Stops the port-forward: $! of `k … &` is the subshell that runs the function k, and killing only that left
+# kubectl running with the port (the first CI run: every later port-forward failed "address already in use", and
+# a restart's first answers could come from the deleted pod through the old one).
+pf_stop() { [ -n "${1:-}" ] || return 0; pkill -P "$1" 2>/dev/null || true; kill "$1" 2>/dev/null || true; wait "$1" 2>/dev/null || true; }
 forward() { # POD: a port-forward to it (its output kept: it exits when its stream to the pod breaks)
-  k -n ingress-nginx port-forward "pod/$1" "$PF:443" >> "$OUT/port-forward.log" 2>&1 & PFPID=$!; sleep 2
+  pf_stop "$PFPID"; k -n ingress-nginx port-forward "pod/$1" "$PF:443" >> "$OUT/port-forward.log" 2>&1 & PFPID=$!; sleep 2
 }
 answers() { # POD HOST: 200 through a port-forward to that pod, started again if it has exited (a port-forward
   # also dies during the long reloads of a large configuration, which looked like a controller that never updates)
@@ -149,7 +153,7 @@ for N in $SIZES; do
   apply_s="$(since "$t0")"
   forward "$CPOD"; live_s=""
   for _ in $(seq 1 "$LIVE_WAIT"); do answers "$CPOD" "$last" && { live_s="$(since "$t0")"; break; }; sleep 1; done
-  kill "$PFPID" 2>/dev/null; wait "$PFPID" 2>/dev/null; sleep 10
+  pf_stop "$PFPID"; sleep 10
   apply_reloads="$(reloads "$CPOD" "$s0")"
   if [ -z "$live_s" ]; then   # the evidence: the controller's log since the apply, its pods and their events
     k -n ingress-nginx logs "$CPOD" -c controller --since-time="$s0" > "$OUT/stalled-$N-controller.log" 2>&1
@@ -173,7 +177,7 @@ for N in $SIZES; do
     ready_s=""; for _ in $(seq 1 900); do [ -n "$CPOD" ] && ready "$CPOD" && { ready_s="$(since "$t0")"; break; }; sleep 1; done
     forward "$CPOD"; rlive_s=""
     for _ in $(seq 1 900); do answers "$CPOD" "$last" && { rlive_s="$(since "$t0")"; break; }; sleep 1; done
-    kill "$PFPID" 2>/dev/null; wait "$PFPID" 2>/dev/null
+    pf_stop "$PFPID"
     [ -n "$rlive_s" ] || k -n ingress-nginx logs "$CPOD" -c controller --since-time="$s0" > "$OUT/stalled-$N-restart$r-controller.log" 2>&1
     if [ -n "$rlive_s" ]; then left=$(( 120 - ${rlive_s%.*} )); [ "$left" -gt 0 ] && sleep "$left"; fi
     rr="$(reloads "$CPOD" "$s0")"; mem="$(mem_mib "$CPOD")"
