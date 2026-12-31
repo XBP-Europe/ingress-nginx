@@ -31,7 +31,7 @@
 #                                               the Ingresses, pods and events, and the checks' request lists.
 #                                               Synthetic inputs only: no Secrets and no kubeconfig.
 #
-# Needs docker, kind (smoke/bin/kind, from fetch-tools.sh, or KIND=…), kubectl, helm, openssl, curl, python3.
+# Needs docker, kind (smoke/bin/kind, from fetch-tools.sh, or KIND=…), kubectl (for the cluster itself its node image's), helm, openssl, curl, python3.
 #
 # Config snapshot (as the template snapshot tests of F5's NIC): the nginx.conf the controller generates
 # for these inputs, normalized (machine-specific lines), must equal smoke/snapshots/nginx.conf — so a new
@@ -99,7 +99,20 @@ if [ -n "$CERTGEN_DIGEST" ] && ! docker image inspect --format '{{range .RepoDig
   echo "$CERTGEN is not $CERTGEN_DIGEST (the digest the chart's values pin)" >&2; exit 1
 fi
 
-k() { kubectl --kubeconfig "$KCFG" "$@"; }
+KUBECTL=kubectl   # until the cluster is up; then the node's own kubectl, of the cluster's version (below)
+k() { "$KUBECTL" --kubeconfig "$KCFG" "$@"; }
+# A file of the controller pod, whole: a kubectl exec stream can lose its tail when the remote process exits, so
+# the content is checked against the pod's own sha256 (3 tries: a reload may also rewrite the file in between).
+podfile() { # POD PATH -> the file on stdout, or nothing and an error
+  local want
+  for _ in 1 2 3; do
+    want="$(k -n ingress-nginx exec "$1" -c controller -- sha256sum "$2" 2>/dev/null | cut -d' ' -f1)"
+    k -n ingress-nginx exec "$1" -c controller -- cat "$2" > "$WORK/podfile" 2>/dev/null
+    [ -n "$want" ] && [ "$(sha256sum < "$WORK/podfile" | cut -d' ' -f1)" = "$want" ] && { cat "$WORK/podfile"; return 0; }
+    sleep 2
+  done
+  echo "$2 of $1 did not arrive whole in 3 reads (sha256 in the pod: ${want:-none})" >&2; return 1
+}
 
 SNAPSHOT_DIR="$HERE/snapshots"
 # Machine- and run-specific lines of the generated nginx.conf: worker count and limits (CPUs, ulimit of
@@ -152,6 +165,16 @@ if ! "$KIND" get clusters 2>/dev/null | has -x "$CLUSTER"; then
 fi
 "$KIND" export kubeconfig --name "$CLUSTER" --kubeconfig "$KCFG" >/dev/null
 [ "$(kubectl config current-context 2>/dev/null || true)" = "$USER_CTX" ] || { echo "current kubectl context changed!" >&2; exit 1; }
+# kubectl of the cluster's own version, the node image's: one kubectl for every minor of the matrix (1.34 to
+# 1.38) would be outside kubectl's version skew of one minor (kubernetes.io/releases/version-skew-policy)
+if docker cp "$CLUSTER-control-plane:/usr/bin/kubectl" "$WORK/kubectl-node" >/dev/null 2>&1 &&
+   "$WORK/kubectl-node" version --client >/dev/null 2>&1; then
+  KUBECTL="$WORK/kubectl-node"
+else
+  echo "the node image has no usable kubectl: $(command -v kubectl) instead" >&2
+fi
+k version -o json 2>/dev/null | python3 -c 'import json,sys; v=json.load(sys.stdin)
+print("kubectl %s, Kubernetes %s" % (v["clientVersion"]["gitVersion"], v.get("serverVersion", {}).get("gitVersion", "?")))' || true
 docker image inspect "$BACKEND_IMAGE" >/dev/null 2>&1 || docker pull -q "$BACKEND_IMAGE" >/dev/null
 "$HERE/kind-load.sh" "$KIND" "$CLUSTER" "$BACKEND_IMAGE" >/dev/null || { echo "cannot load $BACKEND_IMAGE" >&2; exit 1; }
 
@@ -315,7 +338,7 @@ print(new[0] if new and not old else "")' "$IMAGE"; }
   hdr() { curl -sk -D - -o /dev/null --max-time 10 $S "$@" 2>/dev/null | tr -d '\r'; }
 
   # Config snapshot, taken before the checks below change annotations.
-  k -n ingress-nginx exec "$CPOD" -c controller -- cat /etc/nginx/nginx.conf 2>/dev/null | normalize_conf > "$WORK/nginx-$tag.conf"
+  podfile "$CPOD" /etc/nginx/nginx.conf | normalize_conf > "$WORK/nginx-$tag.conf"
   if [ ! -s "$WORK/nginx-$tag.conf" ]; then check "generated nginx.conf = snapshot" "" "could not read nginx.conf"
   elif [ "${UPDATE_SNAPSHOT:-0}" = 1 ]; then
     mkdir -p "$SNAPSHOT_DIR"; cp "$WORK/nginx-$tag.conf" "$SNAPSHOT_DIR/nginx.conf"
@@ -1021,7 +1044,7 @@ EOF
                   [ "$(curl -sk -o /dev/null --max-time 3 $S -w '%{http_code}' https://$HOST:$PF_HTTPS/admin/)" = 200 ]; }
     ready() { [ "$(k -n ingress-nginx get pod "$1" -o jsonpath='{.status.containerStatuses[0].ready}' 2>/dev/null)" = true ]; }
     restarts() { k -n ingress-nginx get pod "$CPOD" -o jsonpath='{.status.containerStatuses[0].restartCount}' 2>/dev/null; }
-    conf() { k -n ingress-nginx exec "$CPOD" -c controller -- cat /etc/nginx/nginx.conf 2>/dev/null | normalize_conf; }
+    conf() { podfile "$CPOD" /etc/nginx/nginx.conf 2>/dev/null | normalize_conf; }
     back() { # max seconds -> w: seconds until a ready controller pod serves app and app-admin, or "timeout"
       # (no $(...): CPOD and the port-forward's PF must reach the caller)
       local t0; t0=$(date +%s); w="timeout"
