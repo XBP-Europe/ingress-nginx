@@ -247,8 +247,11 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$FROM" = upstream ]; then
-            export FROM_CHART=https://kubernetes.github.io/ingress-nginx; from=4.15.1
-            echo "from the last chart of kubernetes/ingress-nginx, $from"
+            # prepared as distribution/chart/README.md says: upstream's preStop shuts nginx down at once, so its pods
+            # refuse connections while they leave (7 of 1376 WebSocket connects without the preparation)
+            export FROM_CHART=https://kubernetes.github.io/ingress-nginx FROM_VALUES=distribution/smoke/upgrade/upstream-prepared.yaml
+            from=4.15.1
+            echo "from the last chart of kubernetes/ingress-nginx, $from, with our preStop pause"
           else
             from="$(distribution/smoke/bin/helm show chart oci://ghcr.io/xbp-europe/charts/ingress-nginx | sed -n 's/^version: //p')"
             echo "from the latest published chart $from"

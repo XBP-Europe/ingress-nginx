@@ -17,7 +17,7 @@ libmodsecurity and OWASP CRS releases, and fixes from running it in production.
 
 - **A drop-in replacement for the retired controller:** the chart keeps the upstream chart's name, value
   structure and resource names, so an existing installation keeps its values file and upgrades in place
-  ([`distribution/chart/`](distribution/chart/README.md)). Images for linux/amd64 and linux/arm64, both built
+  ([`distribution/chart/`](distribution/chart/README.md), with how to switch from the upstream chart). Images for linux/amd64 and linux/arm64, both built
   and checked on native runners.
 - **Current components, security fixes as they come out:** nginx 1.31.11 (mainline) with OpenResty's Lua
   modules and nginx patch set, libmodsecurity 3.0.19 with ModSecurity-nginx 1.0.6, OWASP CRS 4.32.0, Go 1.27.5
@@ -34,8 +34,9 @@ libmodsecurity and OWASP CRS releases, and fixes from running it in production.
   sanitizers, OWASP CRS's regression suite of 5,529 tests ([`distribution/crs-tests/`](distribution/crs-tests/)),
   and Go fuzzing of the annotation validators.
 - **Tested as it is deployed:** the full e2e suite, a smoke test in kind on Kubernetes 1.34 to 1.37, Helm
-  upgrades from the previous release and from the last kubernetes/ingress-nginx chart (4.15.1) under HTTP/1.1,
-  HTTP/2 and WebSocket traffic in which no request may fail
+  upgrades from the previous release and from the last kubernetes/ingress-nginx chart (4.15.1, prepared as
+  [the chart's notes](distribution/chart/README.md#switching-from-the-kubernetesingress-nginx-chart) say) under
+  HTTP/1.1, HTTP/2 and WebSocket traffic in which no request may fail
   ([`upgrade-under-traffic.sh`](distribution/smoke/upgrade-under-traffic.sh)), the chart installed from the
   release's own digests, and a weekly performance comparison with the latest release
   ([`distribution/perf/`](distribution/perf/)).
