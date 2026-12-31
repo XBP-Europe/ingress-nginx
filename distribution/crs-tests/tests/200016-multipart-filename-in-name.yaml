@@ -1,0 +1,56 @@
+---
+# Rule 200016 of the image's modsecurity.conf (libmodsecurity 3.0.19's recommended file), run with CRS's suite by
+# run-crs-tests.sh: a filename parameter inside a quoted part name (name="a; filename=x.txt") is matched, an
+# ordinary name with a filename is not. Pinned because 3.0.19 added the rule and blocking hosts deny with it.
+meta:
+  author: "XBP Europe"
+  description: "Multipart: filename parameter inside a quoted part name (rule 200016)"
+rule_id: 200016
+tests:
+  - test_id: 9001
+    desc: "filename= inside the quoted part name"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: "localhost"
+            User-Agent: "OWASP CRS test agent"
+            Content-Type: multipart/form-data; boundary=boundary
+            Accept: "*/*"
+          method: POST
+          port: 80
+          uri: "/post"
+          version: "HTTP/1.1"
+          data: |
+            --boundary
+            Content-Disposition: form-data; name="a; filename=x.txt"
+
+            v
+            --boundary--
+        output:
+          log:
+            expect_ids: [200016]
+  - test_id: 9002
+    desc: "an ordinary part name and filename"
+    stages:
+      - input:
+          dest_addr: 127.0.0.1
+          headers:
+            Host: "localhost"
+            User-Agent: "OWASP CRS test agent"
+            Content-Type: multipart/form-data; boundary=boundary
+            Accept: "*/*"
+          method: POST
+          port: 80
+          uri: "/post"
+          version: "HTTP/1.1"
+          data: |
+            --boundary
+            Content-Disposition: form-data; name="a"; filename="x.txt"
+            Content-Type: text/plain
+
+            v
+            --boundary--
+        output:
+          log:
+            no_expect_ids: [200016]
