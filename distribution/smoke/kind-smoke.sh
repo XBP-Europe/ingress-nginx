@@ -100,6 +100,10 @@ if [ -n "$CERTGEN_DIGEST" ] && ! docker image inspect --format '{{range .RepoDig
 fi
 
 k() { kubectl --kubeconfig "$KCFG" "$@"; }
+# Stops a port-forward started as `k … port-forward … & PF=$!`: $! is the subshell that runs the function k, and
+# killing only that leaves kubectl running with the port, so the next port-forward fails ("address already in
+# use") and requests keep reaching the pod the old one forwards to (startup-scale's first CI run, 2026-12-31).
+pf_stop() { [ -n "${1:-}" ] || return 0; pkill -P "$1" 2>/dev/null || true; kill "$1" 2>/dev/null || true; wait "$1" 2>/dev/null || true; }
 
 SNAPSHOT_DIR="$HERE/snapshots"
 # Machine- and run-specific lines of the generated nginx.conf: worker count and limits (CPUs, ulimit of
@@ -1016,7 +1020,7 @@ EOF
     # process for nginx.pid) and the liveness probe restarts the container (~1 min); the workers outlive
     # the master meanwhile. A change after the restart must go live with a confirmed reload (patch 0004
     # signals the master from nginx.pid, so a new master must be found).
-    pf_pod() { kill $PF 2>/dev/null; wait $PF 2>/dev/null; k -n ingress-nginx port-forward "pod/$CPOD" $PF_HTTPS:443 $PF_HTTP:80 >/dev/null 2>&1 & PF=$!; sleep 1; }
+    pf_pod() { pf_stop "$PF"; k -n ingress-nginx port-forward "pod/$CPOD" $PF_HTTPS:443 $PF_HTTP:80 >/dev/null 2>&1 & PF=$!; sleep 1; }
     routes_ok() { [ "$(curl -sk -o /dev/null --max-time 3 $S -w '%{http_code}' https://$HOST:$PF_HTTPS/portal/login.do)" = 200 ] &&
                   [ "$(curl -sk -o /dev/null --max-time 3 $S -w '%{http_code}' https://$HOST:$PF_HTTPS/admin/)" = 200 ]; }
     ready() { [ "$(k -n ingress-nginx get pod "$1" -o jsonpath='{.status.containerStatuses[0].ready}' 2>/dev/null)" = true ]; }
@@ -1028,7 +1032,8 @@ EOF
       while [ $(( $(date +%s) - t0 )) -lt "$1" ]; do
         CPOD="$(pick_pod)"
         if [ -n "$CPOD" ] && ready "$CPOD"; then
-          pf_pod; for _ in 1 2 3 4 5; do routes_ok && { w=$(( $(date +%s) - t0 )); return; }; sleep 1; done
+          # kill -0: the answer came through the port-forward to this pod, not one left from before
+          pf_pod; for _ in 1 2 3 4 5; do routes_ok && kill -0 "$PF" 2>/dev/null && { w=$(( $(date +%s) - t0 )); return; }; sleep 1; done
         fi
         sleep 3
       done; }
@@ -1088,7 +1093,7 @@ PYR
       confdiff "$after"
     fi
   fi
-  kill $PF 2>/dev/null; wait $PF 2>/dev/null
+  pf_stop "$PF"
   if [ "$fail" != 0 ] && [ -n "${DIAG_DIR:-}" ]; then
     D="$DIAG_DIR/$tag"; mkdir -p "$D"
     keep_logs end
