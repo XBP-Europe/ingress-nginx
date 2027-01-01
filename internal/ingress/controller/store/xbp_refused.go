@@ -22,6 +22,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/klog/v2"
+
+	"k8s.io/ingress-nginx/internal/k8s"
 )
 
 // refuseIngress leaves a version of an Ingress out that would make nginx refuse every configuration: the last
@@ -46,18 +48,44 @@ func (s *k8sStore) acceptedIngress(ing *networkingv1.Ingress, key string) {
 	s.refused.Delete(key)
 }
 
+// deleteIngress forgets an Ingress.
+func (s *k8sStore) deleteIngress(ing *networkingv1.Ingress) error {
+	s.syncIngressMu.Lock()
+	defer s.syncIngressMu.Unlock()
+	if err := s.listers.IngressWithAnnotation.Delete(ing); err != nil {
+		return err
+	}
+	key := k8s.MetaNamespaceKey(ing)
+	s.secretIngressMap.Delete(key)
+	s.refused.Delete(key)
+	return nil
+}
+
 // syncRefusedIngresses parses the current version of every refused Ingress again after a change of the ConfigMap,
 // which can make it valid (xbp patch 0022). Parsing what is in use (getIngress) does not reach it: that is the
-// last valid version, or nothing if none was ever accepted.
+// last valid version, or nothing if none was ever accepted. It does what the handler of Ingress events does: the
+// current version may be one that handler left out (its namespace, class or deep inspection), and the Secrets of
+// an Ingress that was not in use have not been loaded.
 func (s *k8sStore) syncRefusedIngresses() {
+	s.syncIngressMu.Lock()
+	defer s.syncIngressMu.Unlock()
 	s.refused.Range(func(k, _ any) bool {
-		if key, ok := k.(string); ok {
-			ing, err := s.listers.Ingress.ByKey(key)
-			if err != nil {
-				s.refused.Delete(key)
-				return true
-			}
-			s.syncIngress(ing)
+		key, ok := k.(string)
+		if !ok {
+			return true
+		}
+		ing, err := s.listers.Ingress.ByKey(key)
+		if err != nil {
+			s.refused.Delete(key)
+			return true
+		}
+		if !s.handled(ing) {
+			return true
+		}
+		s.syncIngressLocked(ing)
+		if _, refused := s.refused.Load(key); !refused {
+			s.updateSecretIngressMap(ing)
+			s.syncSecrets(ing)
 		}
 		return true
 	})

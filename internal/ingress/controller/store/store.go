@@ -262,6 +262,13 @@ type k8sStore struct {
 
 	// refused holds the keys of the Ingresses whose current version is left out (xbp patch 0022)
 	refused sync.Map
+
+	// syncIngressMu makes reading the current version of an Ingress and storing its parsed form one step for the
+	// event handlers of Ingresses, Secrets and ConfigMaps, which run in parallel (xbp patch 0022)
+	syncIngressMu sync.Mutex
+
+	// handled says whether the handler of Ingress events would take ing (xbp patch 0022)
+	handled func(ing *networkingv1.Ingress) bool
 }
 
 // New creates a new object store to be used in the ingress controller.
@@ -401,6 +408,22 @@ func New(
 		return namespaceSelector.Matches(labels.Set(ns.Labels))
 	}
 
+	store.handled = func(ing *networkingv1.Ingress) bool {
+		if !watchedNamespace(ing.Namespace) {
+			return false
+		}
+		if _, err := store.GetIngressClass(ing, icConfig); err != nil {
+			return false
+		}
+		if deepInspector {
+			if err := inspector.DeepInspect(ing); err != nil {
+				klog.ErrorS(err, "received invalid ingress", "ingress", klog.KObj(ing))
+				return false
+			}
+		}
+		return !hasCatchAllIngressRule(ing.Spec) || !disableCatchAll
+	}
+
 	ingDeleteHandler := func(obj interface{}) {
 		ing, ok := toIngress(obj)
 		if !ok {
@@ -432,14 +455,10 @@ func New(
 			return
 		}
 
-		if err := store.listers.IngressWithAnnotation.Delete(ing); err != nil {
+		if err := store.deleteIngress(ing); err != nil {
 			klog.ErrorS(err, "Error while deleting ingress from store", "ingress", klog.KObj(ing))
 			return
 		}
-
-		key := k8s.MetaNamespaceKey(ing)
-		store.secretIngressMap.Delete(key)
-		store.refused.Delete(key)
 
 		updateCh.In() <- Event{
 			Type: DeleteEvent,
@@ -954,6 +973,12 @@ func checkBadAnnotationValue(annotationMap map[string]string, badwords string) e
 // syncIngress parses ingress annotations converting the value of the
 // annotation to a go struct
 func (s *k8sStore) syncIngress(ing *networkingv1.Ingress) {
+	s.syncIngressMu.Lock()
+	defer s.syncIngressMu.Unlock()
+	s.syncIngressLocked(ing)
+}
+
+func (s *k8sStore) syncIngressLocked(ing *networkingv1.Ingress) {
 	key := k8s.MetaNamespaceKey(ing)
 	klog.V(3).Infof("updating annotations information for ingress %v", key)
 
