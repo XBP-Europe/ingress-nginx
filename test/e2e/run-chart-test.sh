@@ -51,7 +51,7 @@ export ARCH=${ARCH:-amd64}
 export REGISTRY=ingress-controller
 
 BASEDIR=$(dirname "$0")
-NGINX_BASE_IMAGE=$(cat $BASEDIR/../../NGINX_BASE)
+NGINX_BASE_IMAGE=${NGINX_BASE_IMAGE:-${BASE_IMAGE:-$(cat "$BASEDIR"/../../NGINX_BASE)}}
 
 echo "Running e2e with nginx base image ${NGINX_BASE_IMAGE}"
 
@@ -81,7 +81,7 @@ if [ "${SKIP_IMAGE_CREATION:-false}" = "false" ]; then
     go install github.com/onsi/ginkgo/v2/ginkgo@v2.28.1
   fi
   echo "[dev-env] building image"
-  make -C ${DIR}/../../ clean-image build image
+  make BASE_IMAGE="${NGINX_BASE_IMAGE}" -C ${DIR}/../../ clean-image build image
 fi
 
 

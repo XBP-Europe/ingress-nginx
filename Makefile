@@ -60,15 +60,32 @@ endif
 
 REGISTRY ?= us-central1-docker.pkg.dev/k8s-staging-images/ingress-nginx
 
-BASE_IMAGE ?= $(shell cat NGINX_BASE)
+# NGINX_BASE is upstream's last nginx base image, without this distribution's nginx version and security fixes: as a
+# mere default it does not build a controller image (check-base-image). Not exported, or a make called by a recipe
+# (dev-env) would take it for a base the caller chose.
+ifeq ($(origin BASE_IMAGE),undefined)
+BASE_IMAGE := $(shell cat NGINX_BASE)
+BASE_IMAGE_DEFAULTED := yes
+unexport BASE_IMAGE BASE_IMAGE_DEFAULTED
+endif
 
 GOARCH=$(ARCH)
 
 help:  ## Display this help
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z0-9_-]+:.*?##/ { printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
 
+.PHONY: check-base-image
+check-base-image:
+ifeq ($(BASE_IMAGE_DEFAULTED),yes)
+	@echo "error: no BASE_IMAGE given. The default in NGINX_BASE is upstream's last base image: a controller built on it" >&2
+	echo "has none of this distribution's nginx security fixes. Either" >&2
+	echo "  build base and controller:     distribution/build-ingress-nginx.sh" >&2
+	echo "  or name the base to build on:  make BASE_IMAGE=<image> $(or $(MAKECMDGOALS),image)" >&2
+	exit 1
+endif
+
 .PHONY: image
-image: clean-image ## Build image for a particular arch.
+image: check-base-image clean-image ## Build image for a particular arch.
 	echo "Building docker image ($(ARCH))..."
 	docker build \
 		${PLATFORM_FLAG} ${PLATFORM} \
@@ -85,7 +102,7 @@ gosec:
 	docker run --rm -it -w /source/ -v "$(pwd)"/:/source securego/gosec:2.11.0 -exclude=G109,G601,G104,G204,G304,G306,G307 -tests=false -exclude-dir=test -exclude-dir=images/  -exclude-dir=docs/ /source/...
 
 .PHONY: image-chroot
-image-chroot: clean-chroot-image ## Build image for a particular arch.
+image-chroot: check-base-image clean-chroot-image ## Build image for a particular arch.
 	echo "Building docker image ($(ARCH))..."
 	docker build \
 		--no-cache \
@@ -250,7 +267,7 @@ PLATFORMS ?= amd64 arm arm64
 BUILDX_PLATFORMS ?= linux/amd64,linux/arm,linux/arm64
 
 .PHONY: release # Build a multi-arch docker image
-release: builder clean
+release: check-base-image builder clean
 	echo "Building binaries..."
 	$(foreach PLATFORM,$(PLATFORMS), echo -n "$(PLATFORM)..."; ARCH=$(PLATFORM) make build;)
 
