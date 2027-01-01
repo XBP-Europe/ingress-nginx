@@ -744,6 +744,8 @@ To configure this setting globally, set `proxy-buffers-number` in [NGINX ConfigM
 nginx.ingress.kubernetes.io/proxy-buffers-number: "4"
 ```
 
+NGINX needs at least 2 buffers, and with 2 a `proxy-busy-buffers-size` of one buffer. Values of `proxy-buffers-number`, `proxy-buffer-size`, `proxy-busy-buffers-size` and `proxy-max-temp-file-size` that NGINX would refuse together, with the ConfigMap's values for those not set, are refused by the admission webhook.
+
 ### Proxy buffer size
 
 Sets the size of the buffer [`proxy_buffer_size`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffer_size) used for reading the first part of the response received from the proxied server.
@@ -758,17 +760,18 @@ nginx.ingress.kubernetes.io/proxy-buffer-size: "8k"
 
 [Limits the total size of buffers that can be busy](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_busy_buffers_size) sending a response to the client while the response is not yet fully read.
 By default, size is limited by the size of two buffers set by the `proxy_buffer_size` and `proxy_buffers` directives.
+It must be at least one buffer and at most all buffers but one: with the default 4 buffers of 4k, from 4k to 12k.
 
 To configure this setting globally, set `proxy-busy-buffers-size` in the [ConfigMap](./configmap.md#proxy-busy-buffers-size). To use custom values in an Ingress rule, define this annotation:
 ```yaml
-nginx.ingress.kubernetes.io/proxy-busy-buffers-size: "16k"
+nginx.ingress.kubernetes.io/proxy-busy-buffers-size: "12k"
 ```
 
 ### Proxy max temp file size
 
 When [`buffering`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffering) of responses from the proxied server is enabled, and the whole response does not fit into the buffers set by the [`proxy_buffer_size`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffer_size) and [`proxy_buffers`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffers) directives, a part of the response can be saved to a temporary file. This directive sets the maximum `size` of the temporary file setting the [`proxy_max_temp_file_size`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_max_temp_file_size). The size of data written to the temporary file at a time is set by the [`proxy_temp_file_write_size`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_temp_file_write_size) directive.
 
-The zero value disables buffering of responses to temporary files.
+The zero value disables buffering of responses to temporary files. Any other value must be at least `proxy-buffer-size`, in bytes or with `k` or `m`.
 
 To use custom values in an Ingress rule, define this annotation:
 ```yaml

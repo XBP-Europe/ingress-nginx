@@ -467,6 +467,7 @@ func ReadConfig(src map[string]string) config.Configuration {
 		klog.Warningf("unexpected error merging defaults: %v", err)
 	}
 	to.SSLECDHCurve = sanitizeECDHCurve(to.SSLECDHCurve)
+	to.IgnoredSettings = sanitizeProxyBuffers(&to)
 
 	hash, err := hashstructure.Hash(to, hashstructure.FormatV1, &hashstructure.HashOptions{
 		TagName: "json",
