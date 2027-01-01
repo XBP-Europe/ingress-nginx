@@ -1,0 +1,32 @@
+gRPC and HTTP/2 upstreams: count PING and SETTINGS frames per attempt.
+
+nginx commit 975050798c058715a41f3693eeaf8feb7dbfafa9 (after 1.31.11, from freenginx 47ecba793b8d),
+unchanged. nginx refuses a backend that sends more than 1,000 PING or SETTINGS frames it has to allocate
+an answer for ("upstream sent too many ping frames"). The count ran over all attempts of a request, so
+after one misbehaving backend proxy_next_upstream/grpc_next_upstream could fail on a healthy one. Now each
+attempt starts at zero. Drop this patch with the first nginx release that has the commit.
+
+diff --git a/src/http/modules/ngx_http_grpc_module.c b/src/http/modules/ngx_http_grpc_module.c
+--- a/src/http/modules/ngx_http_grpc_module.c
++++ b/src/http/modules/ngx_http_grpc_module.c
+@@ -1343,6 +1343,8 @@ ngx_http_grpc_reinit_request(ngx_http_request_t *r)
+     ctx->in = NULL;
+     ctx->busy = NULL;
+     ctx->out = NULL;
++    ctx->pings = 0;
++    ctx->settings = 0;
+ 
+     return NGX_OK;
+ }
+diff --git a/src/http/modules/ngx_http_proxy_v2_module.c b/src/http/modules/ngx_http_proxy_v2_module.c
+--- a/src/http/modules/ngx_http_proxy_v2_module.c
++++ b/src/http/modules/ngx_http_proxy_v2_module.c
+@@ -1056,6 +1056,8 @@ ngx_http_proxy_v2_reinit_request(ngx_http_request_t *r)
+     ctx->in = NULL;
+     ctx->busy = NULL;
+     ctx->out = NULL;
++    ctx->pings = 0;
++    ctx->settings = 0;
+ 
+     return NGX_OK;
+ }
