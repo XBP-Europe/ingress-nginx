@@ -124,6 +124,10 @@ and how the change was tested.
   (`images/nginx/rootfs/build.sh`), with OpenResty's companion core patch as patch 42:
   `upstream_keepalive_opt_out` (a Lua balancer keeps its own keepalive settings rather than nginx's default pool,
   which nginx 1.29.7 introduced; an explicit `keepalive`, which ingress-nginx always sets, is unchanged).
+- One nginx fix not yet merged by nginx, as patch 43: `http2_upstream_goaway_retry` (nginx PR #1724 for nginx
+  issue #1431). With `proxy-http-version: "2"`, a request that raced a backend's GOAWAY (a pod stopping, an idle
+  connection closed) was answered 502; the backend never processed it, and it is now retried, a POST included,
+  without marking the backend failed. Dropped once nginx merges a fix.
 - libmodsecurity 3.0.19 with ModSecurity-nginx 1.0.6, and OWASP CRS 4.32.0. Rule 200009 of `modsecurity.conf` (ours, and libmodsecurity's own since 3.0.19)
   answers a raw `#` in the request target with 400 wherever ModSecurity runs with `SecRuleEngine On`, also
   without CRS.

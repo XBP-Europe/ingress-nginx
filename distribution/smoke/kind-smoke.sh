@@ -1009,6 +1009,46 @@ EOF
     until_proto /portal/login.do HTTP/1.1 >/dev/null
     ingress_yaml app | k apply -f - >/dev/null
   fi
+  # Backend scale-down over HTTP/2 (nginx/nginx#1431): a stopping backend pod closes its idle HTTP/2 connections
+  # with GOAWAY, and a request nginx sent on one of them at that moment, which the backend never processed, was
+  # answered 502 ("upstream sent goaway with error 0") instead of being retried. nginx patch 43 (nginx PR #1724)
+  # retries it: counted from release 26 on, INFO for older releases. app (proxy-http-version "2" in the inputs)
+  # scales from 2 pods to 1 five times while two GET and two POST loops run; any other failed request counts too.
+  # Shown, not counted: 502s for a late frame of the previous stream ("frame for unknown stream", nginx PR #2093,
+  # not carried). The controller's log is read from the node: at this rate kubectl logs loses the rotated part.
+  if [ "$(python3 -c "import json;print(json.load(open('$WORK/ing-app.json'))['annotations'].get('nginx.ingress.kubernetes.io/proxy-http-version',''))")" = 2 ]; then
+    for _ in $(seq 1 24); do   # the restored app Ingress (H2C=1) live first: no sync for 20 s
+      grep -aq 'Configuration changes detected' <<<"$(k -n ingress-nginx logs "$CPOD" --since=20s 2>/dev/null)" || break; sleep 10
+    done
+    nodelog() { docker exec "$CLUSTER-control-plane" sh -c "for f in \$(ls -tr /var/log/pods/ingress-nginx_${CPOD}_*/controller/* 2>/dev/null); do zcat -f \"\$f\"; done"; }
+    sd_g0="$(nodelog | grep -ac 'upstream sent goaway')"; sd_u0="$(nodelog | grep -ac 'frame for unknown stream')"
+    rm -f "$WORK/sd-stop"; : > "$WORK/sd-codes"
+    sdload() { while [ ! -e "$WORK/sd-stop" ]; do
+        curl -sk -o /dev/null --max-time 8 $S "$@" -w '%{http_code}\n' "https://$HOST:$PF_HTTPS/portal/login.do" >> "$WORK/sd-codes"
+      done; }
+    sdload & sd1=$!; sdload & sd2=$!; sdload -X POST --data a=b & sd3=$!; sdload -X POST --data a=b & sd4=$!
+    for _ in 1 2 3 4 5; do
+      k -n demo scale deploy/app --replicas=2 >/dev/null; k -n demo rollout status deploy/app --timeout=120s >/dev/null 2>&1; sleep 5
+      k -n demo scale deploy/app --replicas=1 >/dev/null
+      for _ in $(seq 1 30); do [ "$(k -n demo get pods -l app=app --no-headers 2>/dev/null | wc -l)" = 1 ] && break; sleep 1; done
+      sleep 2
+    done
+    touch "$WORK/sd-stop"; wait "$sd1" "$sd2" "$sd3" "$sd4" 2>/dev/null
+    sd_n="$(wc -l < "$WORK/sd-codes")"; sd_bad="$(grep -vcx 200 "$WORK/sd-codes")"; sd_502="$(grep -cx 502 "$WORK/sd-codes")"
+    sd_codes="$(grep -vx 200 "$WORK/sd-codes" | sort | uniq -c | awk '{printf "%s%s×%s", (NR>1?", ":""), $1, $2}')"
+    sd_g=$(( $(nodelog | grep -ac 'upstream sent goaway') - sd_g0 )); sd_u=$(( $(nodelog | grep -ac 'frame for unknown stream') - sd_u0 ))
+    sd_ga=$(( sd_g < sd_502 ? sd_g : sd_502 )); sd_ua=$(( sd_u < sd_502 - sd_ga ? sd_u : sd_502 - sd_ga ))
+    sd_other=$(( sd_bad - sd_ga - sd_ua ))   # failed requests neither log line explains
+    sd_detail="$sd_n requests, not 200: $sd_bad${sd_codes:+ ($sd_codes)}; 'upstream sent goaway' $sd_g, 'frame for unknown stream' $sd_u"
+    sd_rel="$(sed -n 's/.*-xbp\.\([0-9][0-9]*\)$/\1/p' <<<"$tag")"
+    if [ -n "$sd_rel" ] && [ "$sd_rel" -le 25 ]; then
+      printf '  INFO  %-44s %s\n' "backend scale-down over HTTP/2, known bad" "$sd_detail (release $sd_rel has no nginx patch 43)"
+    else
+      check "backend scale-down over HTTP/2: GOAWAY" "$([ "$sd_n" -gt 0 ] && [ "$sd_ga" = 0 ] && [ "$sd_other" = 0 ] && echo ok)" "$sd_detail"
+    fi
+    [ "$sd_u" = 0 ] || printf '  INFO  %-44s %s\n' "backend scale-down over HTTP/2: late frames" \
+      "$sd_u request(s) 502 'frame for unknown stream' (nginx PR #2093, not carried)"
+  fi
   if [ "${RECOVERY:-1}" != 0 ]; then
     # Recovery (as NGINX Gateway Fabric's graceful_recovery_test): traffic and the same configuration must
     # come back after nginx's master dies, after the controller pod is deleted and (RECOVERY=all) after the
