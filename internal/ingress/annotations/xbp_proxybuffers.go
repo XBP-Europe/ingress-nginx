@@ -29,7 +29,9 @@ import (
 
 // CheckProxyBuffers returns an error if nginx would refuse the locations of ing for their proxy buffers. Only an
 // Ingress that sets one of the annotations is checked: the ConfigMap's own values are (ReadConfig). Not checked:
-// a canary Ingress, whose proxy settings are not used (the main Ingress's are), and a value a snippet may set.
+// a canary Ingress, whose proxy settings are normally not used (the main Ingress's are; they are for a path of its
+// own on a Service that an older Ingress uses as well, and nginx then refuses them as before), and a value that a
+// snippet of this Ingress or the ConfigMap may set (not seen: the server-snippet of another Ingress of the host).
 // allowSnippets is allow-snippet-annotations, configMapSnippets the ConfigMap's snippets of the http block,
 // the servers and the locations.
 func CheckProxyBuffers(ing *Ingress, allowSnippets bool, configMapSnippets ...string) error {

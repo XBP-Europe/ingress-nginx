@@ -33,6 +33,7 @@ func newRefusedStore() (*k8sStore, *record.FakeRecorder) {
 	s := newStore()
 	rec := record.NewFakeRecorder(10)
 	s.recorder = rec
+	s.handled = func(*networking.Ingress) bool { return true }
 	s.annotations = annotations.NewAnnotationExtractor(s)
 	s.setConfig(&corev1.ConfigMap{})
 	return s, rec
