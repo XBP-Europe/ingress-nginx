@@ -197,8 +197,9 @@ func (n *NGINXController) reportOnConfigMap(cfg []byte, testOutput string, r *re
 	if m == nil {
 		return
 	}
-	// an error without a place (a hash table too small), or in an included file, which the message names
-	what := fmt.Sprintf("%v. Probably a setting or snippet of this ConfigMap", strings.TrimSpace(m[1]))
+	// an error without a place (a hash table too small, a cipher list OpenSSL refuses), or in an included file, which
+	// the message names
+	what := fmt.Sprintf("%v. NGINX names no line of nginx.conf: a setting or snippet of this ConfigMap, or an annotation of an Ingress (ssl-ciphers, for example)", strings.TrimSpace(m[1]))
 	if located {
 		where := outsideServers(cfg, r.line)
 		if strings.HasPrefix(r.message, "unexpected ") { // "}", end of file: nginx notices it far behind its cause
