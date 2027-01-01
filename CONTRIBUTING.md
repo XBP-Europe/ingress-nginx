@@ -26,7 +26,12 @@ name the commit's author (name and email). A check on every pull request enforce
 - Every commit that changes behaviour gets an upgrade decision (see "Upgrade notes" below). Name the CVE
   or GHSA ids a fix addresses in the message: the notes list them under "Security fixes". The ids it fixes go
   into an `Xbp-Fixes:` trailer as well: the release's OpenVEX document says "fixed" for those only (an id the
-  message only cites, such as another project's CVE of the same kind, is not a fix of ours).
+  message only cites, such as another project's CVE of the same kind, is not a fix of ours). If a test shows
+  whether the vulnerability could be used against the controller, by default or only with a setting, say so with a
+  line in `distribution/release/exposure`; without one the notes say "unknown, not tested by us".
+- An update of libmodsecurity, OWASP CRS or nginx decides on each of that component's lines in
+  `distribution/release/known-issues`, which the release notes list: fixed (drop it) or still there (the new
+  version). `distribution/release/test-changes.sh` fails until then.
 - Fill in the pull request template.
 - Workflow runs of first-time contributors start after a maintainer approves them.
 
