@@ -358,11 +358,13 @@ cmake -B build -G Ninja -Wno-dev \
 # Git tuning
 git config --global --add core.compression -1
 
-# Get Brotli source and deps
+# Get Brotli source and deps. The submodule gives the headers only: the modules link libbrotlienc and
+# libbrotlicommon dynamically (ngx_brotli's filter/config), and that is Alpine's brotli-libs, here by way of
+# curl-dev, in the image by way of libcurl. An OS refresh therefore updates the encoder.
 cd "$BUILD_PATH"
 git clone --depth=100 https://github.com/google/ngx_brotli.git
 cd ngx_brotli
-git reset --hard a71f9312c2deb28875acc7bacfdd5695a111aa53
+git reset --hard 53e0fb55f250f48fe80c0ddbf6c0f7103cdbaae1
 git submodule init
 git submodule update
 
