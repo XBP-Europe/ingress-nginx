@@ -1,0 +1,53 @@
+SSL shutdown: keep a connection that waits in it reusable.
+
+nginx commit bf52e2adfa3120b2fcc7dea2fdddd851103249f1 (2026-12-28, after 1.31.11), unchanged. When
+worker_connections run short, nginx closes reusable (idle) connections, the oldest first. A TLS connection
+whose close_notify could not be sent (the client does not read) stayed in its place in that queue, so it
+was picked again each time, nothing behind it was freed and new connections were refused
+("worker_connections are not enough"). Now it goes back to the other end of the queue, and when it is
+picked again its shutdown is cut short. Since nginx 1.19.2. Drop this patch with the first nginx release
+that has the commit.
+
+diff --git a/src/event/ngx_event_openssl.c b/src/event/ngx_event_openssl.c
+--- a/src/event/ngx_event_openssl.c
++++ b/src/event/ngx_event_openssl.c
+@@ -4045,6 +4045,11 @@ ngx_ssl_shutdown_handler(ngx_event_t *ev)
+         c->timedout = 1;
+     }
+ 
++    if (c->close && !ngx_exiting) {
++        c->ssl->no_wait_shutdown = 1;
++        c->ssl->no_send_shutdown = 1;
++    }
++
+     ngx_log_debug0(NGX_LOG_DEBUG_EVENT, ev->log, 0, "SSL shutdown handler");
+ 
+     if (ngx_ssl_shutdown(c) == NGX_AGAIN) {
+diff --git a/src/http/ngx_http_request.c b/src/http/ngx_http_request.c
+--- a/src/http/ngx_http_request.c
++++ b/src/http/ngx_http_request.c
+@@ -4116,6 +4116,10 @@ ngx_http_close_connection(ngx_connection_t *c)
+     if (c->ssl) {
+         if (ngx_ssl_shutdown(c) == NGX_AGAIN) {
+             c->ssl->handler = ngx_http_close_connection;
++
++            c->close = 0;
++            ngx_reusable_connection(c, 1);
++
+             return;
+         }
+     }
+diff --git a/src/http/v2/ngx_http_v2.c b/src/http/v2/ngx_http_v2.c
+--- a/src/http/v2/ngx_http_v2.c
++++ b/src/http/v2/ngx_http_v2.c
+@@ -732,6 +732,10 @@ ngx_http_v2_lingering_close(ngx_connection_t *c)
+ 
+         if (rc == NGX_AGAIN) {
+             c->ssl->handler = ngx_http_v2_lingering_close;
++
++            c->close = 0;
++            ngx_reusable_connection(c, 1);
++
+             return;
+         }
+     }
