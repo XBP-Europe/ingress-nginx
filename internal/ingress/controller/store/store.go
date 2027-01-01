@@ -259,6 +259,16 @@ type k8sStore struct {
 	defaultSSLCertificate string
 
 	recorder record.EventRecorder
+
+	// refused holds the keys of the Ingresses whose current version is left out (xbp patch 0022)
+	refused sync.Map
+
+	// syncIngressMu makes reading the current version of an Ingress and storing its parsed form one step for the
+	// event handlers of Ingresses, Secrets and ConfigMaps, which run in parallel (xbp patch 0022)
+	syncIngressMu sync.Mutex
+
+	// handled says whether the handler of Ingress events would take ing (xbp patch 0022)
+	handled func(ing *networkingv1.Ingress) bool
 }
 
 // New creates a new object store to be used in the ingress controller.
@@ -398,6 +408,22 @@ func New(
 		return namespaceSelector.Matches(labels.Set(ns.Labels))
 	}
 
+	store.handled = func(ing *networkingv1.Ingress) bool {
+		if !watchedNamespace(ing.Namespace) {
+			return false
+		}
+		if _, err := store.GetIngressClass(ing, icConfig); err != nil {
+			return false
+		}
+		if deepInspector {
+			if err := inspector.DeepInspect(ing); err != nil {
+				klog.ErrorS(err, "received invalid ingress", "ingress", klog.KObj(ing))
+				return false
+			}
+		}
+		return !hasCatchAllIngressRule(ing.Spec) || !disableCatchAll
+	}
+
 	ingDeleteHandler := func(obj interface{}) {
 		ing, ok := toIngress(obj)
 		if !ok {
@@ -429,13 +455,10 @@ func New(
 			return
 		}
 
-		if err := store.listers.IngressWithAnnotation.Delete(ing); err != nil {
+		if err := store.deleteIngress(ing); err != nil {
 			klog.ErrorS(err, "Error while deleting ingress from store", "ingress", klog.KObj(ing))
 			return
 		}
-
-		key := k8s.MetaNamespaceKey(ing)
-		store.secretIngressMap.Delete(key)
 
 		updateCh.In() <- Event{
 			Type: DeleteEvent,
@@ -768,6 +791,11 @@ func New(
 			}
 		}
 
+		// xbp patch 0022: before those in use, so that one which is valid now is in use already
+		if triggerUpdate {
+			store.syncRefusedIngresses()
+		}
+
 		ings := store.listers.IngressWithAnnotation.List()
 		for _, ingKey := range ings {
 			key := k8s.MetaNamespaceKey(ingKey)
@@ -945,6 +973,12 @@ func checkBadAnnotationValue(annotationMap map[string]string, badwords string) e
 // syncIngress parses ingress annotations converting the value of the
 // annotation to a go struct
 func (s *k8sStore) syncIngress(ing *networkingv1.Ingress) {
+	s.syncIngressMu.Lock()
+	defer s.syncIngressMu.Unlock()
+	s.syncIngressLocked(ing)
+}
+
+func (s *k8sStore) syncIngressLocked(ing *networkingv1.Ingress) {
 	key := k8s.MetaNamespaceKey(ing)
 	klog.V(3).Infof("updating annotations information for ingress %v", key)
 
@@ -961,9 +995,7 @@ func (s *k8sStore) syncIngress(ing *networkingv1.Ingress) {
 	// xbp patch 0016: created past the webhook (or before this version), such a path would
 	// make nginx refuse every configuration; keep the Ingress's last valid version, as for the blocklist above.
 	if err := inspector.ValidateRegexPaths(ing); err != nil {
-		klog.Warningf("skipping ingress %s: %s", key, err)
-		s.recorder.Eventf(ing, corev1.EventTypeWarning, "InvalidRegexPath",
-			"%v; the controller keeps this Ingress's last valid version (none after a restart)", err)
+		s.refuseIngress(ing, key, "InvalidRegexPath", err)
 		return
 	}
 
@@ -989,6 +1021,14 @@ func (s *k8sStore) syncIngress(ing *networkingv1.Ingress) {
 		klog.Error(err)
 		return
 	}
+	// xbp patch 0022: the same for proxy buffers nginx would refuse; a change of the ConfigMap's values can make
+	// those of a valid Ingress invalid, too.
+	cfg := s.GetBackendConfiguration()
+	if err := annotations.CheckProxyBuffers(parsed, cfg.AllowSnippetAnnotations, cfg.HTTPSnippet, cfg.ServerSnippet, cfg.LocationSnippet); err != nil {
+		s.refuseIngress(ing, key, "InvalidProxyBuffers", err)
+		return
+	}
+	s.acceptedIngress(ing, key)
 	if parsed.Denied != nil {
 		s.recorder.Eventf(ing, corev1.EventTypeWarning, "AnnotationParsingFailed", "Error parsing annotations: %v", *parsed.Denied)
 	}
@@ -1264,6 +1304,9 @@ func (s *k8sStore) setConfig(cmap *corev1.ConfigMap) {
 	}
 
 	s.backendConfig = ngx_template.ReadConfig(cmap.Data)
+	for _, msg := range s.backendConfig.IgnoredSettings {
+		s.recorder.Event(cmap, corev1.EventTypeWarning, "SettingIgnored", msg)
+	}
 	if s.backendConfig.UseGeoIP2 && !nginx.GeoLite2DBExists() {
 		klog.Warning("The GeoIP2 feature is enabled but the databases are missing. Disabling")
 		s.backendConfig.UseGeoIP2 = false

@@ -89,7 +89,7 @@ Each script's header has its options; results go to the script's `work/` directo
 
 | Script | What | Needs |
 |---|---|---|
-| `smoke/kind-smoke.sh IMAGE` | the chart with this overlay in kind, the synthetic inputs in `smoke/inputs/`; routing, headers, cookies, GeoIP, ModSecurity, client certificates, reloads, a rejected snippet and rejected proxy-buffer annotations, recovery, and the checks of our controller changes; the generated `nginx.conf` must equal `smoke/snapshots/nginx.conf` (`UPDATE_SNAPSHOT=1` after a reviewed change); with `DIAG_DIR`, a failed check keeps its evidence (controller logs, `nginx.conf`, Ingresses, events), which the workflows upload as the artifact `smoke-diag-*` | kind, kubectl, helm (`smoke/fetch-tools.sh DIR` fetches pinned ones) |
+| `smoke/kind-smoke.sh IMAGE` | the chart with this overlay in kind, the synthetic inputs in `smoke/inputs/`; routing, headers, cookies, GeoIP, ModSecurity, client certificates, reloads, a rejected snippet, proxy buffer values nginx would refuse, recovery, and the checks of our controller changes; the generated `nginx.conf` must equal `smoke/snapshots/nginx.conf` (`UPDATE_SNAPSHOT=1` after a reviewed change); with `DIAG_DIR`, a failed check keeps its evidence (controller logs, `nginx.conf`, Ingresses, events), which the workflows upload as the artifact `smoke-diag-*` | kind, kubectl, helm (`smoke/fetch-tools.sh DIR` fetches pinned ones) |
 | `smoke/upgrade-under-traffic.sh FROM_VERSION IMAGE` | a helm upgrade from a published chart (release N-1) to IMAGE with the commit's chart, in kind, two replicas, under HTTP/1.1, h2 and WebSocket traffic: every request must succeed (`suites.yml`, so also the release gate); `UPGRADE_SET='--set controller.updateStrategy.type=Recreate'` is the negative control | Docker, kind, helm, python3 |
 | `smoke/nginx-t-snapshot.sh IMAGE` | `nginx -t` on the snapshot in the image, no cluster (step 6 of the build) | Docker |
 | `smoke/kind-load.sh KIND CLUSTER [--nodes N] IMAGE...` | loads images into a kind cluster for the Docker host's platform only (`docker save --platform`, then `kind load image-archive`), which Docker's containerd image store needs; used by the kind-based scripts above and by e2e and perf | Docker, kind |
@@ -153,13 +153,14 @@ modules come with each new Chainguard release (below), the nginx build's sources
   reason in `/tmp/nginx/xbp-last-failed.conf` and `.txt`, next to the last good one
   (`/tmp/nginx/xbp-last-good.conf`). A `modsecurity-snippet` replaces the base `modsecurity.conf`: include
   it first.
-- **Proxy buffers** have the same effect without any snippet: nginx checks `proxy-buffers-number`,
-  `proxy-buffer-size` and `proxy-busy-buffers-size` together (at least 2 buffers; the busy size, by default twice
-  the buffer size, at least the buffer size and at most all buffers minus one), the controller only each value's
-  type. `proxy-buffers-number: "2"` alone, or a busy size of 64k next to the default 4 buffers of 4k, makes nginx
-  refuse every new configuration until the Ingress is fixed, and unlike a snippet it gets no Warning event: nginx
-  reports these values at the end of the `http` block, outside any location, so the reason is only in the controller
-  log and `/tmp/nginx/xbp-last-failed.txt`. Use at least 3 buffers, or set the busy size within those bounds.
+- **Proxy buffers** had the same effect without any snippet before release 26: nginx checks `proxy-buffers-number`,
+  `proxy-buffer-size`, `proxy-busy-buffers-size` and `proxy-max-temp-file-size` together (at least 2 buffers; the
+  busy size, by default twice the buffer size, at least the buffer size and at most all buffers minus one), and
+  the controller checked only each value's type. Now it refuses exactly what nginx refuses
+  ([`xbp_buffers.go`](../internal/ingress/annotations/proxy/xbp_buffers.go)): the admission webhook such an
+  Ingress; the controller, past the webhook or when a ConfigMap change makes an Ingress invalid, its new version,
+  with the Warning event `InvalidProxyBuffers`; and values of the ConfigMap fall back to their defaults, with the
+  Warning event `SettingIgnored` on it.
 - **HTTP/2 to a backend** (`proxy-http-version: "2"`, h2c): the Ingresses of one backend Service may use
   different versions, each location reuses only its own keep-alive connections (`keepalive … local`, xbp
   patch 0012). Releases without it shared one pool per backend address, where mixed versions broke each
