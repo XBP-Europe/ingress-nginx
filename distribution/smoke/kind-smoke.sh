@@ -1009,15 +1009,17 @@ EOF
     until_proto /portal/login.do HTTP/1.1 >/dev/null
     ingress_yaml app | k apply -f - >/dev/null
   fi
-  # Backend scale-down over HTTP/2 (nginx/nginx#1431): a stopping backend pod closes its idle HTTP/2 connections
-  # with GOAWAY, and a request nginx sent on one of them at that moment, which the backend never processed, was
-  # answered 502 ("upstream sent goaway with error 0") instead of being retried. nginx patch 43 (nginx PR #1724)
-  # retries it: counted from release 26 on, INFO for older releases. app (proxy-http-version "2" in the inputs)
-  # scales from 2 pods to 1 five times while two GET and two POST loops run; any other failed request counts too.
-  # Shown, not counted: 502s for a late frame of the previous stream ("frame for unknown stream", nginx PR #2093,
-  # not carried), and POSTs whose connection the stopping backend reset or closed before nginx read a GOAWAY
-  # (without non_idempotent in proxy_next_upstream nginx retries no POST it has sent, over HTTP/1.1 alike). "retried silently" is a lower bound for the requests
-  # retried after a GOAWAY (retried, minus error lines of retried kinds): patch 43 logs no line for them.
+  # Backend scale-down over HTTP/2: a stopping backend pod closes its idle HTTP/2 connections with GOAWAY, and a
+  # request nginx sent on one of them at that moment, which the backend never processed, was answered 502
+  # ("upstream sent goaway with error 0", nginx/nginx#1431): nginx patch 43 (nginx PR #1724) retries it. A late
+  # WINDOW_UPDATE or RST_STREAM for the previous stream failed the next request on that connection ("frame for
+  # unknown stream", about 0.1% of the requests here): nginx patch 44 (nginx PR #2093) ignores it. Both counted
+  # from release 26 on, INFO for older releases. app (proxy-http-version "2" in the inputs) scales from 2 pods to 1
+  # five times while two GET and two POST loops run; any other failed request counts too. Shown, not counted: POSTs
+  # whose connection the stopping backend reset or closed before nginx read a GOAWAY (without non_idempotent in
+  # proxy_next_upstream nginx retries no POST it has sent, over HTTP/1.1 alike). "retried silently" is a lower
+  # bound for the requests retried after a GOAWAY (retried, minus error lines of retried kinds): patch 43 logs no
+  # line for them.
   # The controller's log is read from the node: at this rate kubectl logs loses the rotated part.
   if [ "$(python3 -c "import json;print(json.load(open('$WORK/ing-app.json'))['annotations'].get('nginx.ingress.kubernetes.io/proxy-http-version',''))")" = 2 ]; then
     for _ in $(seq 1 24); do   # the restored app Ingress (H2C=1) live first: no sync for 20 s
@@ -1060,12 +1062,12 @@ print(g, u, r, e, t)' "$HOST"; }
     sd_detail="$sd_n requests, not 200: $sd_bad${sd_codes:+ ($sd_codes)}; 'upstream sent goaway' $sd_g, retried silently $sd_rg; 'frame for unknown stream' $sd_u, POST reset $sd_r"
     sd_rel="$(sed -n 's/.*-xbp\.\([0-9][0-9]*\)$/\1/p' <<<"$tag")"
     if [ -n "$sd_rel" ] && [ "$sd_rel" -le 25 ]; then
-      printf '  INFO  %-44s %s\n' "backend scale-down over HTTP/2, known bad" "$sd_detail (release $sd_rel has no nginx patch 43)"
+      printf '  INFO  %-44s %s\n' "backend scale-down over HTTP/2, known bad" "$sd_detail (release $sd_rel has no nginx patches 43 and 44)"
     else
       check "backend scale-down over HTTP/2: GOAWAY" "$([ "$sd_n" -gt 0 ] && [ "$sd_ga" = 0 ] && [ "$sd_other" = 0 ] && echo ok)" "$sd_detail"
+      check "backend scale-down over HTTP/2: late frames" "$([ "$sd_n" -gt 0 ] && [ "$sd_u" = 0 ] && echo ok)" \
+        "'frame for unknown stream' $sd_u in $sd_n requests"
     fi
-    [ "$sd_u" = 0 ] || printf '  INFO  %-44s %s\n' "backend scale-down over HTTP/2: late frames" \
-      "$sd_u request(s) 502 'frame for unknown stream' (nginx PR #2093, not carried)"
     [ "$sd_ra" = 0 ] || printf '  INFO  %-44s %s\n' "backend scale-down over HTTP/2: POST reset" \
       "$sd_ra POST(s) 502: the stopping backend reset or closed the connection before nginx read a GOAWAY (a sent POST is not retried)"
   fi

@@ -588,6 +588,7 @@ WATCH_PRS="
 nginx/nginx#2101 X-Accel-Redirect with \"%\" on an empty URI: whether our patch series or the auth-url and X-Accel paths need it
 nginx/nginx#1679 the least_time decay shift clamped (issue #1675): drop the shift-exponent lines of images/nginx/tests/ubsan.supp once our nginx has it
 nginx/nginx#1724 HTTP/2 upstream retry after GOAWAY (issue #1431) = our nginx patch 43: drop it once our nginx has the merged fix, or compare what nginx merged or why it closed the PR
+nginx/nginx#2093 HTTP/2 upstream frames for a closed stream = our nginx patch 44, with its tests images/nginx/tests/t/*_closed_stream.t (nginx-tests PR #216): drop them once our nginx has the merged fix, or compare what nginx merged or why it closed the PR
 "
 # Pins that must not move past a version before something is checked: "<build.sh variable> <version> what".
 # At or below the version: an info line; past it: a WARNING.
