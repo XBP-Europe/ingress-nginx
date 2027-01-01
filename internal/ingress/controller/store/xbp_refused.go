@@ -24,9 +24,14 @@ import (
 	"k8s.io/klog/v2"
 )
 
-// refuseIngress leaves a version of an Ingress out that would make nginx refuse every configuration: the last
-// valid version stays in use, and a Warning event on the Ingress says so (xbp patches 0016, 0022). key is the
-// Ingress's; the caller returns without an update of the store.
+// reasonInvalidAnnotation is the event reason when an annotation does not pass the validation, the ConfigMap's
+// annotations-risk-level or its annotation-value-word-blocklist. Until xbp patch 0023 only the controller's log
+// said so: kubectl apply succeeds if the webhook is off or the ConfigMap changed later, and the change is missing.
+const reasonInvalidAnnotation = "InvalidAnnotation"
+
+// refuseIngress leaves a version of an Ingress out that is invalid or would make nginx refuse every configuration:
+// the last valid version stays in use, and a Warning event on the Ingress says so (xbp patches 0016, 0022, 0023).
+// key is the Ingress's; the caller returns without an update of the store.
 func (s *k8sStore) refuseIngress(ing *networkingv1.Ingress, key, reason string, err error) {
 	s.refused.Store(key, struct{}{})
 	inUse := "this Ingress is not served until it is valid"
