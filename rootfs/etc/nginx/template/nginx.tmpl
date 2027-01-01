@@ -1458,6 +1458,9 @@ stream {
             grpc_connect_timeout                    {{ $location.Proxy.ConnectTimeout }}s;
             grpc_send_timeout                       {{ $location.Proxy.SendTimeout }}s;
             grpc_read_timeout                       {{ $location.Proxy.ReadTimeout }}s;
+            # balancer.lua adds a try on every attempt: without a limit here a request is retried until the client leaves
+            grpc_next_upstream_timeout              {{ $location.Proxy.NextUpstreamTimeout }};
+            grpc_next_upstream_tries                {{ $location.Proxy.NextUpstreamTries }};
             {{ end }}
 
             {{/* Add any additional configuration defined */}}
