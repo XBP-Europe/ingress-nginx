@@ -25,16 +25,24 @@ import (
 
 	"k8s.io/ingress-nginx/internal/ingress/annotations/parser"
 	ngx_config "k8s.io/ingress-nginx/internal/ingress/controller/config"
+	"k8s.io/ingress-nginx/internal/ingress/defaults"
 	"k8s.io/ingress-nginx/internal/ingress/metric"
 	"k8s.io/ingress-nginx/pkg/apis/ingress"
 )
+
+// backendStore is the fake store with the ConfigMap's values for annotations an Ingress does not set.
+type backendStore struct {
+	fakeIngressStore
+}
+
+func (s *backendStore) GetDefaultBackend() defaults.Backend { return s.configuration.Backend }
 
 // The admission webhook refuses proxy buffers nginx would refuse (xbp patch 0022).
 func TestCheckIngressProxyBuffers(t *testing.T) {
 	n := newNGINXController(t)
 	n.metricCollector = metric.DummyCollector{}
 	n.t = fakeTemplate{}
-	n.store = &fakeIngressStore{ingresses: []*ingress.Ingress{}, configuration: ngx_config.NewDefault()}
+	n.store = &backendStore{fakeIngressStore{ingresses: []*ingress.Ingress{}, configuration: ngx_config.NewDefault()}}
 
 	for anns, refused := range map[string]bool{
 		"proxy-buffers-number=2":                             true,
