@@ -1015,13 +1015,28 @@ EOF
   # retries it: counted from release 26 on, INFO for older releases. app (proxy-http-version "2" in the inputs)
   # scales from 2 pods to 1 five times while two GET and two POST loops run; any other failed request counts too.
   # Shown, not counted: 502s for a late frame of the previous stream ("frame for unknown stream", nginx PR #2093,
-  # not carried). The controller's log is read from the node: at this rate kubectl logs loses the rotated part.
+  # not carried), and POSTs whose connection the stopping backend reset or closed before nginx read a GOAWAY
+  # (without non_idempotent in proxy_next_upstream nginx retries no POST it has sent, over HTTP/1.1 alike). "retried silently" is a lower bound for the requests
+  # retried after a GOAWAY (retried, minus error lines of retried kinds): patch 43 logs no line for them.
+  # The controller's log is read from the node: at this rate kubectl logs loses the rotated part.
   if [ "$(python3 -c "import json;print(json.load(open('$WORK/ing-app.json'))['annotations'].get('nginx.ingress.kubernetes.io/proxy-http-version',''))")" = 2 ]; then
     for _ in $(seq 1 24); do   # the restored app Ingress (H2C=1) live first: no sync for 20 s
       grep -aq 'Configuration changes detected' <<<"$(k -n ingress-nginx logs "$CPOD" --since=20s 2>/dev/null)" || break; sleep 10
     done
     nodelog() { docker exec "$CLUSTER-control-plane" sh -c "for f in \$(ls -tr /var/log/pods/ingress-nginx_${CPOD}_*/controller/* 2>/dev/null); do zcat -f \"\$f\"; done"; }
-    sd_g0="$(nodelog | grep -ac 'upstream sent goaway')"; sd_u0="$(nodelog | grep -ac 'frame for unknown stream')"
+    sdcounts() { # goaway, unknown stream, POST reset/closed, other upstream errors, retried requests (app's host)
+      nodelog | python3 -c '
+import re, sys
+h = sys.argv[1]; g = u = r = e = t = 0
+for l in sys.stdin:
+    if "upstream sent goaway" in l: g += 1
+    elif "frame for unknown stream" in l: u += 1
+    elif "[error]" in l and "upstream: \"" in l and "host: \"" + h in l:
+        if "request: \"POST " in l and re.search(r"(reset by peer\)|prematurely closed connection) while reading response header", l): r += 1
+        else: e += 1
+    elif "{\"time\"" in l and "\"host\": \"" + h + "\"" in l and re.search(r"\"upstream\": \"[^\"]*, ", l): t += 1
+print(g, u, r, e, t)' "$HOST"; }
+    read -r sd_g0 sd_u0 sd_r0 sd_e0 sd_t0 <<<"$(sdcounts)"
     rm -f "$WORK/sd-stop"; : > "$WORK/sd-codes"
     sdload() { while [ ! -e "$WORK/sd-stop" ]; do
         curl -sk -o /dev/null --max-time 8 $S "$@" -w '%{http_code}\n' "https://$HOST:$PF_HTTPS/portal/login.do" >> "$WORK/sd-codes"
@@ -1036,10 +1051,13 @@ EOF
     touch "$WORK/sd-stop"; wait "$sd1" "$sd2" "$sd3" "$sd4" 2>/dev/null
     sd_n="$(wc -l < "$WORK/sd-codes")"; sd_bad="$(grep -vcx 200 "$WORK/sd-codes")"; sd_502="$(grep -cx 502 "$WORK/sd-codes")"
     sd_codes="$(grep -vx 200 "$WORK/sd-codes" | sort | uniq -c | awk '{printf "%s%s×%s", (NR>1?", ":""), $1, $2}')"
-    sd_g=$(( $(nodelog | grep -ac 'upstream sent goaway') - sd_g0 )); sd_u=$(( $(nodelog | grep -ac 'frame for unknown stream') - sd_u0 ))
+    read -r sd_g sd_u sd_r sd_e sd_t <<<"$(sdcounts)"
+    sd_g=$(( sd_g - sd_g0 )); sd_u=$(( sd_u - sd_u0 )); sd_r=$(( sd_r - sd_r0 )); sd_e=$(( sd_e - sd_e0 )); sd_t=$(( sd_t - sd_t0 ))
     sd_ga=$(( sd_g < sd_502 ? sd_g : sd_502 )); sd_ua=$(( sd_u < sd_502 - sd_ga ? sd_u : sd_502 - sd_ga ))
-    sd_other=$(( sd_bad - sd_ga - sd_ua ))   # failed requests neither log line explains
-    sd_detail="$sd_n requests, not 200: $sd_bad${sd_codes:+ ($sd_codes)}; 'upstream sent goaway' $sd_g, 'frame for unknown stream' $sd_u"
+    sd_ra=$(( sd_r < sd_502 - sd_ga - sd_ua ? sd_r : sd_502 - sd_ga - sd_ua ))
+    sd_other=$(( sd_bad - sd_ga - sd_ua - sd_ra ))   # failed requests no log line explains
+    sd_rg=$(( sd_t > sd_e ? sd_t - sd_e : 0 ))
+    sd_detail="$sd_n requests, not 200: $sd_bad${sd_codes:+ ($sd_codes)}; 'upstream sent goaway' $sd_g, retried silently $sd_rg; 'frame for unknown stream' $sd_u, POST reset $sd_r"
     sd_rel="$(sed -n 's/.*-xbp\.\([0-9][0-9]*\)$/\1/p' <<<"$tag")"
     if [ -n "$sd_rel" ] && [ "$sd_rel" -le 25 ]; then
       printf '  INFO  %-44s %s\n' "backend scale-down over HTTP/2, known bad" "$sd_detail (release $sd_rel has no nginx patch 43)"
@@ -1048,6 +1066,8 @@ EOF
     fi
     [ "$sd_u" = 0 ] || printf '  INFO  %-44s %s\n' "backend scale-down over HTTP/2: late frames" \
       "$sd_u request(s) 502 'frame for unknown stream' (nginx PR #2093, not carried)"
+    [ "$sd_ra" = 0 ] || printf '  INFO  %-44s %s\n' "backend scale-down over HTTP/2: POST reset" \
+      "$sd_ra POST(s) 502: the stopping backend reset or closed the connection before nginx read a GOAWAY (a sent POST is not retried)"
   fi
   if [ "${RECOVERY:-1}" != 0 ]; then
     # Recovery (as NGINX Gateway Fabric's graceful_recovery_test): traffic and the same configuration must
