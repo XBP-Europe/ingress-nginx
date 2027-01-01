@@ -1,0 +1,277 @@
+HTTP/2 upstream: ignore late frames for a closed stream.
+
+nginx PR nginx/nginx#2093 (guidoiaquinti, open since 2026-12-07, unreviewed; its tests are nginx-tests PR #216,
+carried as images/nginx/tests/t/*_closed_stream.t), unchanged: it applies after patch 43 with line offsets only.
+On a reused keepalive connection, a WINDOW_UPDATE, RST_STREAM or PRIORITY frame for an earlier stream (odd and
+lower than the current one) is skipped instead of failing the current request with 502 ("upstream sent frame for
+unknown stream"). RFC 9113, section 5.1 allows these frames after a stream closed; backends send them when they
+answer a POST before reading its body, or right after a complete response. Any other frame for another stream is
+still an error. Applies to proxy_http_version 2 and grpc_pass alike.
+
+diff --git a/src/http/modules/ngx_http_grpc_module.c b/src/http/modules/ngx_http_grpc_module.c
+--- a/src/http/modules/ngx_http_grpc_module.c
++++ b/src/http/modules/ngx_http_grpc_module.c
+@@ -151,6 +151,7 @@ static ngx_int_t ngx_http_grpc_body_output_filter(void *data, ngx_chain_t *in);
+ static ngx_int_t ngx_http_grpc_process_header(ngx_http_request_t *r);
+ static ngx_int_t ngx_http_grpc_filter_init(void *data);
+ static ngx_int_t ngx_http_grpc_filter(void *data, ssize_t bytes);
++static ngx_uint_t ngx_http_grpc_closed_stream_frame(ngx_http_grpc_ctx_t *ctx);
+ 
+ static ngx_int_t ngx_http_grpc_parse_frame(ngx_http_request_t *r,
+     ngx_http_grpc_ctx_t *ctx, ngx_buf_t *b);
+@@ -1788,15 +1789,38 @@ ngx_http_grpc_process_header(ngx_http_request_t *r)
+             }
+ 
+             if (ctx->stream_id && ctx->stream_id != ctx->id) {
+-                ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
+-                              "upstream sent frame for unknown stream %ui",
+-                              ctx->stream_id);
+-                return NGX_HTTP_UPSTREAM_INVALID_HEADER;
++
++                if (!ngx_http_grpc_closed_stream_frame(ctx)) {
++                    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
++                                  "upstream sent frame for unknown stream %ui",
++                                  ctx->stream_id);
++                    return NGX_HTTP_UPSTREAM_INVALID_HEADER;
++                }
++
++                ngx_log_debug2(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
++                               "grpc frame type:%d "
++                               "for closed stream %ui ignored",
++                               ctx->type, ctx->stream_id);
+             }
+         }
+ 
+         /* frame payload */
+ 
++        if (ctx->stream_id && ctx->stream_id != ctx->id) {
++
++            if (b->last - b->pos < (ssize_t) ctx->rest) {
++                ctx->rest -= b->last - b->pos;
++                b->pos = b->last;
++                return NGX_AGAIN;
++            }
++
++            b->pos += ctx->rest;
++            ctx->rest = 0;
++            ctx->state = ngx_http_grpc_st_start;
++
++            continue;
++        }
++
+         if (ctx->type == NGX_HTTP_V2_RST_STREAM_FRAME) {
+ 
+             rc = ngx_http_grpc_parse_rst_stream(r, ctx, b);
+@@ -2266,13 +2290,21 @@ ngx_http_grpc_filter(void *data, ssize_t bytes)
+             }
+ 
+             if (ctx->stream_id && ctx->stream_id != ctx->id) {
+-                ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
+-                              "upstream sent frame for unknown stream %ui",
+-                              ctx->stream_id);
+-                return NGX_ERROR;
++
++                if (!ngx_http_grpc_closed_stream_frame(ctx)) {
++                    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
++                                  "upstream sent frame for unknown stream %ui",
++                                  ctx->stream_id);
++                    return NGX_ERROR;
++                }
++
++                ngx_log_debug2(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
++                               "grpc frame type:%d "
++                               "for closed stream %ui ignored",
++                               ctx->type, ctx->stream_id);
+             }
+ 
+-            if (ctx->stream_id && ctx->done
++            if (ctx->stream_id == ctx->id && ctx->done
+                 && ctx->type != NGX_HTTP_V2_RST_STREAM_FRAME
+                 && ctx->type != NGX_HTTP_V2_WINDOW_UPDATE_FRAME)
+             {
+@@ -2306,6 +2338,21 @@ ngx_http_grpc_filter(void *data, ssize_t bytes)
+ 
+         /* frame payload */
+ 
++        if (ctx->stream_id && ctx->stream_id != ctx->id) {
++
++            if (b->last - b->pos < (ssize_t) ctx->rest) {
++                ctx->rest -= b->last - b->pos;
++                b->pos = b->last;
++                return NGX_AGAIN;
++            }
++
++            b->pos += ctx->rest;
++            ctx->rest = 0;
++            ctx->state = ngx_http_grpc_st_start;
++
++            continue;
++        }
++
+         if (ctx->type == NGX_HTTP_V2_RST_STREAM_FRAME) {
+ 
+             rc = ngx_http_grpc_parse_rst_stream(r, ctx, b);
+@@ -2654,6 +2701,33 @@ ngx_http_grpc_filter(void *data, ssize_t bytes)
+ }
+ 
+ 
++static ngx_uint_t
++ngx_http_grpc_closed_stream_frame(ngx_http_grpc_ctx_t *ctx)
++{
++    /*
++     * A frame for a stream previously used on this keepalive connection.
++     * RFC 9113, Section 5.1: WINDOW_UPDATE and RST_STREAM frames can be
++     * received for a short period after a stream is closed, and PRIORITY
++     * frames in any stream state; such frames are ignored.
++     */
++
++    if (ctx->stream_id >= ctx->id || (ctx->stream_id & 1) == 0) {
++        return 0;
++    }
++
++    switch (ctx->type) {
++
++    case NGX_HTTP_V2_WINDOW_UPDATE_FRAME:
++    case NGX_HTTP_V2_RST_STREAM_FRAME:
++    case NGX_HTTP_V2_PRIORITY_FRAME:
++        return 1;
++
++    default:
++        return 0;
++    }
++}
++
++
+ static ngx_int_t
+ ngx_http_grpc_parse_frame(ngx_http_request_t *r, ngx_http_grpc_ctx_t *ctx,
+     ngx_buf_t *b)
+diff --git a/src/http/modules/ngx_http_proxy_v2_module.c b/src/http/modules/ngx_http_proxy_v2_module.c
+--- a/src/http/modules/ngx_http_proxy_v2_module.c
++++ b/src/http/modules/ngx_http_proxy_v2_module.c
+@@ -124,6 +124,8 @@ static ngx_int_t ngx_http_proxy_v2_process_control_frame(ngx_http_request_t *r,
+     ngx_http_proxy_v2_ctx_t *ctx, ngx_buf_t *b);
+ static ngx_int_t ngx_http_proxy_v2_skip_frame(ngx_http_proxy_v2_ctx_t *ctx,
+     ngx_buf_t *b);
++static ngx_uint_t ngx_http_proxy_v2_closed_stream_frame(
++    ngx_http_proxy_v2_ctx_t *ctx);
+ static ngx_int_t ngx_http_proxy_v2_process_frames(ngx_http_request_t *r,
+     ngx_http_proxy_v2_ctx_t *ctx, ngx_buf_t *b);
+ 
+@@ -1503,15 +1505,34 @@ ngx_http_proxy_v2_process_header(ngx_http_request_t *r)
+             }
+ 
+             if (ctx->id && ctx->stream_id && ctx->stream_id != ctx->id) {
+-                ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
+-                              "upstream sent frame for unknown stream %ui",
+-                              ctx->stream_id);
+-                return NGX_HTTP_UPSTREAM_INVALID_HEADER;
++
++                if (!ngx_http_proxy_v2_closed_stream_frame(ctx)) {
++                    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
++                                  "upstream sent frame for unknown stream %ui",
++                                  ctx->stream_id);
++                    return NGX_HTTP_UPSTREAM_INVALID_HEADER;
++                }
++
++                ngx_log_debug2(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
++                               "http proxy frame type:%d "
++                               "for closed stream %ui ignored",
++                               ctx->type, ctx->stream_id);
+             }
+         }
+ 
+         /* frame payload */
+ 
++        if (ctx->id && ctx->stream_id && ctx->stream_id != ctx->id) {
++
++            rc = ngx_http_proxy_v2_skip_frame(ctx, b);
++
++            if (rc == NGX_AGAIN) {
++                return NGX_AGAIN;
++            }
++
++            continue;
++        }
++
+         if (!ngx_http_proxy_v2_cached(r)) {
+ 
+             if (ctx->type == NGX_HTTP_V2_RST_STREAM_FRAME) {
+@@ -2125,6 +2146,33 @@ ngx_http_proxy_v2_skip_frame(ngx_http_proxy_v2_ctx_t *ctx, ngx_buf_t *b)
+ }
+ 
+ 
++static ngx_uint_t
++ngx_http_proxy_v2_closed_stream_frame(ngx_http_proxy_v2_ctx_t *ctx)
++{
++    /*
++     * A frame for a stream previously used on this keepalive connection.
++     * RFC 9113, Section 5.1: WINDOW_UPDATE and RST_STREAM frames can be
++     * received for a short period after a stream is closed, and PRIORITY
++     * frames in any stream state; such frames are ignored.
++     */
++
++    if (ctx->stream_id >= ctx->id || (ctx->stream_id & 1) == 0) {
++        return 0;
++    }
++
++    switch (ctx->type) {
++
++    case NGX_HTTP_V2_WINDOW_UPDATE_FRAME:
++    case NGX_HTTP_V2_RST_STREAM_FRAME:
++    case NGX_HTTP_V2_PRIORITY_FRAME:
++        return 1;
++
++    default:
++        return 0;
++    }
++}
++
++
+ static ngx_int_t
+ ngx_http_proxy_v2_process_frames(ngx_http_request_t *r,
+     ngx_http_proxy_v2_ctx_t *ctx, ngx_buf_t *b)
+@@ -2237,13 +2285,21 @@ ngx_http_proxy_v2_process_frames(ngx_http_request_t *r,
+             }
+ 
+             if (ctx->stream_id && ctx->stream_id != ctx->id) {
+-                ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
+-                              "upstream sent frame for unknown stream %ui",
+-                              ctx->stream_id);
+-                return NGX_ERROR;
++
++                if (!ngx_http_proxy_v2_closed_stream_frame(ctx)) {
++                    ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
++                                  "upstream sent frame for unknown stream %ui",
++                                  ctx->stream_id);
++                    return NGX_ERROR;
++                }
++
++                ngx_log_debug2(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
++                               "http proxy frame type:%d "
++                               "for closed stream %ui ignored",
++                               ctx->type, ctx->stream_id);
+             }
+ 
+-            if (ctx->stream_id && ctx->done
++            if (ctx->stream_id == ctx->id && ctx->done
+                 && ctx->type != NGX_HTTP_V2_RST_STREAM_FRAME
+                 && ctx->type != NGX_HTTP_V2_WINDOW_UPDATE_FRAME)
+             {
+@@ -2277,6 +2333,17 @@ ngx_http_proxy_v2_process_frames(ngx_http_request_t *r,
+ 
+         /* frame payload */
+ 
++        if (ctx->stream_id && ctx->stream_id != ctx->id) {
++
++            rc = ngx_http_proxy_v2_skip_frame(ctx, b);
++
++            if (rc == NGX_AGAIN) {
++                return NGX_AGAIN;
++            }
++
++            continue;
++        }
++
+         if (ctx->type == NGX_HTTP_V2_RST_STREAM_FRAME) {
+ 
+             rc = ngx_http_proxy_v2_parse_rst_stream(r, ctx, b);
