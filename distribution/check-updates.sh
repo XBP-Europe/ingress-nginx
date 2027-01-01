@@ -261,8 +261,9 @@ print("; ".join(sorted(set(out), key=lambda o: key(o.split(":")[0]))))' "$go_ver
 fi
 
 # Every source the base build compiles in, by the exact commit we build, against OSV.dev's known
-# vulnerabilities: Trivy sees none of them (built from source, no package metadata) — e.g. ngx_brotli's
-# bundled brotli, libmodsecurity's libinjection and Mbed TLS. Sources: the archives build.sh downloads
+# vulnerabilities: Trivy sees none of them (built from source, no package metadata) — e.g. libmodsecurity's
+# libinjection and Mbed TLS (ngx_brotli's brotli submodule is checked too, but gives headers only: the modules
+# link Alpine's brotli-libs, which Trivy does see). Sources: the archives build.sh downloads
 # (get_src); the git clones pinned by a variable (repository from its "Check for recent changes: <compare
 # URL>" comment: libmodsecurity, CRS, opentelemetry-cpp-contrib) or at a commit (ngx_brotli), where a
 # <VAR>_COMMIT replaces the tag's commit; then the git submodules the build fetches (clones followed by
@@ -271,9 +272,9 @@ fi
 # date) — assess it, then update the pin in build.sh or add it there. Newer release tags of sources nothing
 # above checks are a note: build.sh pins them as the base release did, and a release alone is no reason to act.
 OSV_ACCEPTED="
-google/brotli CVE-2026-111497 decoder bug; only brotli's encoder is compiled in (ngx_http_brotli_filter_module.so: encoder symbols only, no decoder; the image's libbrotlidec is Alpine's 1.2.1, scanned by Trivy) — 2026-11-04, re-checked 2026-11-26
-google/brotli CVE-2026-115946 the same decoder bug in XS::libbrotli's bundled brotli; not compiled in, as CVE-2026-111497 — 2026-11-26
-google/brotli CVE-2025-64508 decompression bomb (decoder side); not compiled in, as CVE-2026-111497 — 2026-11-26
+google/brotli CVE-2026-111497 decoder bug: brotli's decoder only; build.sh takes only headers from this submodule (the filter module links Alpine's libbrotlienc, scanned by Trivy). For releases up to 25; the submodule is at v1.2.1 since: remove once release 26 is published — 2027-01-01
+google/brotli CVE-2026-115946 the same decoder bug, in XS::libbrotli: brotli's decoder only; build.sh takes only headers from this submodule (the filter module links Alpine's libbrotlienc, scanned by Trivy). For releases up to 25; the submodule is at v1.2.1 since: remove once release 26 is published — 2027-01-01
+google/brotli CVE-2025-64508 decompression bomb: brotli's decoder only; build.sh takes only headers from this submodule (the filter module links Alpine's libbrotlienc, scanned by Trivy). For releases up to 25; the submodule is at v1.2.1 since: remove once release 26 is published — 2027-01-01
 open-telemetry/opentelemetry-cpp CVE-2026-44967 OTLP HTTP exporters only (attacker-controlled collector); nginx's otel module creates only the gRPC exporter (otel_ngx_module.so: OtlpGrpc symbols, no OtlpHttp) and is loaded only with OpenTelemetry enabled (off by default) — 2026-11-26
 "
 echo "==> compiled-in sources: known vulnerabilities (OSV.dev) of the commits we build"
