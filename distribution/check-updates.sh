@@ -273,6 +273,9 @@ fi
 # date) — assess it, then update the pin in build.sh or add it there. Newer release tags of sources nothing
 # above checks are a note: build.sh pins them as the base release did, and a release alone is no reason to act.
 OSV_ACCEPTED="
+google/brotli CVE-2026-111497 decoder bug: brotli's decoder only; build.sh takes only headers from this submodule (the filter module links Alpine's libbrotlienc, scanned by Trivy). For releases up to 25; the submodule is at v1.2.1 since: remove once release 26 is published — 2027-01-01
+google/brotli CVE-2026-115946 the same decoder bug, in XS::libbrotli: brotli's decoder only; build.sh takes only headers from this submodule (the filter module links Alpine's libbrotlienc, scanned by Trivy). For releases up to 25; the submodule is at v1.2.1 since: remove once release 26 is published — 2027-01-01
+google/brotli CVE-2025-64508 decompression bomb: brotli's decoder only; build.sh takes only headers from this submodule (the filter module links Alpine's libbrotlienc, scanned by Trivy). For releases up to 25; the submodule is at v1.2.1 since: remove once release 26 is published — 2027-01-01
 open-telemetry/opentelemetry-cpp CVE-2026-44967 OTLP HTTP exporters only (attacker-controlled collector); nginx's otel module creates only the gRPC exporter (otel_ngx_module.so: OtlpGrpc symbols, no OtlpHttp) and is loaded only with OpenTelemetry enabled (off by default) — 2026-11-26
 "
 echo "==> compiled-in sources: known vulnerabilities (OSV.dev) of the commits we build"
