@@ -203,7 +203,7 @@ func TestReportRejection(t *testing.T) {
 		},
 		{
 			"no place", "nginx: [emerg] could not build map_hash, you should increase map_hash_bucket_size: 64\nnginx: test failed\n", false,
-			[]string{"could not build map_hash, you should increase map_hash_bucket_size: 64. Probably a setting or snippet of this ConfigMap."}, "ConfigMap controller",
+			[]string{"could not build map_hash, you should increase map_hash_bucket_size: 64. NGINX names no line of nginx.conf: a setting or snippet of this ConfigMap, or an annotation of an Ingress"}, "ConfigMap controller",
 		},
 		{
 			"an included file", "[emerg] unknown directive \"y\" in /etc/nginx/custom/a.conf:3\n", false,
