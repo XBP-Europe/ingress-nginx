@@ -150,7 +150,8 @@ modules come with each new Chainguard release (below), the nginx build's sources
 
 - **Snippets** are allowed, but one invalid snippet makes nginx refuse the whole new configuration: no
   change to any host goes live until it is removed. The Ingress behind it gets a Warning event
-  (`kubectl describe ingress NAME`), and every controller pod keeps the rejected configuration and the
+  (`kubectl describe ingress NAME`), or the controller's ConfigMap if the error is outside every server block
+  (its `http-snippet`, `main-snippet` or a setting, a `stream-snippet`), and every controller pod keeps the rejected configuration and the
   reason in `/tmp/nginx/xbp-last-failed.conf` and `.txt`, next to the last good one
   (`/tmp/nginx/xbp-last-good.conf`). A `modsecurity-snippet` replaces the base `modsecurity.conf`: include
   it first, and for blocking write `SecRuleEngine On` after the Include (the Include sets DetectionOnly, and the

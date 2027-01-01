@@ -160,7 +160,8 @@ rootfs/etc/nginx` lists them; the earlier ones also carry an `Xbp-Patch:` number
 - Reloads: `nginx.conf` is written atomically, a reload counts only once nginx confirms it (the old
   workers are gone), and the signal waits for the master's PID file.
 - A configuration nginx rejects is saved with the reason, next to the last good one, and puts a Warning
-  event on the Ingress that caused it, also for errors inside a location line. While nginx keeps running
+  event on the Ingress that caused it, also for errors inside a location line, or on the controller's ConfigMap
+  for errors outside every server block. While nginx keeps running
   the last good configuration, its endpoints keep following the pods.
 - Validation before nginx sees it: regex paths (also refused: named capture groups, which nginx makes
   variables of every server), and Ingresses whose upstream names collide.
