@@ -54,4 +54,20 @@ var _ = framework.DescribeSetting("proxy-next-upstream", func() {
 					strings.Contains(server, fmt.Sprintf("proxy_next_upstream_tries %s;", proxyNextUpstreamTries))
 			})
 	})
+
+	ginkgo.It("should apply the tries and timeout to a GRPC backend", func() {
+		annotations := map[string]string{
+			"nginx.ingress.kubernetes.io/backend-protocol":            "GRPC",
+			"nginx.ingress.kubernetes.io/proxy-next-upstream-timeout": "7",
+			"nginx.ingress.kubernetes.io/proxy-next-upstream-tries":   "2",
+		}
+		ing := framework.NewSingleIngress(host, "/", host, f.Namespace, framework.EchoService, 80, annotations)
+		f.EnsureIngress(ing)
+
+		f.WaitForNginxServer(host,
+			func(server string) bool {
+				return strings.Contains(server, "grpc_next_upstream_timeout 7;") &&
+					strings.Contains(server, "grpc_next_upstream_tries 2;")
+			})
+	})
 })
