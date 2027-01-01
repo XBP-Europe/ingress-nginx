@@ -116,9 +116,13 @@ and how the change was tested.
   peer is freed). Not taken: `server_header` and `builtin_error_page_footer` (they make nginx call
   itself "openresty" in the Server header, `nginx -V` and error pages) and `no_pool` (OpenResty's
   debugging allocator, not in its releases). njs removed.
-- One nginx fix from after 1.31.11, as patch 41: `upstream_upgrade_buffer_hang` (nginx `33add65cffda`: an
-  upgraded connection such as a WebSocket no longer stalls when the backend's 101 response header fills
-  `proxy-buffer-size` exactly), tested by nginx-tests' `proxy_upgrade.t`.
+- Two nginx fixes from after 1.31.11, unchanged, each dropped with the first nginx release that has it:
+  - patch 41, `upstream_upgrade_buffer_hang` (nginx `33add65cffda`): an upgraded connection such as a WebSocket
+    no longer stalls when the backend's 101 response header fills `proxy-buffer-size` exactly; tested by
+    nginx-tests' `proxy_upgrade.t`;
+  - patch 45, `ssl_shutdown_reusable` (nginx `bf52e2adfa31`): when a worker runs out of connections it closes
+    idle ones. One TLS client that no longer reads could block that for the whole worker, which then refused
+    new connections ("worker_connections are not enough"). Tested in `images/nginx/tests/t/`.
 - lua-nginx-module v0.10.32rc9, stream-lua v0.0.20rc5 and lua-resty-core v0.1.35rc4 (OpenResty's release
   candidates after 1.31.9.1, for the bugfixes since) and LuaJIT at a reviewed master commit
   (`images/nginx/rootfs/build.sh`), with OpenResty's companion core patch as patch 42:
