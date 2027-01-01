@@ -3,7 +3,8 @@
 named in the commit messages, the upgrade notes, and the Kubernetes versions the release was tested on.
 
   changes.py REMOTE N > changes.json
-  changes.py check-data COMMIT        only read and check COMMIT's data files (exposure, known-issues)
+  changes.py check-data COMMIT        only read and check COMMIT's data files (exposure, known-issues);
+                                      release.yml does before it builds: N's notes are made after publishing
 
 REMOTE is the git remote with the release tags (origin); the checkout needs the history back to the previous
 release (fetch-depth 0). The previous release is the published release M < N (revision.sh state) with the
@@ -99,7 +100,11 @@ def revision(*args):
 
 
 def main(argv):
-    if len(argv) == 3 and argv[1] == "check-data":   # test-changes.sh: this commit's own data files
+    if len(argv) == 3 and argv[1] == "check-data":   # release.yml, before it builds; test-changes.sh
+        try:   # without the commit every file would read as absent, so valid
+            git("rev-parse", "--verify", "--quiet", "--end-of-options", argv[2] + "^{commit}")
+        except subprocess.CalledProcessError:
+            sys.exit(f"check-data: no commit {argv[2]} in this repository")
         issues = load_known_issues(argv[2])
         print(json.dumps({"exposure": load_exposure(argv[2]), "known_issues": issues}))
         return 0

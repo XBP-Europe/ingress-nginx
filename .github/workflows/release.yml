@@ -87,7 +87,9 @@ jobs:
   upgrade-notes:
     # every change since the latest published release that alters what the controller, its nginx files or the
     # chart do has an upgrade decision (an Xbp-Compat trailer or distribution/release/compat-reviewed), so the
-    # notes' Upgrade notes are complete: checked before anything is built (compat.py; changes.py checks again)
+    # notes' Upgrade notes are complete: checked before anything is built (compat.py; changes.py checks again).
+    # So are the notes' data files: changes.py stops at an invalid line, and it makes the notes only after the
+    # images, the chart and the release tag are public
     needs: ref
     if: inputs.mode != 'refresh' && inputs.revision == ''
     runs-on: ubuntu-26.04
@@ -101,6 +103,8 @@ jobs:
           persist-credentials: false
       - name: an upgrade decision for every behaviour change
         run: distribution/release/compat.py release origin "$GITHUB_SHA"
+      - name: the notes' data files (exposure, known-issues) are valid
+        run: distribution/release/changes.py check-data "$GITHUB_SHA"
 
   certgen-plan:
     # certgen is built only when its inputs changed: a new -p<hash> tag (build-certgen.sh --print-ref); a tag
@@ -363,6 +367,8 @@ jobs:
           crane auth logout ghcr.io
           n="$(jq -r '.n // empty' "$p")"
           [ -n "$n" ] || { echo "::error::no published release of $(jq -r .version "$p") to refresh: a version's first release is a build"; exit 1; }
+          # the notes are made from the data files of the source commit it reuses, after publishing: checked now
+          distribution/release/changes.py check-data "$(jq -r .record.source_commit "$p")"
           echo "n=$n" >> "$GITHUB_OUTPUT"
           echo "### Refreshing release $n ($(jq -r .version "$p")), original builds: $(jq -c .original "$p")" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

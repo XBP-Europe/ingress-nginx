@@ -269,6 +269,14 @@ check "this repository: every finding the daily check accepts has an OpenVEX jus
 # this repository's own data files, as committed: valid, and each known issue decided on for the version build.sh
 # pins (an update of the component drops its lines or takes them to the new version)
 cd "$HERE"
+check "check-data: a commit that does not exist is refused" sh -c "
+  ! '$CH' check-data 0123456789012345678901234567890123456789 > /dev/null 2> '$T/data.err' && grep -qF 'no commit' '$T/data.err'"
+# release.yml checks them before it builds, in the job each mode starts with: the notes are made after publishing
+job() { awk -v j="  $1:" '/^  [a-z-]+:$/ {on = ($0 == j)} on' ../../.github/workflows/release.yml; }
+for j in upgrade-notes refresh-plan; do
+  job "$j" > "$T/job"
+  check "release.yml: the job $j checks the data files" grep -qE '^ +(run: )?distribution/release/changes\.py check-data "\$' "$T/job"
+done
 check "this repository: exposure and known-issues are valid" sh -c "'$CH' check-data HEAD > '$T/data.json'"
 pin() { sed -n "s/^export $1=v\{0,1\}//p" ../../images/nginx/rootfs/build.sh; }
 # shellcheck disable=SC2016  # the expression is Python
