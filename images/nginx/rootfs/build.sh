@@ -159,7 +159,9 @@ get_src()
 
   echo "Downloading $url"
 
-  curl -sSL "$url" -o "$f"
+  # -f: an error page is a failed download, not a file whose sha256 is wrong; retries: one network error or
+  # 5xx among these ~30 downloads must not cost the whole build
+  curl -fsSL --retry 5 --retry-all-errors "$url" -o "$f"
   # abort the build when the download does not match the recorded sha256
   echo "$hash  $f" | sha256sum -c - || exit 10
   if [ ! -z "$dest" ]; then
