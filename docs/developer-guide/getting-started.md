@@ -98,9 +98,15 @@ make helm-test
 
 In some cases, it can be useful to build a docker image and publish such an image to a private or custom registry location.
 
-This can be done setting two environment variables, `REGISTRY` and `TAG`
+The image is built on an nginx base image. `distribution/build-ingress-nginx.sh` builds that base with this
+repository's nginx version and patches, and the controller on top of it. `make image` builds only the controller and
+needs the base in `BASE_IMAGE`: without it the build stops, because the default in `NGINX_BASE` is upstream's last base
+image, which has none of this repository's nginx security fixes. The same goes for `make dev-env`.
+
+This can be done setting three environment variables, `BASE_IMAGE`, `REGISTRY` and `TAG`
 
 ```console
+export BASE_IMAGE="<the nginx base image>"
 export TAG="dev"
 export REGISTRY="$USER"
 
