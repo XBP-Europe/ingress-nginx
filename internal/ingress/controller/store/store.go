@@ -987,7 +987,7 @@ func (s *k8sStore) syncIngressLocked(ing *networkingv1.Ingress) {
 
 	if s.backendConfig.AnnotationValueWordBlocklist != "" {
 		if err := checkBadAnnotationValue(copyIng.Annotations, s.backendConfig.AnnotationValueWordBlocklist); err != nil {
-			klog.Warningf("skipping ingress %s: %s", key, err)
+			s.refuseIngress(ing, key, reasonInvalidAnnotation, err)
 			return
 		}
 	}
@@ -1018,7 +1018,7 @@ func (s *k8sStore) syncIngressLocked(ing *networkingv1.Ingress) {
 
 	parsed, err := s.annotations.Extract(ing)
 	if err != nil {
-		klog.Error(err)
+		s.refuseIngress(ing, key, reasonInvalidAnnotation, err)
 		return
 	}
 	// xbp patch 0022: the same for proxy buffers nginx would refuse; a change of the ConfigMap's values can make

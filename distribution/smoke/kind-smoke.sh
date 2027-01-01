@@ -746,6 +746,29 @@ PYF
     k -n demo delete ingress smoke-buf-cm --ignore-not-found >/dev/null 2>&1
     ingress_yaml app | k apply -f - >/dev/null
   fi
+  # A failure outside every server (xbp patch 0023): a directive nginx does not know in the ConfigMap's
+  # http-snippet. No Ingress is the cause, so the Warning event goes on the ConfigMap; traffic goes on, and the
+  # next change goes live once the snippet is removed.
+  if k -n ingress-nginx exec "$CPOD" -c controller -- grep -q 'outside every server' /nginx-ingress-controller 2>/dev/null; then
+    for _ in $(seq 1 24); do   # idle first, as for the broken snippet
+      grep -aq 'Configuration changes detected' <<<"$(k -n ingress-nginx logs "$CPOD" --since=20s 2>/dev/null)" || break; sleep 10
+    done
+    since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    k -n ingress-nginx patch configmap ingress-nginx-controller --type merge -p '{"data":{"http-snippet":"smoke_bad_directive on;"}}' >/dev/null
+    ev=""; for _ in $(seq 1 $((120 * slow))); do
+      ev="$(k -n ingress-nginx get events --field-selector involvedObject.kind=ConfigMap,involvedObject.name=ingress-nginx-controller,reason=ConfigurationRejected \
+        -o jsonpath='{.items[0].message}' 2>/dev/null)"
+      [ -n "$ev" ] && break; sleep 2
+    done
+    during="$(curl -sk -o /dev/null --max-time 8 $S -w '%{http_code}' https://$HOST:$PF_HTTPS/portal/login.do)"
+    k -n ingress-nginx patch configmap ingress-nginx-controller --type merge -p '{"data":{"http-snippet":null}}' >/dev/null
+    k -n demo annotate ingress app --overwrite "nginx.ingress.kubernetes.io/configuration-snippet=${snip}more_set_headers \"X-Smoke-Http-Snippet: recovered\";
+" >/dev/null
+    after=""; for _ in $(seq 1 $((60 * slow))); do hdr https://$HOST:$PF_HTTPS/portal/login.do | has -i "^x-smoke-http-snippet: recovered" && { after=1; break; }; sleep 1; done
+    check "broken http-snippet: event on the ConfigMap" "$(has 'unknown directive "smoke_bad_directive" (nginx.conf line [0-9]*, in the http block' <<<"$ev" && [ "$during" = 200 ] && [ -n "$after" ] && echo ok)" \
+      "app during: $during; recovered: $([ -n "$after" ] && echo yes || echo NO); event: ${ev:-none}"
+    ingress_yaml app | k apply -f - >/dev/null
+  fi
   # CVE-2026-116472 (fixed in the base): an Ingress whose mirror-target is the controller's own
   # /configuration endpoint. Unpatched, a client's POST with the body [] is mirrored there and replaces every
   # backend with none (503 on every host until the next sync); patched, each mirrored request carries

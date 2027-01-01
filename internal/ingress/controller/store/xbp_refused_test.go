@@ -165,3 +165,32 @@ func TestIgnoredSettingEvent(t *testing.T) {
 		t.Errorf("proxy-buffers-number %d, want the default 4", n)
 	}
 }
+
+// An invalid annotation and a word of the blocklist (xbp patch 0023): an event instead of a log line only, the last
+// valid version stays, and the Ingress is taken once the ConfigMap allows it.
+func TestRefusedInvalidAnnotation(t *testing.T) {
+	s, rec := newRefusedStore()
+	update(t, s, bufferIngress("1", map[string]string{"proxy-buffer-size": "8k"}))
+	update(t, s, bufferIngress("2", map[string]string{"proxy-buffer-size": "8k", "upstream-vhost": "two words"}))
+	if e := events(rec); !strings.Contains(e, "Warning InvalidAnnotation") || !strings.Contains(e, "upstream-vhost contains invalid value") ||
+		!strings.Contains(e, "still serves this Ingress's last valid version") {
+		t.Errorf("events %q", e)
+	}
+	if inUse, err := s.getIngress("demo/app"); err != nil || inUse.ResourceVersion != "1" {
+		t.Errorf("in use: %+v, %v", inUse, err)
+	}
+
+	s.setConfig(&corev1.ConfigMap{Data: map[string]string{"annotation-value-word-blocklist": "forbidden"}})
+	update(t, s, bufferIngress("3", map[string]string{"upstream-vhost": "forbidden.example.com"}))
+	if e := events(rec); !strings.Contains(e, "Warning InvalidAnnotation") || !strings.Contains(e, "contains invalid word forbidden") {
+		t.Errorf("events %q", e)
+	}
+	s.setConfig(&corev1.ConfigMap{})
+	s.syncRefusedIngresses()
+	if inUse, err := s.getIngress("demo/app"); err != nil || inUse.ResourceVersion != "3" {
+		t.Errorf("not in use after the ConfigMap change: %+v, %v", inUse, err)
+	}
+	if e := events(rec); e != "" {
+		t.Errorf("unexpected events: %s", e)
+	}
+}
