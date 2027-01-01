@@ -139,6 +139,10 @@ rootfs/etc/nginx` lists them; the earlier ones also carry an `Xbp-Patch:` number
 
 - `proxy-http-version: "2"` for HTTP/2 (h2c) backends; the default backend always uses HTTP/1.1, and no
   `Connection`/`Upgrade` headers go to HTTP/2 backends.
+- GRPC and GRPCS backends follow `proxy-next-upstream-tries` (3 by default) and `proxy-next-upstream-timeout`.
+  Before, nothing limited the retries of a GRPC request: with its pods refusing connections, one request was
+  retried until the client gave up. A `configuration-snippet` that sets `grpc_next_upstream_tries` or
+  `grpc_next_upstream_timeout` itself must drop it, since nginx refuses a duplicate.
 - Reloads: `nginx.conf` is written atomically, a reload counts only once nginx confirms it (the old
   workers are gone), and the signal waits for the master's PID file.
 - A configuration nginx rejects is saved with the reason, next to the last good one, and puts a Warning
