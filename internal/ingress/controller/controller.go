@@ -445,6 +445,11 @@ func (n *NGINXController) CheckIngress(ing *networking.Ingress) error {
 		n.metricCollector.IncCheckErrorCount(ing.ObjectMeta.Namespace, ing.Name)
 		return err
 	}
+	// xbp patch 0022: proxy buffers nginx would refuse
+	if err := annotations.CheckProxyBuffers(parsed, cfg.AllowSnippetAnnotations, cfg.HTTPSnippet, cfg.ServerSnippet, cfg.LocationSnippet); err != nil {
+		n.metricCollector.IncCheckErrorCount(ing.ObjectMeta.Namespace, ing.Name)
+		return err
+	}
 	ings = append(ings, &ingress.Ingress{
 		Ingress:           *ing,
 		ParsedAnnotations: parsed,

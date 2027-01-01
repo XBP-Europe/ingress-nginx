@@ -730,18 +730,17 @@ PYB
     "served during the refused reloads: $([ -n "$frz_live" ] && echo yes || echo 'no (waits until the recovery)')"
   check "broken snippet: renewal live after recovery" "$([ -n "$frz_after" ] && echo ok)" "the certificate renewed during the refused reloads is served: $([ -n "$frz_after" ] && echo yes || echo 'NO (lost)')"
   ingress_yaml app | k apply -f - >/dev/null
-  # Proxy buffer annotations that nginx refuses, without any snippet: the controller checks each value only for
-  # its type, nginx checks them together ("proxy_busy_buffers_size" must be at least the buffer size and at most
-  # (number - 1) x size; unset, it is 2 x size). proxy-buffers-number "2" with the default busy size, and a busy
-  # size of 64k next to 4 buffers of 4k. Both annotations are Low risk, so allowed with snippets off. As for the
-  # broken snippet, the webhook (no nginx -t) accepts them and nginx refuses the reload; while such an Ingress
-  # stays, every other change waits. Counted: the refusal for that reason, traffic unaffected, recovery after
-  # removal; recorded: whether patch 0006's event names the Ingress (it cannot, below). A webhook that rejects them
-  # (validation that rejects exactly what nginx rejects) counts as a pass and skips the rest.
-  bufn=0
-  for bv in proxy-buffers-number=2 proxy-busy-buffers-size=64k; do
-    bufn=$((bufn + 1)); bk="${bv%%=*}"; bval="${bv#*=}"; bname="smoke-buf-$bufn"; blabel="$bk \"$bval\""
-    bm="$(python3 - "$HOST" "$bname" "$bk" "$bval" <<'PYF'
+  # Proxy buffer annotations that nginx refuses, without any snippet: nginx checks the values together
+  # ("proxy_busy_buffers_size" must be at least the buffer size and at most (number - 1) x size; unset, it is
+  # 2 x size). proxy-buffers-number "2" with the default busy size, and a busy size of 64k next to 4 buffers of
+  # 4k. Both annotations are Low risk, so allowed with snippets off. Since xbp patch 0022 the webhook refuses them
+  # (counted). On an image without it the controller checks only each value's type: the webhook accepts them and
+  # nginx refuses the reload; while such an Ingress stays, every other change waits. There, counted: the refusal
+  # for that reason, traffic unaffected, recovery after removal; recorded: whether patch 0006's event names the
+  # Ingress (it cannot, below).
+  pxb=0; k -n ingress-nginx exec "$CPOD" -c controller -- grep -q InvalidProxyBuffers /nginx-ingress-controller 2>/dev/null && pxb=1
+  bufing() { # name annotation value -> Ingress JSON, host NAME.$HOST
+    python3 - "$HOST" "$@" <<'PYF'
 import json,sys
 host,name,key,val=sys.argv[1:]
 print(json.dumps({"apiVersion":"networking.k8s.io/v1","kind":"Ingress","metadata":{"name":name,"namespace":"demo",
@@ -749,14 +748,20 @@ print(json.dumps({"apiVersion":"networking.k8s.io/v1","kind":"Ingress","metadata
  "spec":{"ingressClassName":"nginx","rules":[{"host":name+"."+host,"http":{"paths":[{"path":"/","pathType":"Prefix",
  "backend":{"service":{"name":"app","port":{"number":8080}}}}]}}]}}))
 PYF
-)"
+  }
+  bufn=0
+  for bv in proxy-buffers-number=2 proxy-busy-buffers-size=64k; do
+    bufn=$((bufn + 1)); bk="${bv%%=*}"; bval="${bv#*=}"; bname="smoke-buf-$bufn"; blabel="$bk \"$bval\""
+    bm="$(bufing "$bname" "$bk" "$bval")"
     for _ in $(seq 1 24); do   # idle first, as for the broken snippet
       grep -aq 'Configuration changes detected' <<<"$(k -n ingress-nginx logs "$CPOD" --since=20s 2>/dev/null)" || break; sleep 10
     done
     since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     out="$(echo "$bm" | k apply -f - 2>&1)"
-    if echo "$out" | has -i denied; then
-      check "$blabel: refused" ok "rejected at admission: $(echo "$out" | tail -1 | cut -c1-110)"
+    if [ "$pxb" = 1 ]; then
+      check "$blabel: webhook refuses" "$(echo "$out" | has 'denied the request.*proxy buffer annotations' && echo ok)" \
+        "$(grep -o 'every new configuration: .*' <<<"$out" | cut -d' ' -f4- | cut -c1-130 | grep . || echo "accepted or refused for another reason: ${out:0:110}")"
+      k -n demo delete ingress "$bname" --ignore-not-found >/dev/null 2>&1
       continue
     fi
     printf '  INFO  %-44s %s\n' "$blabel: admission webhook" "accepted"
@@ -774,7 +779,7 @@ PYF
         -o jsonpath='{.items[0].message}' 2>/dev/null)"; [ -n "$ev" ] && break; sleep 2
     done
     # nginx checks these values when it merges the http block and names the block's closing line, outside any
-    # location: patch 0006 cannot trace that line to the Ingress (an admission check of the values is the remedy)
+    # location: patch 0006 cannot trace that line to the Ingress
     if grep -q 'nginx.conf line [0-9]*, in a location of this Ingress' <<<"$ev"; then
       check "$blabel: event on the Ingress" ok "$ev"
     else
@@ -796,6 +801,36 @@ PYF
     check "$blabel: recovers after removal" "$([ -n "$recovered" ] && [ "$after" = 200 ] && echo ok)" "the change made meanwhile live: $([ -n "$recovered" ] && echo yes || echo no), app $after"
     ingress_yaml app | k apply -f - >/dev/null
   done
+  # The ConfigMap's values (xbp patch 0022). An Ingress with a busy size of 16k is valid with the ConfigMap's 8
+  # buffers. Then the ConfigMap gets a number nginx refuses, 1: it is ignored with a Warning event on the
+  # ConfigMap, and the default 4 makes that Ingress invalid, which has passed the webhook: it keeps its last valid
+  # version, with a Warning event on it. Another change goes live meanwhile.
+  if [ "$pxb" = 1 ]; then
+    cmbuf() { k -n ingress-nginx patch configmap ingress-nginx-controller --type merge -p "{\"data\":{\"proxy-buffers-number\":$1}}" >/dev/null; }
+    bcode() { curl -sk -o /dev/null --max-time 8 --resolve "smoke-buf-cm.$HOST:$PF_HTTPS:127.0.0.1" -w '%{http_code}' "https://smoke-buf-cm.$HOST:$PF_HTTPS/portal/login.do"; }
+    cmbuf '"8"'; bcm="$(bufing smoke-buf-cm proxy-busy-buffers-size 16k)"; out=""; b8=""
+    for _ in $(seq 1 30); do out="$(echo "$bcm" | k apply -f - 2>&1)" && break; sleep 1; done   # until the controller has read it
+    for _ in $(seq 1 $((60 * slow))); do b8="$(bcode)"; [ "$b8" = 200 ] && break; sleep 1; done
+    check "ConfigMap proxy-buffers-number \"8\": busy 16k valid" "$([ "$b8" = 200 ] && echo ok)" "$(tail -1 <<<"$out" | cut -c1-90); $b8"
+    cmbuf '"1"'
+    snip="$(python3 -c "import json;print(json.load(open('$WORK/ing-app.json'))['annotations']['nginx.ingress.kubernetes.io/configuration-snippet'])")"
+    k -n demo annotate ingress app --overwrite "nginx.ingress.kubernetes.io/configuration-snippet=${snip}more_set_headers \"X-Smoke-Buffers: cm\";
+" >/dev/null
+    bl=""; for _ in $(seq 1 $((60 * slow))); do hdr https://$HOST:$PF_HTTPS/portal/login.do | has -i "^x-smoke-buffers: cm" && { bl=1; break; }; sleep 1; done
+    evc=""; evi=""; for _ in $(seq 1 15); do
+      evc="$(k -n ingress-nginx get events --field-selector involvedObject.kind=ConfigMap,reason=SettingIgnored -o jsonpath='{.items[0].message}' 2>/dev/null)"
+      evi="$(k -n demo get events --field-selector involvedObject.name=smoke-buf-cm,reason=InvalidProxyBuffers -o jsonpath='{.items[0].message}' 2>/dev/null)"
+      [ -n "$evc" ] && [ -n "$evi" ] && break; sleep 1
+    done
+    b1="$(bcode)"
+    check "ConfigMap proxy-buffers-number \"1\": ignored" "$([ -n "$bl" ] && has '^proxy-buffers-number "1" of the ConfigMap ignored' <<<"$evc" && echo ok)" \
+      "another change live: $([ -n "$bl" ] && echo yes || echo NO); event: ${evc:-none}"
+    check "ConfigMap proxy-buffers-number \"1\": Ingress kept" "$([ "$b1" = 200 ] && has "still serves this Ingress's last valid version" <<<"$evi" && echo ok)" \
+      "$b1; event: $(sed 's/.*every new configuration: //' <<<"${evi:-none}")"
+    cmbuf null
+    k -n demo delete ingress smoke-buf-cm --ignore-not-found >/dev/null 2>&1
+    ingress_yaml app | k apply -f - >/dev/null
+  fi
   # CVE-2026-116472 (fixed in the base): an Ingress whose mirror-target is the controller's own
   # /configuration endpoint. Unpatched, a client's POST with the body [] is mirrored there and replaces every
   # backend with none (503 on every host until the next sync); patched, each mirrored request carries

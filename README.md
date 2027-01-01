@@ -174,6 +174,10 @@ rootfs/etc/nginx` lists them; the earlier ones also carry an `Xbp-Patch:` number
   incomplete still goes to the default backend, and the SNI parser sees only the bytes read.
 - A request whose Host header names another host than its request line or HTTP/2's `:authority` is answered with
   400 instead of reaching the backend with that Host (`allow-host-mismatch: "true"` restores the old behaviour).
+- Proxy buffer values that nginx refuses, alone or together (`proxy-buffers-number: "2"` without a
+  `proxy-busy-buffers-size`, a busy size above all buffers but one, a size in `g`), no longer stop every
+  configuration change: the webhook refuses such an Ingress, an Ingress that exists already keeps its last valid
+  version, and a ConfigMap value falls back to its default, each with a Warning event.
 - `modsecurity-strip-range: "true"` (default off) removes `Range` and `If-Range` where ModSecurity is on, so that
   response body rules see whole responses; byte ranges are then lost there.
 - An unknown group name in `ssl-ecdh-curve` no longer stops every configuration change; an Ingress whose https

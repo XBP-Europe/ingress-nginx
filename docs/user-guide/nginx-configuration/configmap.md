@@ -1090,6 +1090,8 @@ It will also set the [grpc_send_timeout](https://nginx.org/en/docs/http/ngx_http
 
 Sets the number of the buffer used for [reading the first part of the response](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffers) received from the proxied server. This part usually contains a small response header.
 
+NGINX checks `proxy-buffers-number`, `proxy-buffer-size`, `proxy-busy-buffers-size` and `proxy-max-temp-file-size` together: at least 2 buffers, a busy size (by default two buffers) of at least one buffer and at most all but one. Values it would refuse are ignored, the default is used instead, and a Warning event `SettingIgnored` on the ConfigMap says which and why.
+
 ## proxy-buffer-size
 
 Sets the size of the buffer used for [reading the first part of the response](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffer_size) received from the proxied server. This part usually contains a small response header.

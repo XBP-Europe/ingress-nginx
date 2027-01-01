@@ -709,6 +709,9 @@ type Configuration struct {
 	// Checksum contains a checksum of the configmap configuration
 	Checksum string `json:"-"`
 
+	// IgnoredSettings says which values of the configmap are not used, and why (xbp patch 0022)
+	IgnoredSettings []string `json:"-"`
+
 	// Block all requests from given IPs
 	BlockCIDRs []string `json:"block-cidrs"`
 
