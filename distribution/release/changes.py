@@ -3,13 +3,18 @@
 named in the commit messages, the upgrade notes, and the Kubernetes versions the release was tested on.
 
   changes.py REMOTE N > changes.json
+  changes.py check-data COMMIT        only read and check COMMIT's data files (exposure, known-issues)
 
 REMOTE is the git remote with the release tags (origin); the checkout needs the history back to the previous
 release (fetch-depth 0). The previous release is the published release M < N (revision.sh state) with the
 highest number whose source commit is the source commit of N or one of its ancestors; none for the first
 release. Between the two source commits:
 
-  - security: every CVE-YYYY-NNNN and GHSA-xxxx-xxxx-xxxx id in a commit message, with the commits naming it;
+  - security: every CVE-YYYY-NNNN and GHSA-xxxx-xxxx-xxxx id in a commit message, with the commits naming it, and
+    "exposure": whether it could be used against our controller ({"class", "text", "evidence"}), from the source
+    commit's distribution/release/exposure; "unknown" for a fixed id without a line there, none for an id that is
+    only named, or if the source has no such file (a release from before it);
+  - known_issues: the source commit's distribution/release/known-issues ({"component", "version", "text"});
   - upgrade notes: the commits' line in distribution/release/compat-reviewed (it wins, to correct a trailer),
     else their "Xbp-Compat:" trailers (a change someone upgrading has to act on; "none": nothing to act on);
     every commit that changes behaviour (compat.py) must have one of the two, or changes.py fails, unless the
@@ -42,11 +47,50 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import compat  # noqa: E402
 SECURITY_ID = re.compile(r"\b(CVE-\d{4}-\d{4,}|GHSA(?:-[23456789cfghjmpqrvwx]{4}){3})\b")
+EXPOSURE = re.compile(r"(\S+) (reachable|needs|not-reachable) (\S+) (\S.*)")
+KNOWN_ISSUE = re.compile(r"(modsecurity|crs|nginx) (\d+(?:\.\d+)+) (\S.*)")
 NODE = re.compile(r"kindest/node:v(\d+)\.(\d+)\.\d+")
 
 
 def git(*args):
     return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+
+
+def data_lines(src, path, pattern):
+    """The matches of a data file's lines at commit src (comments and empty lines aside), None without the file."""
+    try:
+        text = git("show", f"{src}:{path}")
+    except subprocess.CalledProcessError:
+        return None
+    out = []
+    for line in text.splitlines():
+        if line.strip() and not line.startswith("#"):
+            m = pattern.fullmatch(line.rstrip())
+            if not m:
+                sys.exit(f"{path}: not a valid line: {line[:120]}")
+            out.append(m.groups())
+    return out
+
+
+def load_exposure(src):
+    """{id: {"class", "text", "evidence"}} of distribution/release/exposure at src, None without the file."""
+    lines = data_lines(src, "distribution/release/exposure", EXPOSURE)
+    if lines is None:
+        return None
+    known = {}
+    for sid, cls, evidence, text in lines:
+        if not SECURITY_ID.fullmatch(sid) or sid in known:
+            sys.exit(f"distribution/release/exposure: {sid}: not a CVE or GHSA id, or twice")
+        if not git("ls-tree", "--full-tree", "--name-only", src, "--", evidence).strip():
+            sys.exit(f"distribution/release/exposure: {sid}: no {evidence} in {src[:12]}")
+        known[sid] = {"class": cls, "text": text, "evidence": evidence}
+    return known
+
+
+def load_known_issues(src):
+    """distribution/release/known-issues at src, [] without the file."""
+    return [{"component": c, "version": v, "text": t}
+            for c, v, t in data_lines(src, "distribution/release/known-issues", KNOWN_ISSUE) or []]
 
 
 def revision(*args):
@@ -55,6 +99,10 @@ def revision(*args):
 
 
 def main(argv):
+    if len(argv) == 3 and argv[1] == "check-data":   # test-changes.sh: this commit's own data files
+        issues = load_known_issues(argv[2])
+        print(json.dumps({"exposure": load_exposure(argv[2]), "known_issues": issues}))
+        return 0
     if len(argv) != 3 or not argv[2].isdigit():
         print(__doc__, file=sys.stderr)
         return 2
@@ -141,6 +189,14 @@ def main(argv):
                     if SECURITY_ID.fullmatch(fid) and parts[0] not in fixed.get(fid, []):
                         fixed.setdefault(fid, []).append(parts[0])
 
+    exposure = load_exposure(src)
+    sec = [{"id": k, "commits": v} for k, v in sorted(security.items())]
+    if exposure is not None:
+        for s in sec:
+            e = exposure.get(s["id"]) or ({"class": "unknown"} if s["id"] in fixed else None)
+            if e:
+                s["exposure"] = e
+
     versions = set()
     for path in (".github/workflows", "distribution/smoke"):
         try:
@@ -154,7 +210,8 @@ def main(argv):
         "previous": previous,
         "commits": len(commits),
         "changes": commits,
-        "security": [{"id": k, "commits": v} for k, v in sorted(security.items())],
+        "security": sec,
+        "known_issues": load_known_issues(src),
         "upgrade_notes": upgrade,
         "fixed": [{"id": k, "commits": v} for k, v in sorted(fixed.items())],
         "kubernetes": [f"{a}.{b}" for a, b in sorted(versions)],

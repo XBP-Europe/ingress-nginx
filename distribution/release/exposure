@@ -1,0 +1,14 @@
+# Whether a vulnerability that a commit names could be used against our controller before the fix, for the release
+# notes' "Security fixes" (changes.py, release-notes.py): "<id> <exposure> <evidence> <text>".
+#
+#   reachable       in the default configuration; the text says how
+#   needs           only with a setting; the text names it: `enable-brotli: "true"`
+#   not-reachable   the text says why
+#
+# The evidence is the file of this repository whose test or check shows it (a smoke, crs or nginx test that fails
+# without the fix, a check of the image); changes.py refuses a line whose file does not exist. An advisory's own
+# words are no evidence: an id that a commit fixes (Xbp-Fixes:) and that has no line here is "unknown, not
+# tested by us" in the notes.
+CVE-2025-64508 not-reachable distribution/build-ingress-nginx.sh the brotli modules link Alpine's brotli library, the source this is in gives them headers only
+CVE-2026-111497 not-reachable distribution/build-ingress-nginx.sh the brotli modules link Alpine's brotli library, the source this is in gives them headers only
+CVE-2026-115946 not-reachable distribution/build-ingress-nginx.sh the brotli modules link Alpine's brotli library, the source this is in gives them headers only

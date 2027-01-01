@@ -6,8 +6,8 @@
 PUBLIC is the image packages' path (ghcr.io/xbp-europe/ingress-nginx), CHARTS the chart repository's
 (ghcr.io/xbp-europe/charts). CHANGES (changes.py) adds the sections "Changes" (the commits since the previous
 release, CI, chore and test commits as a count), "Compatibility" (the Kubernetes versions
-tested, the upgrade notes) and "Security fixes" (the CVE and GHSA ids the commits since the previous release
-name). TRIVY_REPORTs (a build's or a refresh's, one per platform) add "Known issues": the fixable HIGH and CRITICAL
+tested, the upgrade notes), "Security fixes" (the CVE and GHSA ids the commits since the previous release
+name, and whether each could be used against the controller) and the known issues of the components. TRIVY_REPORTs (a build's or a refresh's, one per platform) add "Known issues": the fixable HIGH and CRITICAL
 findings left in the OS packages (a fix the distribution has not published for that architecture yet) and in
 the binaries (a refresh keeps them; a build's gate fails on any). Reads GITHUB_SERVER_URL and GITHUB_REPOSITORY. Exit 0 ok, 2 usage.
 """
@@ -58,7 +58,7 @@ def main(argv):
     if changes is not None:
         out += changes_list(changes, r, repo)
         out += changes_sections(changes, repo)
-    out += known_section(known)
+    out += known_section(known, (changes or {}).get("known_issues") or [])
     out += ["## Gate", ""]
     out += [f"- {name}: passed" for name in r.get("gate_checks", [])]
     out += ["", f"Run: {r['gate_run_url']}; gate attestation `{r['gate_attestation_digest']}` on the controller index.", "",
@@ -121,10 +121,16 @@ def known_findings(reports):
     return [found[k] for k in sorted(found)]
 
 
-def known_section(known):
-    if not known:
+def known_section(known, components=()):
+    """The Known issues section: those of the components (changes.py), then the Trivy reports' findings."""
+    if not known and not components:
         return []
     out = ["## Known issues", ""]
+    if components:
+        names = {"modsecurity": "libmodsecurity", "crs": "OWASP CRS", "nginx": "nginx"}
+        out += ["In the components, each reproduced on this distribution's image:", ""]
+        out += [f"- {names[k['component']]} {k['version']}: {k['text']}" for k in components]
+        out += [""]
     os_ = [k for k in known if k["kind"] == "os"]
     bins = [k for k in known if k["kind"] == "bin"]
     if os_:
@@ -177,6 +183,17 @@ def changes_list(ch, r, repo):
     return out + [""]
 
 
+def exposure_clause(s, ch, repo):
+    """"; not reachable: ... (test)" for an id of the Security fixes section, from changes.py's "exposure"."""
+    e = s.get("exposure")
+    if not e:
+        return ""
+    if e["class"] == "unknown":
+        return " Exposure: unknown, not tested by us."
+    what = {"reachable": "reachable in the default configuration:", "needs": "needs", "not-reachable": "not reachable:"}[e["class"]]
+    return f" Exposure: {what} {e['text']} ([evidence]({repo}/blob/{ch['source_commit']}/{e['evidence']}))."
+
+
 def changes_sections(ch, repo):
     """The Compatibility and Security fixes sections from changes.py's JSON."""
     prev = ch.get("previous")
@@ -207,7 +224,8 @@ def changes_sections(ch, repo):
         out += [f"The commits {since} name:", ""]
         for s in sec:
             refs = ", ".join(f"[`{c['commit'][:12]}`]({repo}/commit/{c['commit']}) {c['subject']}" for c in s["commits"])
-            out.append(f"- {s['id']}: {refs}")
+            clause = exposure_clause(s, ch, repo)
+            out.append(f"- {s['id']}: {refs}{'.' + clause if clause else ''}")
     elif prev is None:
         out.append("The first release: see the commit messages for what it fixes.")
     elif ch.get("commits", 0) == 0 and not rebase:
