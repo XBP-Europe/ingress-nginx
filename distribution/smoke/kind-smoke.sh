@@ -1308,7 +1308,7 @@ EOF
   # ("upstream sent goaway with error 0", nginx/nginx#1431): nginx patch 43 (nginx PR #1724) retries it. A late
   # WINDOW_UPDATE or RST_STREAM for the previous stream failed the next request on that connection ("frame for
   # unknown stream", about 0.1% of the requests here): nginx patch 44 (nginx PR #2093) ignores it. Both counted
-  # from release 26 on, INFO for older releases. app (proxy-http-version "2" in the inputs) scales from 2 pods to 1
+  # from v1.15.22 on, INFO for older releases (v1.15.21's refreshes get new release numbers, not the patches). app (proxy-http-version "2" in the inputs) scales from 2 pods to 1
   # five times while two GET and two POST loops run; any other failed request counts too. Shown, not counted: POSTs
   # whose connection the stopping backend reset or closed before nginx read a GOAWAY (without non_idempotent in
   # proxy_next_upstream nginx retries no POST it has sent, over HTTP/1.1 alike). "retried silently" is a lower
@@ -1355,7 +1355,7 @@ print(g, u, r, e, t)' "$HOST"; }
     sd_rg=$(( sd_t > sd_e ? sd_t - sd_e : 0 ))
     sd_detail="$sd_n requests, not 200: $sd_bad${sd_codes:+ ($sd_codes)}; 'upstream sent goaway' $sd_g, retried silently $sd_rg; 'frame for unknown stream' $sd_u, POST reset $sd_r"
     sd_rel="$(sed -n 's/.*-xbp\.\([0-9][0-9]*\)$/\1/p' <<<"$tag")"
-    if [ -n "$sd_rel" ] && [ "$sd_rel" -le 25 ]; then
+    if [ -n "$sd_rel" ] && { [ "$sd_rel" -le 25 ] || [[ "$tag" == *v1.15.21-xbp.* ]]; }; then
       printf '  INFO  %-44s %s\n' "backend scale-down over HTTP/2, known bad" "$sd_detail (release $sd_rel has no nginx patches 43 and 44)"
     else
       check "backend scale-down over HTTP/2: GOAWAY" "$([ "$sd_n" -gt 0 ] && [ "$sd_ga" = 0 ] && [ "$sd_other" = 0 ] && echo ok)" "$sd_detail"

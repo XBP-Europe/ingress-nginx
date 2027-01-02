@@ -156,7 +156,7 @@ modules come with each new Chainguard release (below), the nginx build's sources
   (`/tmp/nginx/xbp-last-good.conf`). A `modsecurity-snippet` replaces the base `modsecurity.conf`: include
   it first, and for blocking write `SecRuleEngine On` after the Include (the Include sets DetectionOnly, and the
   later setting wins; the smoke test checks both orders).
-- **Proxy buffers** had the same effect without any snippet before release 26: nginx checks `proxy-buffers-number`,
+- **Proxy buffers** had the same effect without any snippet before v1.15.22: nginx checks `proxy-buffers-number`,
   `proxy-buffer-size`, `proxy-busy-buffers-size` and `proxy-max-temp-file-size` together (at least 2 buffers; the
   busy size, by default twice the buffer size, at least the buffer size and at most all buffers minus one), and
   the controller checked only each value's type. Now it refuses exactly what nginx refuses
